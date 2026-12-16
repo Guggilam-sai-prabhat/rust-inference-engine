@@ -1,0 +1,19 @@
+shard_loaded=model.safetensors tensors=272 payload_bytes=269030016
+shard_index_comparison=PASS
+simultaneously_loaded_shards=1
+verified_tensor_count=272
+verified_element_count=134515008
+verified_payload_bytes=269030016
+verified_dtype_counts={"BF16": 272}
+combined_open_seconds=1.236945
+combined_open_peak_rss_kib=Some(1528)
+combined_full_scan_seconds=0.124657
+combined_scan_peak_rss_kib=Some(264284)
+combined_byte_sum=32949311053
+shard_loaded=model.safetensors tensors=272 payload_bytes=269030016
+Error: "publisher total_size 269030017 differs from parsed payload size 269030016"
+bad-size: REJECTED
+Error: "invalid or excessive publisher shard names"
+bad-path: REJECTED
+Error: Error("duplicate publisher tensor name", line: 1, column: 70)
+duplicate-key: REJECTED

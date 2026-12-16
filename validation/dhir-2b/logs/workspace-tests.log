@@ -1,0 +1,127 @@
+   Compiling engine-conformance v0.1.0 (/workspace/scratch/543d2e66a521/rust-inference-engine/conformance)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.91s
+     Running unittests src/lib.rs (target/debug/build/engine-backend/34855bf1b6f42b77/out/engine_backend-34855bf1b6f42b77)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-backend-cpu/49231adcf51dd7f8/out/engine_backend_cpu-49231adcf51dd7f8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-backend-vk/c7246017f3f38aac/out/engine_backend_vk-c7246017f3f38aac)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-conformance/57357aaca2957029/out/engine_conformance-57357aaca2957029)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/safetensors_reference.rs (target/debug/build/engine-conformance/99a880c95a5c7e9a/out/safetensors_reference-99a880c95a5c7e9a)
+
+running 3 tests
+test all_reference_dtype_widths_match_native_metadata ... ok
+test both_readers_reject_basic_layout_corruption ... ok
+test official_writer_and_reader_agree_with_native_importer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests examples/make_fixture.rs (target/debug/build/engine-conformance/96875b25f49af628/out/make_fixture-96875b25f49af628)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/validate_checkpoint.rs (target/debug/build/engine-conformance/26ec3ae2e057351b/out/validate_checkpoint-26ec3ae2e057351b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/validate_sharded_checkpoint.rs (target/debug/build/engine-conformance/08e3f6d28e81f256/out/validate_sharded_checkpoint-08e3f6d28e81f256)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-kvcache/3aeaabd7edf92529/out/engine_kvcache-3aeaabd7edf92529)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-models/5cca9e6ecc6a05fb/out/engine_models-5cca9e6ecc6a05fb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-sampler/dc376e01be5a4268/out/engine_sampler-dc376e01be5a4268)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-scheduler/383047ff3c60326b/out/engine_scheduler-383047ff3c60326b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-server/a5bed0cb3b8e3bf8/out/engine_server-a5bed0cb3b8e3bf8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-tensor/801ccbcf19ba2b99/out/engine_tensor-801ccbcf19ba2b99)
+
+running 1 test
+test tests::scalar_empty_packed_and_overflow ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-tokenizer/64fea94c0642d8da/out/engine_tokenizer-64fea94c0642d8da)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/engine-weights/330d83755963ad76/out/engine_weights-330d83755963ad76)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/inspect-safetensors.rs (target/debug/build/engine-weights/34b6a4c38195cce0/out/inspect_safetensors-34b6a4c38195cce0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/loader.rs (target/debug/build/engine-weights/40ad7736682d51d1/out/loader-40ad7736682d51d1)
+
+running 13 tests
+test invalid_json_and_header_padding ... ok
+test normal_and_out_of_order ... ok
+test overlap_gap_and_trailing_data ... ok
+test duplicate_keys_and_invalid_metadata ... ok
+test mapped_data_survives_source_mutation_and_deletion ... ok
+test mapped_loader_rejects_bad_files ... ok
+test scalar_empty_and_empty_file_payload ... ok
+test prefix_and_header_bounds ... ok
+test shape_and_offset_arithmetic ... ok
+test packed_types_and_unknown_dtype ... ok
+test truncation_and_mutation_smoke ... ok
+test cli_lists_tensors_and_fails_without_panic ... ok
+test rank_name_metadata_and_count_caps ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+

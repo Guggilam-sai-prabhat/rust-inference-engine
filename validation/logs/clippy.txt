@@ -1,0 +1,2 @@
+    Checking engine-conformance v0.1.0 (/workspace/scratch/543d2e66a521/rust-inference-engine/conformance)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.52s

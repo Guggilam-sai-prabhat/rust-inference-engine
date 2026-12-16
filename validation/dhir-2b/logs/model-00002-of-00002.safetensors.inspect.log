@@ -1,0 +1,78 @@
+tensors: 76 | data bytes: 847310336 | data start: 8560
+NAME	DTYPE	SHAPE	DATA_OFFSETS	BYTES
+"model.layers.3.mlp.gate_proj.weight"	BF16	[8192, 2048]	0..33554432	33554432
+"model.layers.3.mlp.up_proj.weight"	BF16	[8192, 2048]	33554432..67108864	33554432
+"model.layers.3.post_attention_layernorm.weight"	BF16	[2048]	67108864..67112960	4096
+"model.layers.3.self_attn.k_norm.weight"	BF16	[128]	67112960..67113216	256
+"model.layers.3.self_attn.k_proj.weight"	BF16	[1024, 2048]	67113216..71307520	4194304
+"model.layers.3.self_attn.o_proj.weight"	BF16	[2048, 2048]	71307520..79696128	8388608
+"model.layers.3.self_attn.q_norm.weight"	BF16	[128]	79696128..79696384	256
+"model.layers.3.self_attn.q_proj.weight"	BF16	[2048, 2048]	79696384..88084992	8388608
+"model.layers.3.self_attn.v_proj.weight"	BF16	[1024, 2048]	88084992..92279296	4194304
+"model.layers.4.input_layernorm.weight"	BF16	[2048]	92279296..92283392	4096
+"model.layers.4.mlp.down_proj.weight"	BF16	[2048, 8192]	92283392..125837824	33554432
+"model.layers.4.mlp.gate_proj.weight"	BF16	[8192, 2048]	125837824..159392256	33554432
+"model.layers.4.mlp.up_proj.weight"	BF16	[8192, 2048]	159392256..192946688	33554432
+"model.layers.4.post_attention_layernorm.weight"	BF16	[2048]	192946688..192950784	4096
+"model.layers.4.self_attn.k_norm.weight"	BF16	[128]	192950784..192951040	256
+"model.layers.4.self_attn.k_proj.weight"	BF16	[1024, 2048]	192951040..197145344	4194304
+"model.layers.4.self_attn.o_proj.weight"	BF16	[2048, 2048]	197145344..205533952	8388608
+"model.layers.4.self_attn.q_norm.weight"	BF16	[128]	205533952..205534208	256
+"model.layers.4.self_attn.q_proj.weight"	BF16	[2048, 2048]	205534208..213922816	8388608
+"model.layers.4.self_attn.v_proj.weight"	BF16	[1024, 2048]	213922816..218117120	4194304
+"model.layers.5.input_layernorm.weight"	BF16	[2048]	218117120..218121216	4096
+"model.layers.5.mlp.down_proj.weight"	BF16	[2048, 8192]	218121216..251675648	33554432
+"model.layers.5.mlp.gate_proj.weight"	BF16	[8192, 2048]	251675648..285230080	33554432
+"model.layers.5.mlp.up_proj.weight"	BF16	[8192, 2048]	285230080..318784512	33554432
+"model.layers.5.post_attention_layernorm.weight"	BF16	[2048]	318784512..318788608	4096
+"model.layers.5.self_attn.k_norm.weight"	BF16	[128]	318788608..318788864	256
+"model.layers.5.self_attn.k_proj.weight"	BF16	[1024, 2048]	318788864..322983168	4194304
+"model.layers.5.self_attn.o_proj.weight"	BF16	[2048, 2048]	322983168..331371776	8388608
+"model.layers.5.self_attn.q_norm.weight"	BF16	[128]	331371776..331372032	256
+"model.layers.5.self_attn.q_proj.weight"	BF16	[2048, 2048]	331372032..339760640	8388608
+"model.layers.5.self_attn.v_proj.weight"	BF16	[1024, 2048]	339760640..343954944	4194304
+"model.layers.6.input_layernorm.weight"	BF16	[2048]	343954944..343959040	4096
+"model.layers.6.mlp.down_proj.weight"	BF16	[2048, 8192]	343959040..377513472	33554432
+"model.layers.6.mlp.gate_proj.weight"	BF16	[8192, 2048]	377513472..411067904	33554432
+"model.layers.6.mlp.up_proj.weight"	BF16	[8192, 2048]	411067904..444622336	33554432
+"model.layers.6.post_attention_layernorm.weight"	BF16	[2048]	444622336..444626432	4096
+"model.layers.6.self_attn.k_norm.weight"	BF16	[128]	444626432..444626688	256
+"model.layers.6.self_attn.k_proj.weight"	BF16	[1024, 2048]	444626688..448820992	4194304
+"model.layers.6.self_attn.o_proj.weight"	BF16	[2048, 2048]	448820992..457209600	8388608
+"model.layers.6.self_attn.q_norm.weight"	BF16	[128]	457209600..457209856	256
+"model.layers.6.self_attn.q_proj.weight"	BF16	[2048, 2048]	457209856..465598464	8388608
+"model.layers.6.self_attn.v_proj.weight"	BF16	[1024, 2048]	465598464..469792768	4194304
+"model.layers.7.input_layernorm.weight"	BF16	[2048]	469792768..469796864	4096
+"model.layers.7.mlp.down_proj.weight"	BF16	[2048, 8192]	469796864..503351296	33554432
+"model.layers.7.mlp.gate_proj.weight"	BF16	[8192, 2048]	503351296..536905728	33554432
+"model.layers.7.mlp.up_proj.weight"	BF16	[8192, 2048]	536905728..570460160	33554432
+"model.layers.7.post_attention_layernorm.weight"	BF16	[2048]	570460160..570464256	4096
+"model.layers.7.self_attn.k_norm.weight"	BF16	[128]	570464256..570464512	256
+"model.layers.7.self_attn.k_proj.weight"	BF16	[1024, 2048]	570464512..574658816	4194304
+"model.layers.7.self_attn.o_proj.weight"	BF16	[2048, 2048]	574658816..583047424	8388608
+"model.layers.7.self_attn.q_norm.weight"	BF16	[128]	583047424..583047680	256
+"model.layers.7.self_attn.q_proj.weight"	BF16	[2048, 2048]	583047680..591436288	8388608
+"model.layers.7.self_attn.v_proj.weight"	BF16	[1024, 2048]	591436288..595630592	4194304
+"model.layers.8.input_layernorm.weight"	BF16	[2048]	595630592..595634688	4096
+"model.layers.8.mlp.down_proj.weight"	BF16	[2048, 8192]	595634688..629189120	33554432
+"model.layers.8.mlp.gate_proj.weight"	BF16	[8192, 2048]	629189120..662743552	33554432
+"model.layers.8.mlp.up_proj.weight"	BF16	[8192, 2048]	662743552..696297984	33554432
+"model.layers.8.post_attention_layernorm.weight"	BF16	[2048]	696297984..696302080	4096
+"model.layers.8.self_attn.k_norm.weight"	BF16	[128]	696302080..696302336	256
+"model.layers.8.self_attn.k_proj.weight"	BF16	[1024, 2048]	696302336..700496640	4194304
+"model.layers.8.self_attn.o_proj.weight"	BF16	[2048, 2048]	700496640..708885248	8388608
+"model.layers.8.self_attn.q_norm.weight"	BF16	[128]	708885248..708885504	256
+"model.layers.8.self_attn.q_proj.weight"	BF16	[2048, 2048]	708885504..717274112	8388608
+"model.layers.8.self_attn.v_proj.weight"	BF16	[1024, 2048]	717274112..721468416	4194304
+"model.layers.9.input_layernorm.weight"	BF16	[2048]	721468416..721472512	4096
+"model.layers.9.mlp.down_proj.weight"	BF16	[2048, 8192]	721472512..755026944	33554432
+"model.layers.9.mlp.gate_proj.weight"	BF16	[8192, 2048]	755026944..788581376	33554432
+"model.layers.9.mlp.up_proj.weight"	BF16	[8192, 2048]	788581376..822135808	33554432
+"model.layers.9.post_attention_layernorm.weight"	BF16	[2048]	822135808..822139904	4096
+"model.layers.9.self_attn.k_norm.weight"	BF16	[128]	822139904..822140160	256
+"model.layers.9.self_attn.k_proj.weight"	BF16	[1024, 2048]	822140160..826334464	4194304
+"model.layers.9.self_attn.o_proj.weight"	BF16	[2048, 2048]	826334464..834723072	8388608
+"model.layers.9.self_attn.q_norm.weight"	BF16	[128]	834723072..834723328	256
+"model.layers.9.self_attn.q_proj.weight"	BF16	[2048, 2048]	834723328..843111936	8388608
+"model.layers.9.self_attn.v_proj.weight"	BF16	[1024, 2048]	843111936..847306240	4194304
+"model.norm.weight"	BF16	[2048]	847306240..847310336	4096

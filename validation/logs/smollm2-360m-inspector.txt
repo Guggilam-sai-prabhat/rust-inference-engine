@@ -1,0 +1,292 @@
+tensors: 290 | data bytes: 723642240 | data start: 32672
+NAME	DTYPE	SHAPE	DATA_OFFSETS	BYTES
+"model.embed_tokens.weight"	BF16	[49152, 960]	0..94371840	94371840
+"model.layers.0.input_layernorm.weight"	BF16	[960]	94371840..94373760	1920
+"model.layers.0.mlp.down_proj.weight"	BF16	[960, 2560]	94373760..99288960	4915200
+"model.layers.0.mlp.gate_proj.weight"	BF16	[2560, 960]	99288960..104204160	4915200
+"model.layers.0.mlp.up_proj.weight"	BF16	[2560, 960]	104204160..109119360	4915200
+"model.layers.0.post_attention_layernorm.weight"	BF16	[960]	109119360..109121280	1920
+"model.layers.0.self_attn.k_proj.weight"	BF16	[320, 960]	109121280..109735680	614400
+"model.layers.0.self_attn.o_proj.weight"	BF16	[960, 960]	109735680..111578880	1843200
+"model.layers.0.self_attn.q_proj.weight"	BF16	[960, 960]	111578880..113422080	1843200
+"model.layers.0.self_attn.v_proj.weight"	BF16	[320, 960]	113422080..114036480	614400
+"model.layers.1.input_layernorm.weight"	BF16	[960]	114036480..114038400	1920
+"model.layers.1.mlp.down_proj.weight"	BF16	[960, 2560]	114038400..118953600	4915200
+"model.layers.1.mlp.gate_proj.weight"	BF16	[2560, 960]	118953600..123868800	4915200
+"model.layers.1.mlp.up_proj.weight"	BF16	[2560, 960]	123868800..128784000	4915200
+"model.layers.1.post_attention_layernorm.weight"	BF16	[960]	128784000..128785920	1920
+"model.layers.1.self_attn.k_proj.weight"	BF16	[320, 960]	128785920..129400320	614400
+"model.layers.1.self_attn.o_proj.weight"	BF16	[960, 960]	129400320..131243520	1843200
+"model.layers.1.self_attn.q_proj.weight"	BF16	[960, 960]	131243520..133086720	1843200
+"model.layers.1.self_attn.v_proj.weight"	BF16	[320, 960]	133086720..133701120	614400
+"model.layers.10.input_layernorm.weight"	BF16	[960]	133701120..133703040	1920
+"model.layers.10.mlp.down_proj.weight"	BF16	[960, 2560]	133703040..138618240	4915200
+"model.layers.10.mlp.gate_proj.weight"	BF16	[2560, 960]	138618240..143533440	4915200
+"model.layers.10.mlp.up_proj.weight"	BF16	[2560, 960]	143533440..148448640	4915200
+"model.layers.10.post_attention_layernorm.weight"	BF16	[960]	148448640..148450560	1920
+"model.layers.10.self_attn.k_proj.weight"	BF16	[320, 960]	148450560..149064960	614400
+"model.layers.10.self_attn.o_proj.weight"	BF16	[960, 960]	149064960..150908160	1843200
+"model.layers.10.self_attn.q_proj.weight"	BF16	[960, 960]	150908160..152751360	1843200
+"model.layers.10.self_attn.v_proj.weight"	BF16	[320, 960]	152751360..153365760	614400
+"model.layers.11.input_layernorm.weight"	BF16	[960]	153365760..153367680	1920
+"model.layers.11.mlp.down_proj.weight"	BF16	[960, 2560]	153367680..158282880	4915200
+"model.layers.11.mlp.gate_proj.weight"	BF16	[2560, 960]	158282880..163198080	4915200
+"model.layers.11.mlp.up_proj.weight"	BF16	[2560, 960]	163198080..168113280	4915200
+"model.layers.11.post_attention_layernorm.weight"	BF16	[960]	168113280..168115200	1920
+"model.layers.11.self_attn.k_proj.weight"	BF16	[320, 960]	168115200..168729600	614400
+"model.layers.11.self_attn.o_proj.weight"	BF16	[960, 960]	168729600..170572800	1843200
+"model.layers.11.self_attn.q_proj.weight"	BF16	[960, 960]	170572800..172416000	1843200
+"model.layers.11.self_attn.v_proj.weight"	BF16	[320, 960]	172416000..173030400	614400
+"model.layers.12.input_layernorm.weight"	BF16	[960]	173030400..173032320	1920
+"model.layers.12.mlp.down_proj.weight"	BF16	[960, 2560]	173032320..177947520	4915200
+"model.layers.12.mlp.gate_proj.weight"	BF16	[2560, 960]	177947520..182862720	4915200
+"model.layers.12.mlp.up_proj.weight"	BF16	[2560, 960]	182862720..187777920	4915200
+"model.layers.12.post_attention_layernorm.weight"	BF16	[960]	187777920..187779840	1920
+"model.layers.12.self_attn.k_proj.weight"	BF16	[320, 960]	187779840..188394240	614400
+"model.layers.12.self_attn.o_proj.weight"	BF16	[960, 960]	188394240..190237440	1843200
+"model.layers.12.self_attn.q_proj.weight"	BF16	[960, 960]	190237440..192080640	1843200
+"model.layers.12.self_attn.v_proj.weight"	BF16	[320, 960]	192080640..192695040	614400
+"model.layers.13.input_layernorm.weight"	BF16	[960]	192695040..192696960	1920
+"model.layers.13.mlp.down_proj.weight"	BF16	[960, 2560]	192696960..197612160	4915200
+"model.layers.13.mlp.gate_proj.weight"	BF16	[2560, 960]	197612160..202527360	4915200
+"model.layers.13.mlp.up_proj.weight"	BF16	[2560, 960]	202527360..207442560	4915200
+"model.layers.13.post_attention_layernorm.weight"	BF16	[960]	207442560..207444480	1920
+"model.layers.13.self_attn.k_proj.weight"	BF16	[320, 960]	207444480..208058880	614400
+"model.layers.13.self_attn.o_proj.weight"	BF16	[960, 960]	208058880..209902080	1843200
+"model.layers.13.self_attn.q_proj.weight"	BF16	[960, 960]	209902080..211745280	1843200
+"model.layers.13.self_attn.v_proj.weight"	BF16	[320, 960]	211745280..212359680	614400
+"model.layers.14.input_layernorm.weight"	BF16	[960]	212359680..212361600	1920
+"model.layers.14.mlp.down_proj.weight"	BF16	[960, 2560]	212361600..217276800	4915200
+"model.layers.14.mlp.gate_proj.weight"	BF16	[2560, 960]	217276800..222192000	4915200
+"model.layers.14.mlp.up_proj.weight"	BF16	[2560, 960]	222192000..227107200	4915200
+"model.layers.14.post_attention_layernorm.weight"	BF16	[960]	227107200..227109120	1920
+"model.layers.14.self_attn.k_proj.weight"	BF16	[320, 960]	227109120..227723520	614400
+"model.layers.14.self_attn.o_proj.weight"	BF16	[960, 960]	227723520..229566720	1843200
+"model.layers.14.self_attn.q_proj.weight"	BF16	[960, 960]	229566720..231409920	1843200
+"model.layers.14.self_attn.v_proj.weight"	BF16	[320, 960]	231409920..232024320	614400
+"model.layers.15.input_layernorm.weight"	BF16	[960]	232024320..232026240	1920
+"model.layers.15.mlp.down_proj.weight"	BF16	[960, 2560]	232026240..236941440	4915200
+"model.layers.15.mlp.gate_proj.weight"	BF16	[2560, 960]	236941440..241856640	4915200
+"model.layers.15.mlp.up_proj.weight"	BF16	[2560, 960]	241856640..246771840	4915200
+"model.layers.15.post_attention_layernorm.weight"	BF16	[960]	246771840..246773760	1920
+"model.layers.15.self_attn.k_proj.weight"	BF16	[320, 960]	246773760..247388160	614400
+"model.layers.15.self_attn.o_proj.weight"	BF16	[960, 960]	247388160..249231360	1843200
+"model.layers.15.self_attn.q_proj.weight"	BF16	[960, 960]	249231360..251074560	1843200
+"model.layers.15.self_attn.v_proj.weight"	BF16	[320, 960]	251074560..251688960	614400
+"model.layers.16.input_layernorm.weight"	BF16	[960]	251688960..251690880	1920
+"model.layers.16.mlp.down_proj.weight"	BF16	[960, 2560]	251690880..256606080	4915200
+"model.layers.16.mlp.gate_proj.weight"	BF16	[2560, 960]	256606080..261521280	4915200
+"model.layers.16.mlp.up_proj.weight"	BF16	[2560, 960]	261521280..266436480	4915200
+"model.layers.16.post_attention_layernorm.weight"	BF16	[960]	266436480..266438400	1920
+"model.layers.16.self_attn.k_proj.weight"	BF16	[320, 960]	266438400..267052800	614400
+"model.layers.16.self_attn.o_proj.weight"	BF16	[960, 960]	267052800..268896000	1843200
+"model.layers.16.self_attn.q_proj.weight"	BF16	[960, 960]	268896000..270739200	1843200
+"model.layers.16.self_attn.v_proj.weight"	BF16	[320, 960]	270739200..271353600	614400
+"model.layers.17.input_layernorm.weight"	BF16	[960]	271353600..271355520	1920
+"model.layers.17.mlp.down_proj.weight"	BF16	[960, 2560]	271355520..276270720	4915200
+"model.layers.17.mlp.gate_proj.weight"	BF16	[2560, 960]	276270720..281185920	4915200
+"model.layers.17.mlp.up_proj.weight"	BF16	[2560, 960]	281185920..286101120	4915200
+"model.layers.17.post_attention_layernorm.weight"	BF16	[960]	286101120..286103040	1920
+"model.layers.17.self_attn.k_proj.weight"	BF16	[320, 960]	286103040..286717440	614400
+"model.layers.17.self_attn.o_proj.weight"	BF16	[960, 960]	286717440..288560640	1843200
+"model.layers.17.self_attn.q_proj.weight"	BF16	[960, 960]	288560640..290403840	1843200
+"model.layers.17.self_attn.v_proj.weight"	BF16	[320, 960]	290403840..291018240	614400
+"model.layers.18.input_layernorm.weight"	BF16	[960]	291018240..291020160	1920
+"model.layers.18.mlp.down_proj.weight"	BF16	[960, 2560]	291020160..295935360	4915200
+"model.layers.18.mlp.gate_proj.weight"	BF16	[2560, 960]	295935360..300850560	4915200
+"model.layers.18.mlp.up_proj.weight"	BF16	[2560, 960]	300850560..305765760	4915200
+"model.layers.18.post_attention_layernorm.weight"	BF16	[960]	305765760..305767680	1920
+"model.layers.18.self_attn.k_proj.weight"	BF16	[320, 960]	305767680..306382080	614400
+"model.layers.18.self_attn.o_proj.weight"	BF16	[960, 960]	306382080..308225280	1843200
+"model.layers.18.self_attn.q_proj.weight"	BF16	[960, 960]	308225280..310068480	1843200
+"model.layers.18.self_attn.v_proj.weight"	BF16	[320, 960]	310068480..310682880	614400
+"model.layers.19.input_layernorm.weight"	BF16	[960]	310682880..310684800	1920
+"model.layers.19.mlp.down_proj.weight"	BF16	[960, 2560]	310684800..315600000	4915200
+"model.layers.19.mlp.gate_proj.weight"	BF16	[2560, 960]	315600000..320515200	4915200
+"model.layers.19.mlp.up_proj.weight"	BF16	[2560, 960]	320515200..325430400	4915200
+"model.layers.19.post_attention_layernorm.weight"	BF16	[960]	325430400..325432320	1920
+"model.layers.19.self_attn.k_proj.weight"	BF16	[320, 960]	325432320..326046720	614400
+"model.layers.19.self_attn.o_proj.weight"	BF16	[960, 960]	326046720..327889920	1843200
+"model.layers.19.self_attn.q_proj.weight"	BF16	[960, 960]	327889920..329733120	1843200
+"model.layers.19.self_attn.v_proj.weight"	BF16	[320, 960]	329733120..330347520	614400
+"model.layers.2.input_layernorm.weight"	BF16	[960]	330347520..330349440	1920
+"model.layers.2.mlp.down_proj.weight"	BF16	[960, 2560]	330349440..335264640	4915200
+"model.layers.2.mlp.gate_proj.weight"	BF16	[2560, 960]	335264640..340179840	4915200
+"model.layers.2.mlp.up_proj.weight"	BF16	[2560, 960]	340179840..345095040	4915200
+"model.layers.2.post_attention_layernorm.weight"	BF16	[960]	345095040..345096960	1920
+"model.layers.2.self_attn.k_proj.weight"	BF16	[320, 960]	345096960..345711360	614400
+"model.layers.2.self_attn.o_proj.weight"	BF16	[960, 960]	345711360..347554560	1843200
+"model.layers.2.self_attn.q_proj.weight"	BF16	[960, 960]	347554560..349397760	1843200
+"model.layers.2.self_attn.v_proj.weight"	BF16	[320, 960]	349397760..350012160	614400
+"model.layers.20.input_layernorm.weight"	BF16	[960]	350012160..350014080	1920
+"model.layers.20.mlp.down_proj.weight"	BF16	[960, 2560]	350014080..354929280	4915200
+"model.layers.20.mlp.gate_proj.weight"	BF16	[2560, 960]	354929280..359844480	4915200
+"model.layers.20.mlp.up_proj.weight"	BF16	[2560, 960]	359844480..364759680	4915200
+"model.layers.20.post_attention_layernorm.weight"	BF16	[960]	364759680..364761600	1920
+"model.layers.20.self_attn.k_proj.weight"	BF16	[320, 960]	364761600..365376000	614400
+"model.layers.20.self_attn.o_proj.weight"	BF16	[960, 960]	365376000..367219200	1843200
+"model.layers.20.self_attn.q_proj.weight"	BF16	[960, 960]	367219200..369062400	1843200
+"model.layers.20.self_attn.v_proj.weight"	BF16	[320, 960]	369062400..369676800	614400
+"model.layers.21.input_layernorm.weight"	BF16	[960]	369676800..369678720	1920
+"model.layers.21.mlp.down_proj.weight"	BF16	[960, 2560]	369678720..374593920	4915200
+"model.layers.21.mlp.gate_proj.weight"	BF16	[2560, 960]	374593920..379509120	4915200
+"model.layers.21.mlp.up_proj.weight"	BF16	[2560, 960]	379509120..384424320	4915200
+"model.layers.21.post_attention_layernorm.weight"	BF16	[960]	384424320..384426240	1920
+"model.layers.21.self_attn.k_proj.weight"	BF16	[320, 960]	384426240..385040640	614400
+"model.layers.21.self_attn.o_proj.weight"	BF16	[960, 960]	385040640..386883840	1843200
+"model.layers.21.self_attn.q_proj.weight"	BF16	[960, 960]	386883840..388727040	1843200
+"model.layers.21.self_attn.v_proj.weight"	BF16	[320, 960]	388727040..389341440	614400
+"model.layers.22.input_layernorm.weight"	BF16	[960]	389341440..389343360	1920
+"model.layers.22.mlp.down_proj.weight"	BF16	[960, 2560]	389343360..394258560	4915200
+"model.layers.22.mlp.gate_proj.weight"	BF16	[2560, 960]	394258560..399173760	4915200
+"model.layers.22.mlp.up_proj.weight"	BF16	[2560, 960]	399173760..404088960	4915200
+"model.layers.22.post_attention_layernorm.weight"	BF16	[960]	404088960..404090880	1920
+"model.layers.22.self_attn.k_proj.weight"	BF16	[320, 960]	404090880..404705280	614400
+"model.layers.22.self_attn.o_proj.weight"	BF16	[960, 960]	404705280..406548480	1843200
+"model.layers.22.self_attn.q_proj.weight"	BF16	[960, 960]	406548480..408391680	1843200
+"model.layers.22.self_attn.v_proj.weight"	BF16	[320, 960]	408391680..409006080	614400
+"model.layers.23.input_layernorm.weight"	BF16	[960]	409006080..409008000	1920
+"model.layers.23.mlp.down_proj.weight"	BF16	[960, 2560]	409008000..413923200	4915200
+"model.layers.23.mlp.gate_proj.weight"	BF16	[2560, 960]	413923200..418838400	4915200
+"model.layers.23.mlp.up_proj.weight"	BF16	[2560, 960]	418838400..423753600	4915200
+"model.layers.23.post_attention_layernorm.weight"	BF16	[960]	423753600..423755520	1920
+"model.layers.23.self_attn.k_proj.weight"	BF16	[320, 960]	423755520..424369920	614400
+"model.layers.23.self_attn.o_proj.weight"	BF16	[960, 960]	424369920..426213120	1843200
+"model.layers.23.self_attn.q_proj.weight"	BF16	[960, 960]	426213120..428056320	1843200
+"model.layers.23.self_attn.v_proj.weight"	BF16	[320, 960]	428056320..428670720	614400
+"model.layers.24.input_layernorm.weight"	BF16	[960]	428670720..428672640	1920
+"model.layers.24.mlp.down_proj.weight"	BF16	[960, 2560]	428672640..433587840	4915200
+"model.layers.24.mlp.gate_proj.weight"	BF16	[2560, 960]	433587840..438503040	4915200
+"model.layers.24.mlp.up_proj.weight"	BF16	[2560, 960]	438503040..443418240	4915200
+"model.layers.24.post_attention_layernorm.weight"	BF16	[960]	443418240..443420160	1920
+"model.layers.24.self_attn.k_proj.weight"	BF16	[320, 960]	443420160..444034560	614400
+"model.layers.24.self_attn.o_proj.weight"	BF16	[960, 960]	444034560..445877760	1843200
+"model.layers.24.self_attn.q_proj.weight"	BF16	[960, 960]	445877760..447720960	1843200
+"model.layers.24.self_attn.v_proj.weight"	BF16	[320, 960]	447720960..448335360	614400
+"model.layers.25.input_layernorm.weight"	BF16	[960]	448335360..448337280	1920
+"model.layers.25.mlp.down_proj.weight"	BF16	[960, 2560]	448337280..453252480	4915200
+"model.layers.25.mlp.gate_proj.weight"	BF16	[2560, 960]	453252480..458167680	4915200
+"model.layers.25.mlp.up_proj.weight"	BF16	[2560, 960]	458167680..463082880	4915200
+"model.layers.25.post_attention_layernorm.weight"	BF16	[960]	463082880..463084800	1920
+"model.layers.25.self_attn.k_proj.weight"	BF16	[320, 960]	463084800..463699200	614400
+"model.layers.25.self_attn.o_proj.weight"	BF16	[960, 960]	463699200..465542400	1843200
+"model.layers.25.self_attn.q_proj.weight"	BF16	[960, 960]	465542400..467385600	1843200
+"model.layers.25.self_attn.v_proj.weight"	BF16	[320, 960]	467385600..468000000	614400
+"model.layers.26.input_layernorm.weight"	BF16	[960]	468000000..468001920	1920
+"model.layers.26.mlp.down_proj.weight"	BF16	[960, 2560]	468001920..472917120	4915200
+"model.layers.26.mlp.gate_proj.weight"	BF16	[2560, 960]	472917120..477832320	4915200
+"model.layers.26.mlp.up_proj.weight"	BF16	[2560, 960]	477832320..482747520	4915200
+"model.layers.26.post_attention_layernorm.weight"	BF16	[960]	482747520..482749440	1920
+"model.layers.26.self_attn.k_proj.weight"	BF16	[320, 960]	482749440..483363840	614400
+"model.layers.26.self_attn.o_proj.weight"	BF16	[960, 960]	483363840..485207040	1843200
+"model.layers.26.self_attn.q_proj.weight"	BF16	[960, 960]	485207040..487050240	1843200
+"model.layers.26.self_attn.v_proj.weight"	BF16	[320, 960]	487050240..487664640	614400
+"model.layers.27.input_layernorm.weight"	BF16	[960]	487664640..487666560	1920
+"model.layers.27.mlp.down_proj.weight"	BF16	[960, 2560]	487666560..492581760	4915200
+"model.layers.27.mlp.gate_proj.weight"	BF16	[2560, 960]	492581760..497496960	4915200
+"model.layers.27.mlp.up_proj.weight"	BF16	[2560, 960]	497496960..502412160	4915200
+"model.layers.27.post_attention_layernorm.weight"	BF16	[960]	502412160..502414080	1920
+"model.layers.27.self_attn.k_proj.weight"	BF16	[320, 960]	502414080..503028480	614400
+"model.layers.27.self_attn.o_proj.weight"	BF16	[960, 960]	503028480..504871680	1843200
+"model.layers.27.self_attn.q_proj.weight"	BF16	[960, 960]	504871680..506714880	1843200
+"model.layers.27.self_attn.v_proj.weight"	BF16	[320, 960]	506714880..507329280	614400
+"model.layers.28.input_layernorm.weight"	BF16	[960]	507329280..507331200	1920
+"model.layers.28.mlp.down_proj.weight"	BF16	[960, 2560]	507331200..512246400	4915200
+"model.layers.28.mlp.gate_proj.weight"	BF16	[2560, 960]	512246400..517161600	4915200
+"model.layers.28.mlp.up_proj.weight"	BF16	[2560, 960]	517161600..522076800	4915200
+"model.layers.28.post_attention_layernorm.weight"	BF16	[960]	522076800..522078720	1920
+"model.layers.28.self_attn.k_proj.weight"	BF16	[320, 960]	522078720..522693120	614400
+"model.layers.28.self_attn.o_proj.weight"	BF16	[960, 960]	522693120..524536320	1843200
+"model.layers.28.self_attn.q_proj.weight"	BF16	[960, 960]	524536320..526379520	1843200
+"model.layers.28.self_attn.v_proj.weight"	BF16	[320, 960]	526379520..526993920	614400
+"model.layers.29.input_layernorm.weight"	BF16	[960]	526993920..526995840	1920
+"model.layers.29.mlp.down_proj.weight"	BF16	[960, 2560]	526995840..531911040	4915200
+"model.layers.29.mlp.gate_proj.weight"	BF16	[2560, 960]	531911040..536826240	4915200
+"model.layers.29.mlp.up_proj.weight"	BF16	[2560, 960]	536826240..541741440	4915200
+"model.layers.29.post_attention_layernorm.weight"	BF16	[960]	541741440..541743360	1920
+"model.layers.29.self_attn.k_proj.weight"	BF16	[320, 960]	541743360..542357760	614400
+"model.layers.29.self_attn.o_proj.weight"	BF16	[960, 960]	542357760..544200960	1843200
+"model.layers.29.self_attn.q_proj.weight"	BF16	[960, 960]	544200960..546044160	1843200
+"model.layers.29.self_attn.v_proj.weight"	BF16	[320, 960]	546044160..546658560	614400
+"model.layers.3.input_layernorm.weight"	BF16	[960]	546658560..546660480	1920
+"model.layers.3.mlp.down_proj.weight"	BF16	[960, 2560]	546660480..551575680	4915200
+"model.layers.3.mlp.gate_proj.weight"	BF16	[2560, 960]	551575680..556490880	4915200
+"model.layers.3.mlp.up_proj.weight"	BF16	[2560, 960]	556490880..561406080	4915200
+"model.layers.3.post_attention_layernorm.weight"	BF16	[960]	561406080..561408000	1920
+"model.layers.3.self_attn.k_proj.weight"	BF16	[320, 960]	561408000..562022400	614400
+"model.layers.3.self_attn.o_proj.weight"	BF16	[960, 960]	562022400..563865600	1843200
+"model.layers.3.self_attn.q_proj.weight"	BF16	[960, 960]	563865600..565708800	1843200
+"model.layers.3.self_attn.v_proj.weight"	BF16	[320, 960]	565708800..566323200	614400
+"model.layers.30.input_layernorm.weight"	BF16	[960]	566323200..566325120	1920
+"model.layers.30.mlp.down_proj.weight"	BF16	[960, 2560]	566325120..571240320	4915200
+"model.layers.30.mlp.gate_proj.weight"	BF16	[2560, 960]	571240320..576155520	4915200
+"model.layers.30.mlp.up_proj.weight"	BF16	[2560, 960]	576155520..581070720	4915200
+"model.layers.30.post_attention_layernorm.weight"	BF16	[960]	581070720..581072640	1920
+"model.layers.30.self_attn.k_proj.weight"	BF16	[320, 960]	581072640..581687040	614400
+"model.layers.30.self_attn.o_proj.weight"	BF16	[960, 960]	581687040..583530240	1843200
+"model.layers.30.self_attn.q_proj.weight"	BF16	[960, 960]	583530240..585373440	1843200
+"model.layers.30.self_attn.v_proj.weight"	BF16	[320, 960]	585373440..585987840	614400
+"model.layers.31.input_layernorm.weight"	BF16	[960]	585987840..585989760	1920
+"model.layers.31.mlp.down_proj.weight"	BF16	[960, 2560]	585989760..590904960	4915200
+"model.layers.31.mlp.gate_proj.weight"	BF16	[2560, 960]	590904960..595820160	4915200
+"model.layers.31.mlp.up_proj.weight"	BF16	[2560, 960]	595820160..600735360	4915200
+"model.layers.31.post_attention_layernorm.weight"	BF16	[960]	600735360..600737280	1920
+"model.layers.31.self_attn.k_proj.weight"	BF16	[320, 960]	600737280..601351680	614400
+"model.layers.31.self_attn.o_proj.weight"	BF16	[960, 960]	601351680..603194880	1843200
+"model.layers.31.self_attn.q_proj.weight"	BF16	[960, 960]	603194880..605038080	1843200
+"model.layers.31.self_attn.v_proj.weight"	BF16	[320, 960]	605038080..605652480	614400
+"model.layers.4.input_layernorm.weight"	BF16	[960]	605652480..605654400	1920
+"model.layers.4.mlp.down_proj.weight"	BF16	[960, 2560]	605654400..610569600	4915200
+"model.layers.4.mlp.gate_proj.weight"	BF16	[2560, 960]	610569600..615484800	4915200
+"model.layers.4.mlp.up_proj.weight"	BF16	[2560, 960]	615484800..620400000	4915200
+"model.layers.4.post_attention_layernorm.weight"	BF16	[960]	620400000..620401920	1920
+"model.layers.4.self_attn.k_proj.weight"	BF16	[320, 960]	620401920..621016320	614400
+"model.layers.4.self_attn.o_proj.weight"	BF16	[960, 960]	621016320..622859520	1843200
+"model.layers.4.self_attn.q_proj.weight"	BF16	[960, 960]	622859520..624702720	1843200
+"model.layers.4.self_attn.v_proj.weight"	BF16	[320, 960]	624702720..625317120	614400
+"model.layers.5.input_layernorm.weight"	BF16	[960]	625317120..625319040	1920
+"model.layers.5.mlp.down_proj.weight"	BF16	[960, 2560]	625319040..630234240	4915200
+"model.layers.5.mlp.gate_proj.weight"	BF16	[2560, 960]	630234240..635149440	4915200
+"model.layers.5.mlp.up_proj.weight"	BF16	[2560, 960]	635149440..640064640	4915200
+"model.layers.5.post_attention_layernorm.weight"	BF16	[960]	640064640..640066560	1920
+"model.layers.5.self_attn.k_proj.weight"	BF16	[320, 960]	640066560..640680960	614400
+"model.layers.5.self_attn.o_proj.weight"	BF16	[960, 960]	640680960..642524160	1843200
+"model.layers.5.self_attn.q_proj.weight"	BF16	[960, 960]	642524160..644367360	1843200
+"model.layers.5.self_attn.v_proj.weight"	BF16	[320, 960]	644367360..644981760	614400
+"model.layers.6.input_layernorm.weight"	BF16	[960]	644981760..644983680	1920
+"model.layers.6.mlp.down_proj.weight"	BF16	[960, 2560]	644983680..649898880	4915200
+"model.layers.6.mlp.gate_proj.weight"	BF16	[2560, 960]	649898880..654814080	4915200
+"model.layers.6.mlp.up_proj.weight"	BF16	[2560, 960]	654814080..659729280	4915200
+"model.layers.6.post_attention_layernorm.weight"	BF16	[960]	659729280..659731200	1920
+"model.layers.6.self_attn.k_proj.weight"	BF16	[320, 960]	659731200..660345600	614400
+"model.layers.6.self_attn.o_proj.weight"	BF16	[960, 960]	660345600..662188800	1843200
+"model.layers.6.self_attn.q_proj.weight"	BF16	[960, 960]	662188800..664032000	1843200
+"model.layers.6.self_attn.v_proj.weight"	BF16	[320, 960]	664032000..664646400	614400
+"model.layers.7.input_layernorm.weight"	BF16	[960]	664646400..664648320	1920
+"model.layers.7.mlp.down_proj.weight"	BF16	[960, 2560]	664648320..669563520	4915200
+"model.layers.7.mlp.gate_proj.weight"	BF16	[2560, 960]	669563520..674478720	4915200
+"model.layers.7.mlp.up_proj.weight"	BF16	[2560, 960]	674478720..679393920	4915200
+"model.layers.7.post_attention_layernorm.weight"	BF16	[960]	679393920..679395840	1920
+"model.layers.7.self_attn.k_proj.weight"	BF16	[320, 960]	679395840..680010240	614400
+"model.layers.7.self_attn.o_proj.weight"	BF16	[960, 960]	680010240..681853440	1843200
+"model.layers.7.self_attn.q_proj.weight"	BF16	[960, 960]	681853440..683696640	1843200
+"model.layers.7.self_attn.v_proj.weight"	BF16	[320, 960]	683696640..684311040	614400
+"model.layers.8.input_layernorm.weight"	BF16	[960]	684311040..684312960	1920
+"model.layers.8.mlp.down_proj.weight"	BF16	[960, 2560]	684312960..689228160	4915200
+"model.layers.8.mlp.gate_proj.weight"	BF16	[2560, 960]	689228160..694143360	4915200
+"model.layers.8.mlp.up_proj.weight"	BF16	[2560, 960]	694143360..699058560	4915200
+"model.layers.8.post_attention_layernorm.weight"	BF16	[960]	699058560..699060480	1920
+"model.layers.8.self_attn.k_proj.weight"	BF16	[320, 960]	699060480..699674880	614400
+"model.layers.8.self_attn.o_proj.weight"	BF16	[960, 960]	699674880..701518080	1843200
+"model.layers.8.self_attn.q_proj.weight"	BF16	[960, 960]	701518080..703361280	1843200
+"model.layers.8.self_attn.v_proj.weight"	BF16	[320, 960]	703361280..703975680	614400
+"model.layers.9.input_layernorm.weight"	BF16	[960]	703975680..703977600	1920
+"model.layers.9.mlp.down_proj.weight"	BF16	[960, 2560]	703977600..708892800	4915200
+"model.layers.9.mlp.gate_proj.weight"	BF16	[2560, 960]	708892800..713808000	4915200
+"model.layers.9.mlp.up_proj.weight"	BF16	[2560, 960]	713808000..718723200	4915200
+"model.layers.9.post_attention_layernorm.weight"	BF16	[960]	718723200..718725120	1920
+"model.layers.9.self_attn.k_proj.weight"	BF16	[320, 960]	718725120..719339520	614400
+"model.layers.9.self_attn.o_proj.weight"	BF16	[960, 960]	719339520..721182720	1843200
+"model.layers.9.self_attn.q_proj.weight"	BF16	[960, 960]	721182720..723025920	1843200
+"model.layers.9.self_attn.v_proj.weight"	BF16	[320, 960]	723025920..723640320	614400
+"model.norm.weight"	BF16	[960]	723640320..723642240	1920

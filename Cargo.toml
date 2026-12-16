@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "weights", "tensor", "backend", "backend-cpu", "backend-vk",
+    "models", "tokenizer", "kvcache", "scheduler", "sampler", "server",
+    "conformance",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+engine-tensor = { path = "tensor" }
+engine-weights = { path = "weights" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+memmap2 = "0.9"
+tempfile = "3"
+# Only the conformance crate uses this reference implementation.
+safetensors = "=0.8.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"

@@ -1,0 +1,13 @@
+shard_loaded=model-00001-of-00002.safetensors tensors=234 payload_bytes=3213023744
+shard_loaded=model-00002-of-00002.safetensors tensors=76 payload_bytes=847310336
+shard_index_comparison=PASS
+simultaneously_loaded_shards=2
+verified_tensor_count=310
+verified_element_count=2030167040
+verified_payload_bytes=4060334080
+verified_dtype_counts={"BF16": 310}
+combined_open_seconds=4.130654
+combined_open_peak_rss_kib=Some(1560)
+combined_full_scan_seconds=2.539864
+combined_scan_peak_rss_kib=Some(3966660)
+combined_byte_sum=494806292371

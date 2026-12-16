@@ -1,0 +1,8 @@
+//! Untrusted model-weight import. No inference or device logic belongs here.
+#![deny(unsafe_code)]
+
+mod safetensors;
+pub use safetensors::{
+    validate_bytes, Error, Index, LoadLimits, MappedSafetensors, TensorInfo, TensorView,
+    MAX_HEADER_BYTES, MAX_METADATA_ENTRIES, MAX_RANK, MAX_TENSORS,
+};

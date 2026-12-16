@@ -1,0 +1,8 @@
+native_open_seconds=0.018709
+native_open_peak_rss_kib=Some(1416)
+file_bytes=28143920
+tensor_count=76
+payload_bytes=28135424
+native_full_scan_seconds=0.012982
+native_scan_peak_rss_kib=Some(28904)
+native_byte_sum=3168112806

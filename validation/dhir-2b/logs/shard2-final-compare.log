@@ -1,0 +1,7 @@
+comparison=PASS
+reference_version=0.8.0
+verified_tensors=76
+verified_payload_bytes=847310336
+verified_dtype_counts={"BF16": 76}
+names_shapes_dtypes_offsets_metadata_and_payload=EXACT_MATCH
+comparison_seconds=3.077735

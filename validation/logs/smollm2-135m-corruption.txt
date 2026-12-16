@@ -1,0 +1,9 @@
+CASE: original real SmolLM2-135M truncated by one byte
+inspection failed: "tensor \"model.norm.weight\" has invalid or out-of-bounds offsets"
+PASS: rejected truncation
+CASE: original real SmolLM2-135M with one unindexed trailing byte
+inspection failed: "data buffer contains unindexed bytes"
+PASS: rejected trailing bytes
+CASE: file-size policy limit of 1 MiB
+inspection failed: "file size 269060552 exceeds configured or address-space limit"
+PASS: rejected over-limit source

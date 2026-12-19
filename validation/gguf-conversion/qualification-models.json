@@ -1,0 +1,82 @@
+[
+  {
+    "id": "135m-f16",
+    "repository": "bartowski/SmolLM2-135M-Instruct-GGUF",
+    "revision": "09816acd5d99df7be770d85ea30822623dab342c",
+    "filename": "SmolLM2-135M-Instruct-f16.gguf",
+    "size": 270885952,
+    "sha256": "f535f83ec568d040f88ddc04a199fa6da90923bbb41d4dcaed02caa924d6ef57"
+  },
+  {
+    "id": "135m-Q8_0",
+    "repository": "bartowski/SmolLM2-135M-Instruct-GGUF",
+    "revision": "09816acd5d99df7be770d85ea30822623dab342c",
+    "filename": "SmolLM2-135M-Instruct-Q8_0.gguf",
+    "size": 144811360,
+    "sha256": "5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83"
+  },
+  {
+    "id": "135m-Q4_K_M",
+    "repository": "bartowski/SmolLM2-135M-Instruct-GGUF",
+    "revision": "09816acd5d99df7be770d85ea30822623dab342c",
+    "filename": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+    "size": 105454432,
+    "sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d"
+  },
+  {
+    "id": "135m-Q5_K_M",
+    "repository": "bartowski/SmolLM2-135M-Instruct-GGUF",
+    "revision": "09816acd5d99df7be770d85ea30822623dab342c",
+    "filename": "SmolLM2-135M-Instruct-Q5_K_M.gguf",
+    "size": 112103776,
+    "sha256": "731d0c9cf598dada9712242ceddcca88aa0502fc8f9b8f773917df9f9113463a"
+  },
+  {
+    "id": "135m-Q6_K",
+    "repository": "bartowski/SmolLM2-135M-Instruct-GGUF",
+    "revision": "09816acd5d99df7be770d85ea30822623dab342c",
+    "filename": "SmolLM2-135M-Instruct-Q6_K.gguf",
+    "size": 138383200,
+    "sha256": "012e83bc3f8ae14bdead7abdd577bdb0b8ad5a3a913ac1a843a6a3a8d7d5d8a5"
+  },
+  {
+    "id": "1.7b-Q4_K_M",
+    "repository": "bartowski/SmolLM2-1.7B-Instruct-GGUF",
+    "revision": "1f03464768bfcc0319fc50da8ff5fb20b6417ba2",
+    "filename": "SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
+    "size": 1055609824,
+    "sha256": "77665ea4815999596525c636fbeb56ba8b080b46ae85efef4f0d986a139834d7"
+  },
+  {
+    "id": "1.7b-Q5_K_M",
+    "repository": "bartowski/SmolLM2-1.7B-Instruct-GGUF",
+    "revision": "1f03464768bfcc0319fc50da8ff5fb20b6417ba2",
+    "filename": "SmolLM2-1.7B-Instruct-Q5_K_M.gguf",
+    "size": 1225479136,
+    "sha256": "401022fb56129a2906165e92afd816c70fa91063aecf490701f097c0fb0264e0"
+  },
+  {
+    "id": "1.7b-Q6_K",
+    "repository": "bartowski/SmolLM2-1.7B-Instruct-GGUF",
+    "revision": "1f03464768bfcc0319fc50da8ff5fb20b6417ba2",
+    "filename": "SmolLM2-1.7B-Instruct-Q6_K.gguf",
+    "size": 1405965280,
+    "sha256": "444d078fb1e14d1e35247a4f50f075d75be789713d9274c8f2cb3452b8ea01a3"
+  },
+  {
+    "id": "3b-Q4_K_M",
+    "repository": "TheBloke/open-llama-3b-v2-wizard-evol-instuct-v2-196k-GGUF",
+    "revision": "5cbc01e1bca00ade69e2f7bd1dfd44c1f1d99a8d",
+    "filename": "open-llama-3b-v2-wizard-evol-instuct-v2-196k.Q4_K_M.gguf",
+    "size": 2580116224,
+    "sha256": "9f7e118bd96db067d5ed651afdef3279417d94bbaeeb8091bb6604b9248d078a"
+  },
+  {
+    "id": "7b-Q4_K_M",
+    "repository": "bartowski/emma-500-llama2-7b-GGUF",
+    "revision": "9566c81ad3efee991b84deb2e4df0056c8a0c502",
+    "filename": "emma-500-llama2-7b-Q4_K_M.gguf",
+    "size": 4081005216,
+    "sha256": "2ddd45e43149231f90091b187301831f1dd478542ab2fd86929129f2f04b79de"
+  }
+]

@@ -1,21 +1,89 @@
-# Rust inference engine — milestone 1
+# Rust inference engine
 
-A new, original native Rust LLM inference engine. This repository implements the
-safetensors import milestone and scaffolds the remaining architecture. It does not
-contain llama.cpp, a graph interpreter, a model forward pass, or a serving runtime.
+A native Rust LLM inference engine. This repository implements Safetensors and
+GGUF conversion and Rust Inference Format (RIF) 1.1. Model execution and serving are
+scaffolded for later milestones.
 The repository name and `engine-*` package prefixes are provisional.
 
 ## Run
 
 Install a stable Rust toolchain (tested on Rust/Cargo 1.100.1, x86_64 Linux).
-All project sources are Rust; the upstream safetensors crate is a reference-only
-dev dependency of `engine-conformance`, not a runtime parser dependency.
+The upstream safetensors crate is a reference-only dev dependency of
+`engine-conformance`, not a runtime parser dependency.
 
 ```sh
 cargo test --locked --workspace --all-targets
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
+
+## Rust Inference Format
+
+[RIF 1.1](docs/RIF_FORMAT_SPEC_v1.1.md) is the engine's only native model format.
+It stores architecture metadata and hardware-neutral tensor bytes, including
+dense row-major weights and ten block encodings. Reconvert the original
+checkpoint with `engine convert` if you have a RIF 1.0 artifact.
+
+```sh
+cargo run --locked -p engine-format --bin engine -- inspect --model model.rif
+cargo run --locked -p engine-format --bin engine -- validate --model model.rif
+```
+
+Both commands validate every section and report the format version. Inspect also
+reports architecture, shapes, storage encodings, ties and tokenizer section
+availability. Use `validate --model model.rif --against ./source` for exact
+checkpoint comparison. Use
+`--snapshot-dir DIR` to place the private snapshot on a disk with sufficient
+space, and `--max-file-bytes N` to set the maximum accepted artifact size.
+The library provides sequential RIF 1.1 writing through `engine_format::write`.
+Each tensor declares its raw or block storage encoding. `RifReader::from_stream` and `RifReader::from_bytes`
+provide encoded payload access. See the [1.1 validation report](validation/rif-1.1/report.md)
+for golden fixture regeneration and storage measurements.
+
+## Convert a Hugging Face checkpoint
+
+```sh
+cargo run --locked --release -p engine-format --bin engine -- \
+  convert --model ./model-directory --output model.rif
+```
+
+The converter imports single-file and sharded Llama-style and Dhir Safetensors
+checkpoints as dense RIF 1.1.
+It preserves FP32, FP16, and BF16 weights, available tokenizer assets, and
+generation configuration. Before publication it validates the staged RIF and
+compares every logical tensor against its source. See the
+[Hugging Face import profiles](docs/HF_RIF_IMPORT_v1.md) for the mapping and
+[conversion conformance](validation/rif-conversion/reproduce.md) for reproduction.
+
+## Convert a GGUF model
+
+```sh
+cargo run --locked --release -p engine-format --bin engine -- \
+  convert --model model.gguf --output model.rif
+```
+
+The native converter accepts single-file little-endian GGUF v3 models from the
+standard bias-free Llama producer profile. It emits RIF 1.1 with F32, F16, BF16,
+and supported packed blocks in the same artifact. It preserves packed rows and
+reorders the Q/K projections for split-half RoPE. It also preserves typed GGUF
+tokenizer metadata and aliases the embeddings when the source omits its output
+projection. It verifies the staged result against a private source snapshot
+before publishing to a new destination.
+
+See the [GGUF conversion report](validation/gguf-conversion/report.md) for source
+requirements and the [real-model qualification](validation/gguf-conversion/qualification.md)
+for pinned fixtures, independent conformance checks, and repeated conversion benchmarks.
+
+The [conversion compatibility matrix and CLI guide](docs/RIF_CONVERSION_COMPATIBILITY.md)
+lists admitted profiles and producer constraints. The
+[runtime integration contract](docs/RIF_RUNTIME_INTEGRATION.md) describes
+backend admission and tensor access. The
+[RIF 1.1 consolidation report](validation/rif-consolidation/report.md)
+covers the format migration and regression checks. The
+[conversion handoff report](validation/gguf-conversion/handoff.md) consolidates
+historical performance and correctness measurements.
+
+## Safetensors
 
 Inspect your model's safetensors file (one shard per invocation):
 
@@ -59,7 +127,8 @@ validation errors. No tensor float conversions happen during listing.
 
 | Directory | Milestone and ownership |
 |---|---|
-| weights/ | M1 native safetensors importer, checked metadata, safe mmap access; later GGUF and own repacked format |
+| weights/ | M1 native safetensors importer, checked metadata, safe mmap access |
+| engine-format/ | Native RIF reader, writer, Safetensors and GGUF converters, and CLI |
 | tensor/ | M1 dtype vocabulary and checked storage sizing; later shapes, layouts and quantization blocks |
 | backend/ | M2 typed Backend trait |
 | backend-cpu/ | M2 fp32 reference CPU kernels; M4 SIMD and Rayon |
@@ -70,7 +139,7 @@ validation errors. No tensor float conversions happen during listing.
 | scheduler/ | M6 continuous batching |
 | sampler/ | M3 seeded sampling |
 | server/ | M5 axum, OpenAI-compatible API, SSE, cancellation |
-| conformance/ | M1 differential file-format tests; M2 fixed reference logits |
+| conformance/ | Safetensors differential tests and RIF golden fixtures and conformance tests |
 
 The placeholder crates intentionally have no speculative operator API or
 unused dependencies. The dependency direction planned for M2 is
@@ -203,7 +272,7 @@ The runtime importer implements the spec in original Rust and does not call
 upstream safetensors. Packed safetensors dtypes are not GGUF block encodings.
 No GGUF or quantized block layout was assumed or implemented in M1.
 
-## Next milestone (not started)
+## Planned model execution
 
 M2 starts with a fixed tiny Llama-style reference checkpoint and reference
 fp32 logits (fixed model config, token IDs, weights, and reference version).
@@ -212,4 +281,4 @@ then design the typed Backend op API and implement CPU fp32 forward.
 Report maximum absolute error, relative error with appropriate near-zero
 handling, and the worst offending vocabulary index. Model execution will stay
 backend-agnostic; later runtime formats and packing are independent of the
-importer. No changes to the remaining milestone order have been made.
+importer and RIF container.

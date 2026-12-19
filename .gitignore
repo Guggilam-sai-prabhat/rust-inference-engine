@@ -1,4 +1,6 @@
 /target/
 *.safetensors
 *.gguf
+!conformance/fixtures/gguf/llama-mixed.gguf
+!conformance/fixtures/gguf/llama-dense.gguf
 *.engineweights

@@ -5,9 +5,10 @@ use serde::{Deserialize, Deserializer};
 use std::collections::{btree_map::Entry, BTreeMap};
 use std::fmt;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Mutex;
 
 const PREFIX_BYTES: usize = 8;
 /// The upstream parser also uses a 100,000,000-byte header ceiling.
@@ -159,47 +160,8 @@ impl MappedSafetensors {
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NONBLOCK);
         }
-        let mut source = options.open(path)?;
-        let metadata = source.metadata()?;
-        if !metadata.is_file() {
-            return Err(Error::NotRegularFile);
-        }
-        let file_len = checked_file_len(metadata.len(), limits)?;
-        if file_len < PREFIX_BYTES {
-            return Err(Error::MissingPrefix);
-        }
-
-        let mut prefix = [0u8; PREFIX_BYTES];
-        source.read_exact(&mut prefix)?;
-        let header_len = checked_header_len(&prefix, file_len, limits)?;
-        let mut header = Vec::new();
-        header
-            .try_reserve_exact(header_len)
-            .map_err(|_| Error::HeaderAllocation)?;
-        header.resize(header_len, 0);
-        source.read_exact(&mut header)?;
-        let index = parse_header(&header, file_len)?;
-        // Only after full header and offset validation do we reserve snapshot disk
-        // space. Copy a bounded number of bytes; never allocate a weight-sized Vec.
-        let mut snapshot = match snapshot_dir {
-            Some(dir) => tempfile::tempfile_in(dir)?,
-            None => tempfile::tempfile()?,
-        };
-        snapshot.write_all(&prefix)?;
-        snapshot.write_all(&header)?;
-        let copied = io::copy(
-            &mut (&mut source).take(index.data_len as u64),
-            &mut snapshot,
-        )?;
-        if copied != index.data_len as u64 {
-            return Err(Error::SourceLengthChanged);
-        }
-        let mut extra = [0u8; 1];
-        if source.read(&mut extra)? != 0 {
-            return Err(Error::SourceLengthChanged);
-        }
-        snapshot.flush()?;
-        // No further writes; dropping this handle leaves only the read-only map.
+        let source = options.open(path)?;
+        let (index, snapshot, file_len) = snapshot_file(source, limits, snapshot_dir)?;
         let map = map_private_snapshot(snapshot, file_len)?;
         Ok(Self { index, map })
     }
@@ -215,6 +177,146 @@ impl MappedSafetensors {
             info,
             bytes: self.map.get(start..end)?,
         })
+    }
+}
+
+fn snapshot_file(
+    mut source: File,
+    limits: LoadLimits,
+    snapshot_dir: Option<&Path>,
+) -> Result<(Index, File, usize), Error> {
+    let metadata = source.metadata()?;
+    if !metadata.is_file() {
+        return Err(Error::NotRegularFile);
+    }
+    let file_len = checked_file_len(metadata.len(), limits)?;
+    if file_len < PREFIX_BYTES {
+        return Err(Error::MissingPrefix);
+    }
+
+    let mut prefix = [0u8; PREFIX_BYTES];
+    source.read_exact(&mut prefix)?;
+    let header_len = checked_header_len(&prefix, file_len, limits)?;
+    let mut header = Vec::new();
+    header
+        .try_reserve_exact(header_len)
+        .map_err(|_| Error::HeaderAllocation)?;
+    header.resize(header_len, 0);
+    source.read_exact(&mut header)?;
+    let index = parse_header(&header, file_len)?;
+    // Only after full header and offset validation do we reserve snapshot disk
+    // space. Copy a bounded number of bytes; never allocate a weight-sized Vec.
+    let mut snapshot = match snapshot_dir {
+        Some(dir) => tempfile::tempfile_in(dir)?,
+        None => tempfile::tempfile()?,
+    };
+    snapshot.write_all(&prefix)?;
+    snapshot.write_all(&header)?;
+    let copied = {
+        let payload = (&mut source).take(index.data_len as u64);
+        // Group Windows file IO into larger requests for the snapshot copy.
+        #[cfg(windows)]
+        let payload = io::BufReader::with_capacity(1 << 20, payload);
+        io::copy(&mut { payload }, &mut snapshot)?
+    };
+    if copied != index.data_len as u64 {
+        return Err(Error::SourceLengthChanged);
+    }
+    let mut extra = [0u8; 1];
+    if source.read(&mut extra)? != 0 {
+        return Err(Error::SourceLengthChanged);
+    }
+    snapshot.flush()?;
+    Ok((index, snapshot, file_len))
+}
+
+/// Validated private snapshot with bounded buffered IO and no mapped pages.
+#[derive(Debug)]
+pub struct SnapshotSafetensors {
+    index: Index,
+    file: Mutex<SnapshotFile>,
+    file_len: u64,
+}
+
+#[derive(Debug)]
+struct SnapshotFile {
+    input: BufReader<File>,
+    position: u64,
+}
+
+impl SnapshotSafetensors {
+    /// Takes an opened input so callers can enforce directory confinement before parsing.
+    /// The caller can apportion the read buffer independently of the snapshot size limit.
+    pub fn from_file(
+        mut source: File,
+        limits: LoadLimits,
+        snapshot_dir: Option<&Path>,
+        read_buffer_bytes: usize,
+    ) -> Result<Self, Error> {
+        if !source.metadata()?.is_file() {
+            return Err(Error::NotRegularFile);
+        }
+        source.seek(SeekFrom::Start(0))?;
+        let (index, mut file, file_len) = snapshot_file(source, limits, snapshot_dir)?;
+        file.seek(SeekFrom::Start(0))?;
+        Ok(Self {
+            index,
+            file: Mutex::new(SnapshotFile {
+                input: BufReader::with_capacity(read_buffer_bytes, file),
+                position: 0,
+            }),
+            file_len: file_len as u64,
+        })
+    }
+
+    pub fn index(&self) -> &Index {
+        &self.index
+    }
+
+    pub fn file_len(&self) -> u64 {
+        self.file_len
+    }
+
+    pub fn tensor_reader(&self, name: &str) -> Option<TensorReader<'_>> {
+        let info = self.index.tensors.get(name)?;
+        let start = self.index.data_start.checked_add(info.offsets.start)?;
+        let end = self.index.data_start.checked_add(info.offsets.end)?;
+        Some(TensorReader {
+            file: &self.file,
+            offset: start as u64,
+            end: end as u64,
+        })
+    }
+}
+
+/// Independent bounded cursor over one tensor in a private snapshot.
+pub struct TensorReader<'a> {
+    file: &'a Mutex<SnapshotFile>,
+    offset: u64,
+    end: u64,
+}
+
+impl Read for TensorReader<'_> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        let count = (self.end - self.offset).min(output.len() as u64) as usize;
+        if count == 0 {
+            return Ok(0);
+        }
+        let mut file = self
+            .file
+            .lock()
+            .map_err(|_| io::Error::other("snapshot lock poisoned"))?;
+        if self.offset != file.position {
+            file.input.seek(SeekFrom::Start(self.offset))?;
+            file.position = self.offset;
+        }
+        let read = file.input.read(&mut output[..count])?;
+        self.offset += read as u64;
+        file.position = self.offset;
+        if read == 0 {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        }
+        Ok(read)
     }
 }
 

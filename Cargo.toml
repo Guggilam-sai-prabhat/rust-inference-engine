@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "weights", "tensor", "backend", "backend-cpu", "backend-vk",
     "models", "tokenizer", "kvcache", "scheduler", "sampler", "server",
-    "conformance",
+    "conformance", "engine-format",
 ]
 
 [workspace.package]
@@ -13,6 +13,7 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
+engine-format = { path = "engine-format" }
 engine-tensor = { path = "tensor" }
 engine-weights = { path = "weights" }
 serde = { version = "1", features = ["derive"] }

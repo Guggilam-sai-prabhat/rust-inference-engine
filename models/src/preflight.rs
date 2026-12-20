@@ -1,0 +1,116 @@
+use crate::config::{DecoderConfig, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
+use engine_backend::ExecutionCapabilities;
+use engine_format::runtime::{BackendCapabilities, Profile, TensorUse};
+use engine_format::{Index, TensorEncoding};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Hardware-neutral preflight adapter connecting `engine_format::runtime::AdmittedModel`
+/// to any `engine_backend::Backend`'s `ExecutionCapabilities`.
+#[derive(Debug, Clone)]
+pub struct DecoderPreflight {
+    capabilities: ExecutionCapabilities,
+}
+
+impl DecoderPreflight {
+    pub fn new(capabilities: ExecutionCapabilities) -> Self {
+        Self { capabilities }
+    }
+}
+
+impl BackendCapabilities for DecoderPreflight {
+    fn check_model(&self, profile: Profile, index: &Index) -> Result<(), String> {
+        let config = DecoderConfig::from_index(profile, index)?;
+        let expected = config.expected_roles();
+
+        let mut present = BTreeSet::new();
+        for tensor in index.tensors() {
+            let Some(expected_shape) = expected.get(&tensor.name) else {
+                return Err(format!("unexpected tensor role {:?}", tensor.name));
+            };
+            if &tensor.shape != expected_shape {
+                return Err(format!(
+                    "tensor role {:?} has shape {:?}, expected {expected_shape:?}",
+                    tensor.name, tensor.shape
+                ));
+            }
+            present.insert(tensor.name.as_str());
+        }
+        for name in expected.keys() {
+            if !present.contains(name.as_str()) {
+                return Err(format!("missing required tensor role {name:?}"));
+            }
+        }
+
+        // Validate semantic embedding tie against validated owner descriptors.
+        let emb = index
+            .tensor_by_name(TOKEN_EMBEDDING)
+            .ok_or_else(|| format!("missing {TOKEN_EMBEDDING:?}"))?;
+        let out = index
+            .tensor_by_name(OUTPUT_WEIGHT)
+            .ok_or_else(|| format!("missing {OUTPUT_WEIGHT:?}"))?;
+        if config.tied_embeddings {
+            if out.shared_with != Some(emb.id) {
+                return Err(format!(
+                    "tied_embeddings is true, but {OUTPUT_WEIGHT:?} does not alias {TOKEN_EMBEDDING:?}"
+                ));
+            }
+        } else if out.shared_with.is_some() {
+            return Err(format!(
+                "tied_embeddings is false, but {OUTPUT_WEIGHT:?} aliases tensor ID {:?}",
+                out.shared_with
+            ));
+        }
+
+        // Check aggregate unique weight memory budget (aliases are not double-counted).
+        let mut unique_owners: BTreeMap<u32, u64> = BTreeMap::new();
+        for tensor in index.tensors() {
+            let owner_id = tensor.shared_with.unwrap_or(tensor.id);
+            let owner = index
+                .tensor(owner_id)
+                .ok_or_else(|| format!("missing owner tensor ID {owner_id}"))?;
+            let bytes = owner.payload.end.saturating_sub(owner.payload.start);
+            unique_owners.insert(owner_id, bytes);
+        }
+        let total_weight_bytes: u64 = unique_owners
+            .values()
+            .try_fold(0u64, |acc, &len| acc.checked_add(len))
+            .ok_or_else(|| "aggregate weight byte count overflow".to_string())?;
+        if total_weight_bytes > self.capabilities.max_weight_bytes {
+            return Err(format!(
+                "unique model weight payload ({total_weight_bytes} bytes) exceeds backend budget ({} bytes)",
+                self.capabilities.max_weight_bytes
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_tensor(&self, profile: Profile, tensor: TensorUse<'_>) -> Result<(), String> {
+        let _ = profile;
+        match tensor.encoding {
+            TensorEncoding::Raw => {
+                if !self.capabilities.supports_dense_dtype(tensor.owner.dtype) {
+                    return Err(format!(
+                        "dense dtype {} is not supported by this backend",
+                        tensor.owner.dtype
+                    ));
+                }
+            }
+            TensorEncoding::Block(_) => {
+                if !self.capabilities.supports_block_encodings {
+                    return Err(format!(
+                        "packed block encoding {} is not supported by this backend; dense FP32/FP16/BF16 weights are required",
+                        tensor.encoding.name()
+                    ));
+                }
+            }
+        }
+        // Re-check shape against the role's expected geometry even for aliases.
+        if tensor.role.shape != tensor.owner.shape {
+            return Err(format!(
+                "role shape {:?} differs from owner shape {:?}",
+                tensor.role.shape, tensor.owner.shape
+            ));
+        }
+        Ok(())
+    }
+}

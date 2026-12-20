@@ -59,10 +59,18 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "engine-backend"
 version = "0.1.0"
+dependencies = [
+ "engine-tensor",
+ "thiserror",
+]
 
 [[package]]
 name = "engine-backend-cpu"
 version = "0.1.0"
+dependencies = [
+ "engine-backend",
+ "engine-tensor",
+]
 
 [[package]]
 name = "engine-backend-vk"
@@ -72,7 +80,10 @@ version = "0.1.0"
 name = "engine-conformance"
 version = "0.1.0"
 dependencies = [
+ "engine-backend",
+ "engine-backend-cpu",
  "engine-format",
+ "engine-models",
  "engine-tensor",
  "engine-weights",
  "safetensors",
@@ -102,6 +113,14 @@ version = "0.1.0"
 [[package]]
 name = "engine-models"
 version = "0.1.0"
+dependencies = [
+ "engine-backend",
+ "engine-format",
+ "engine-tensor",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "engine-sampler"

@@ -13,7 +13,10 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
+engine-backend = { path = "backend" }
+engine-backend-cpu = { path = "backend-cpu" }
 engine-format = { path = "engine-format" }
+engine-models = { path = "models" }
 engine-tensor = { path = "tensor" }
 engine-weights = { path = "weights" }
 serde = { version = "1", features = ["derive"] }

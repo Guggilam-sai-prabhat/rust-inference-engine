@@ -9,7 +9,10 @@ publish.workspace = true
 workspace = true
 
 [dev-dependencies]
+engine-backend.workspace = true
+engine-backend-cpu.workspace = true
 engine-format.workspace = true
+engine-models.workspace = true
 engine-weights.workspace = true
 engine-tensor.workspace = true
 safetensors.workspace = true

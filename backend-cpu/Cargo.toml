@@ -8,3 +8,7 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+engine-backend.workspace = true
+engine-tensor.workspace = true
+

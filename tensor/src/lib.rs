@@ -76,6 +76,11 @@ impl DType {
             Self::F8E5M2Fnuz => "F8_E5M2FNUZ",
         }
     }
+    /// Returns `true` for dense floating-point storage types (`F32`, `F16`, `BF16`).
+    pub const fn is_dense_float(self) -> bool {
+        matches!(self, Self::F32 | Self::F16 | Self::BF16)
+    }
+
     /// Validates nonzero dimensions even for empty tensors, since future
     /// kernels can derive strides from them. Scalars have one element.
     pub fn checked_storage_bytes(self, dims: &[usize]) -> Option<usize> {
@@ -90,6 +95,42 @@ impl DType {
             None
         }
     }
+}
+
+/// Convert IEEE 754 binary16 bits to binary32.
+///
+/// Preserves signed zero, subnormals, normals, infinities, and NaNs.
+#[inline]
+pub fn f16_bits_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exp = u32::from((bits >> 10) & 0x1f);
+    let frac = u32::from(bits & 0x03ff);
+    match exp {
+        0 => {
+            if frac == 0 {
+                f32::from_bits(sign)
+            } else {
+                // Subnormal binary16 values are exact integer multiples of 2^-24.
+                let magnitude = frac as f32 * f32::from_bits(0x3380_0000);
+                f32::from_bits(magnitude.to_bits() | sign)
+            }
+        }
+        0x1f => {
+            if frac == 0 {
+                f32::from_bits(sign | 0x7f80_0000)
+            } else {
+                // Preserve quiet/payload bits while ensuring NaN.
+                f32::from_bits(sign | 0x7fc0_0000 | (frac << 13))
+            }
+        }
+        _ => f32::from_bits(sign | ((exp + 112) << 23) | (frac << 13)),
+    }
+}
+
+/// Convert IEEE-style bfloat16 bits to binary32.
+#[inline]
+pub fn bf16_bits_to_f32(bits: u16) -> f32 {
+    f32::from_bits(u32::from(bits) << 16)
 }
 
 impl fmt::Display for DType {
@@ -149,5 +190,28 @@ mod tests {
         assert_eq!(DType::F4.checked_storage_bytes(&[2]), Some(1));
         assert_eq!(DType::F6E2M3.checked_storage_bytes(&[4]), Some(3));
         assert_eq!(DType::F4.checked_storage_bytes(&[1]), None);
+    }
+
+    #[test]
+    fn f16_and_bf16_conversions_preserve_special_values() {
+        assert_eq!(f16_bits_to_f32(0x0000).to_bits(), 0.0f32.to_bits());
+        assert_eq!(f16_bits_to_f32(0x8000).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(f16_bits_to_f32(0x3c00), 1.0);
+        assert_eq!(f16_bits_to_f32(0xc000), -2.0);
+        // Smallest positive f16 subnormal: 2^-24
+        assert_eq!(f16_bits_to_f32(0x0001), 2.0f32.powi(-24));
+        assert_eq!(f16_bits_to_f32(0x8001), -2.0f32.powi(-24));
+        // Largest f16 subnormal: 1023 * 2^-24
+        assert_eq!(f16_bits_to_f32(0x03ff), 1023.0 * 2.0f32.powi(-24));
+        assert_eq!(f16_bits_to_f32(0x7c00), f32::INFINITY);
+        assert_eq!(f16_bits_to_f32(0xfc00), f32::NEG_INFINITY);
+        assert!(f16_bits_to_f32(0x7e00).is_nan());
+
+        assert_eq!(bf16_bits_to_f32(0x0000).to_bits(), 0.0f32.to_bits());
+        assert_eq!(bf16_bits_to_f32(0x8000).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(bf16_bits_to_f32(0x3f80), 1.0);
+        assert_eq!(bf16_bits_to_f32(0xc000), -2.0);
+        assert_eq!(bf16_bits_to_f32(0x7f80), f32::INFINITY);
+        assert!(bf16_bits_to_f32(0x7fc0).is_nan());
     }
 }

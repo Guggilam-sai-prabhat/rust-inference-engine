@@ -132,14 +132,14 @@ import subprocess
 
 models = json.loads(Path('validation/gguf-conversion/qualification-models.json').read_text())
 for model in models:
-    file = model['filename']
-    url = f"https://huggingface.co/{model['repository']}/resolve/{model['revision']}/{file}?download=true"
-    subprocess.run(['curl', '--fail', '--location', '--retry', '2', url,
-                    '--output', f'target/qualification-models/{file}'], check=True)
+file = model['filename']
+url = f"https://huggingface.co/{model['repository']}/resolve/{model['revision']}/{file}?download=true"
+subprocess.run(['curl', '--fail', '--location', '--retry', '2', url,
+                '--output', f'target/qualification-models/{file}'], check=True)
 PY
 python -B validation/gguf-conversion/benchmark.py target/release/engine \
-    validation/gguf-conversion/qualification-models.json target/qualification-models target/qualification-runs \
-    --upstream /path/to/llama.cpp/gguf-py/gguf --rust-decoder target/release/examples/decode_rif_blocks
+validation/gguf-conversion/qualification-models.json target/qualification-models target/qualification-runs \
+--upstream /path/to/llama.cpp/gguf-py/gguf --rust-decoder target/release/examples/decode_rif_blocks
 
 cargo test --locked --workspace --all-targets
 cargo fmt --all -- --check

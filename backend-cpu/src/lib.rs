@@ -1,7 +1,14 @@
 //! Scalar CPU reference backend for dense FP32/FP16/BF16 weights with FP32 compute.
 #![forbid(unsafe_code)]
 
-use engine_backend::{Backend, BackendError, ExecutionCapabilities, Result};
+mod kvcache;
+
+pub use kvcache::CpuKvCache;
+
+use engine_backend::{
+    Backend, BackendError, ExecutionCapabilities, KvCacheConfig, KvCacheSpec, Result,
+    DEFAULT_MAX_KV_CACHE_BYTES,
+};
 use engine_tensor::{bf16_bits_to_f32, f16_bits_to_f32, DType};
 use std::sync::Arc;
 
@@ -14,6 +21,8 @@ pub struct CpuReferenceConfig {
     pub max_weight_bytes: u64,
     /// Maximum sequence length permitted for a forward pass.
     pub max_context_len: usize,
+    /// Maximum aggregate KV cache bytes permitted for a single sequence cache.
+    pub max_kv_cache_bytes: u64,
 }
 
 impl Default for CpuReferenceConfig {
@@ -21,6 +30,7 @@ impl Default for CpuReferenceConfig {
         Self {
             max_weight_bytes: 8 << 30,
             max_context_len: 16_384,
+            max_kv_cache_bytes: DEFAULT_MAX_KV_CACHE_BYTES,
         }
     }
 }
@@ -114,6 +124,7 @@ impl CpuTensor {
 impl Backend for CpuReferenceBackend {
     type Weight = CpuWeight;
     type Tensor = CpuTensor;
+    type KvCache = CpuKvCache;
 
     fn capabilities(&self) -> ExecutionCapabilities {
         ExecutionCapabilities {
@@ -121,7 +132,37 @@ impl Backend for CpuReferenceBackend {
             supports_block_encodings: false,
             max_weight_bytes: self.config.max_weight_bytes,
             max_context_len: self.config.max_context_len,
+            max_kv_cache_bytes: self.config.max_kv_cache_bytes,
         }
+    }
+
+    fn create_kv_cache(&self, spec: KvCacheSpec, config: KvCacheConfig) -> Result<Self::KvCache> {
+        CpuKvCache::new(spec, config, self.config.max_kv_cache_bytes)
+    }
+
+    fn reserve_kv_cache(&self, cache: &mut Self::KvCache, target_tokens: usize) -> Result<()> {
+        cache.reserve(target_tokens)
+    }
+
+    fn cached_causal_gqa(
+        &self,
+        cache: &mut Self::KvCache,
+        layer: usize,
+        q: &Self::Tensor,
+        k: &Self::Tensor,
+        v: &Self::Tensor,
+        start_pos: usize,
+        scale: f32,
+    ) -> Result<Self::Tensor> {
+        cache.append_and_attend(layer, q, k, v, start_pos, scale)
+    }
+
+    fn commit_kv_cache(&self, cache: &mut Self::KvCache, new_seq_len: usize) -> Result<()> {
+        cache.commit(new_seq_len)
+    }
+
+    fn rollback_kv_cache(&self, cache: &mut Self::KvCache) {
+        cache.rollback();
     }
 
     fn upload_dense_weight(
@@ -536,6 +577,12 @@ impl Backend for CpuReferenceBackend {
                 message: format!("head_dim must be positive and even, got {head_dim}"),
             });
         }
+        start_pos
+            .checked_add(seq_len)
+            .ok_or_else(|| BackendError::InvalidArgument {
+                op: "rope_split_half",
+                message: format!("start_pos ({start_pos}) + seq_len ({seq_len}) overflows usize"),
+            })?;
         let half = head_dim / 2;
         let inv_freq: Vec<f32> = (0..half)
             .map(|i| 1.0f32 / theta.powf((2 * i) as f32 / (head_dim as f32)))
@@ -725,6 +772,27 @@ impl Backend for CpuReferenceBackend {
             .collect();
         Ok(CpuTensor {
             shape: gate.shape.clone(),
+            data,
+        })
+    }
+
+    fn slice_last_row(&self, input: &Self::Tensor) -> Result<Self::Tensor> {
+        let [rows, cols] = input.shape.as_slice() else {
+            return Err(BackendError::ShapeMismatch {
+                op: "slice_last_row",
+                message: format!("expected rank-2 tensor [rows, cols], got {:?}", input.shape),
+            });
+        };
+        if *rows == 0 {
+            return Err(BackendError::ShapeMismatch {
+                op: "slice_last_row",
+                message: "cannot slice last row of an empty [0, cols] tensor".into(),
+            });
+        }
+        let start = (*rows - 1) * (*cols);
+        let data = input.data[start..start + *cols].to_vec();
+        Ok(CpuTensor {
+            shape: vec![1, *cols],
             data,
         })
     }
@@ -1022,5 +1090,115 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn cached_causal_gqa_matches_uncached_and_enforces_invariants() {
+        use engine_backend::{KvCache, KvCacheError, SequenceId};
+
+        let backend = CpuReferenceBackend::new();
+        // 2 layers, q_heads=4, kv_heads=2, head_dim=2, seq=3
+        let spec = KvCacheSpec::f32(2, 2, 2, 8);
+        let cfg = KvCacheConfig::for_sequence(SequenceId(7), 1024)
+            .with_initial_capacity(2)
+            .with_growth_chunk(2);
+        let mut cache = backend.create_kv_cache(spec, cfg).unwrap();
+        assert_eq!(cache.sequence_id(), SequenceId(7));
+        assert_eq!(cache.capacity_tokens(), 2);
+        assert_eq!(cache.seq_len(), 0);
+
+        let q_full = CpuTensor::from_vec(
+            vec![3, 4, 2],
+            (0..24).map(|i| (i as f32 - 10.0) * 0.1).collect(),
+        )
+        .unwrap();
+        let k_full = CpuTensor::from_vec(
+            vec![3, 2, 2],
+            (0..12).map(|i| (i as f32 - 5.0) * 0.2).collect(),
+        )
+        .unwrap();
+        let v_full = CpuTensor::from_vec(
+            vec![3, 2, 2],
+            (0..12).map(|i| (i as f32 + 1.0) * 0.3).collect(),
+        )
+        .unwrap();
+        let scale = (2.0f32).powf(-0.5);
+        let expected = backend
+            .causal_gqa(&q_full, &k_full, &v_full, scale)
+            .unwrap();
+
+        // Prefill first 2 tokens across both layers.
+        let q_pre = CpuTensor::from_vec(vec![2, 4, 2], q_full.as_slice()[..16].to_vec()).unwrap();
+        let k_pre = CpuTensor::from_vec(vec![2, 2, 2], k_full.as_slice()[..8].to_vec()).unwrap();
+        let v_pre = CpuTensor::from_vec(vec![2, 2, 2], v_full.as_slice()[..8].to_vec()).unwrap();
+        let out_pre_l0 = backend
+            .cached_causal_gqa(&mut cache, 0, &q_pre, &k_pre, &v_pre, 0, scale)
+            .unwrap();
+        // Committing with only layer 0 updated must fail cleanly.
+        assert!(matches!(
+            backend.commit_kv_cache(&mut cache, 2),
+            Err(BackendError::KvCache(KvCacheError::InconsistentState {
+                layer: 1,
+                layer_len: 0,
+                expected_len: 2
+            }))
+        ));
+        // Updating layer 1 completes the step.
+        let _out_pre_l1 = backend
+            .cached_causal_gqa(&mut cache, 1, &q_pre, &k_pre, &v_pre, 0, scale)
+            .unwrap();
+        backend.commit_kv_cache(&mut cache, 2).unwrap();
+        assert_eq!(cache.seq_len(), 2);
+        assert_eq!(out_pre_l0.as_slice(), &expected.as_slice()[..16]);
+
+        // Decode 3rd token (triggers bounded growth from 2 -> 4 tokens).
+        let q_dec = CpuTensor::from_vec(vec![1, 4, 2], q_full.as_slice()[16..].to_vec()).unwrap();
+        let k_dec = CpuTensor::from_vec(vec![1, 2, 2], k_full.as_slice()[8..].to_vec()).unwrap();
+        let v_dec = CpuTensor::from_vec(vec![1, 2, 2], v_full.as_slice()[8..].to_vec()).unwrap();
+
+        // Wrong start_pos rejected.
+        assert!(matches!(
+            backend.cached_causal_gqa(&mut cache, 0, &q_dec, &k_dec, &v_dec, 1, scale),
+            Err(BackendError::KvCache(KvCacheError::InvalidPosition {
+                expected_pos: 2,
+                actual_pos: 1
+            }))
+        ));
+        // Out-of-bounds layer rejected.
+        assert!(matches!(
+            backend.cached_causal_gqa(&mut cache, 2, &q_dec, &k_dec, &v_dec, 2, scale),
+            Err(BackendError::KvCache(KvCacheError::InvalidLayer {
+                layer: 2,
+                layer_count: 2
+            }))
+        ));
+
+        let out_dec_l0 = backend
+            .cached_causal_gqa(&mut cache, 0, &q_dec, &k_dec, &v_dec, 2, scale)
+            .unwrap();
+        // Simulate mid-step failure and rollback: layer 0 must revert to 2.
+        backend.rollback_kv_cache(&mut cache);
+        assert_eq!(cache.seq_len(), 2);
+        assert_eq!(cache.layer_lens(), vec![2, 2]);
+        assert_eq!(out_dec_l0.as_slice(), &expected.as_slice()[16..]);
+
+        // Re-run step 2 across both layers and commit.
+        let out_dec_l0 = backend
+            .cached_causal_gqa(&mut cache, 0, &q_dec, &k_dec, &v_dec, 2, scale)
+            .unwrap();
+        let _out_dec_l1 = backend
+            .cached_causal_gqa(&mut cache, 1, &q_dec, &k_dec, &v_dec, 2, scale)
+            .unwrap();
+        backend.commit_kv_cache(&mut cache, 3).unwrap();
+        assert_eq!(cache.seq_len(), 3);
+        assert_eq!(cache.capacity_tokens(), 4);
+        assert_eq!(out_dec_l0.as_slice(), &expected.as_slice()[16..]);
+
+        // Reset clears committed length while keeping allocated capacity.
+        cache.reset_for_sequence(SequenceId(99));
+        assert_eq!(cache.sequence_id(), SequenceId(99));
+        assert_eq!(cache.seq_len(), 0);
+        assert_eq!(cache.capacity_tokens(), 4);
+        assert_eq!(cache.layer_lens(), vec![0, 0]);
     }
 }

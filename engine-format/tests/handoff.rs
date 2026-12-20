@@ -5,93 +5,12 @@ use engine_format::{
     checkpoint, write, Index, Limits, ModelMetadata, Provenance, RifReader, TensorEncoding,
 };
 use std::path::Path;
-use std::process::{Command, Output};
 
 fn mixed_gguf() -> &'static Path {
     Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../conformance/fixtures/gguf/llama-mixed.gguf"
     ))
-}
-
-fn cli(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_engine"))
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-#[test]
-fn cli_reports_storage_and_verifies_against_source() {
-    let dir = tempfile::tempdir().unwrap();
-    let artifact = dir.path().join("model.rif");
-    let model = artifact.to_str().unwrap();
-    let source = mixed_gguf().to_str().unwrap();
-    assert!(cli(&["convert", "--model", source, "--output", model])
-        .status
-        .success());
-    let result = cli(&["inspect", "--model", model]);
-    assert!(result.status.success());
-    let output = String::from_utf8(result.stdout).unwrap();
-    for field in [
-        "RIF 1.1",
-        "org.rif.llama",
-        "configuration version 2",
-        "Tokenizer section present",
-        "SHARED_WITH",
-        "Q4_K",
-    ] {
-        assert!(output.contains(field), "{field} missing");
-    }
-    let result = cli(&["validate", "--model", model, "--against", source]);
-    assert!(result.status.success(), "{result:?}");
-    assert!(String::from_utf8_lossy(&result.stdout).contains("exact checkpoint comparison passed"));
-
-    let unsupported = dir.path().join("old.gguf");
-    let mut bytes = std::fs::read(source).unwrap();
-    bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
-    std::fs::write(&unsupported, bytes).unwrap();
-    let result = cli(&[
-        "validate",
-        "--model",
-        model,
-        "--against",
-        unsupported.to_str().unwrap(),
-    ]);
-    assert_eq!(result.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&result.stderr)
-        .contains("GGUF version 2 (expected little-endian v3)"));
-}
-
-#[test]
-fn cli_distinguishes_usage_from_artifact_failures() {
-    assert!(cli(&["inspect", "--help"]).status.success());
-    for (args, message) in [
-        (
-            &["validate", "--model", "--against"][..],
-            "--model requires a value",
-        ),
-        (
-            &["convert", "--model", "x"][..],
-            "missing required option --output",
-        ),
-        (
-            &["inspect", "--model", "x", "--model", "y"][..],
-            "duplicate option --model",
-        ),
-        (
-            &["inspect", "--model", "x", "--max-file-bytes", "0"][..],
-            "positive byte count",
-        ),
-        (&["inspect", "--against", "x"][..], "unexpected option"),
-    ] {
-        let result = cli(args);
-        assert_eq!(result.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&result.stderr).contains(message));
-    }
-    let result = cli(&["validate", "--model", "missing.rif"]);
-    assert_eq!(result.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("missing.rif"));
 }
 
 struct Backend {

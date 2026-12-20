@@ -11,7 +11,10 @@ workspace = true
 [dependencies]
 engine-backend.workspace = true
 engine-format.workspace = true
+engine-kvcache.workspace = true
+engine-sampler.workspace = true
 engine-tensor.workspace = true
+engine-tokenizer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

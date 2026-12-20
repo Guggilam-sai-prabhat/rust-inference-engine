@@ -1,9 +1,10 @@
 use crate::config::{DecoderConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
 use crate::preflight::DecoderPreflight;
 use crate::{ModelError, Result};
-use engine_backend::Backend;
+use engine_backend::{Backend, BackendError, KvCache, KvCacheConfig, KvCacheError, KvCacheSpec};
 use engine_format::runtime::{AdmittedModel, Profile};
 use engine_format::{Limits, RifReader};
+use engine_tensor::DType;
 use std::collections::HashMap;
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -221,18 +222,15 @@ impl<B: Backend> DecoderModel<B> {
         &self.output_weight
     }
 
-    /// Execute an uncached full-sequence forward pass: `token_ids` (`[seq_len]`)
-    /// -> vocabulary logits tensor of shape `[seq_len, vocab_size]`.
-    pub fn forward(&self, token_ids: &[u32]) -> Result<B::Tensor> {
+    /// Execute an uncached full-sequence forward pass up through the final
+    /// transformer block, returning hidden states `[seq_len, hidden_size]`.
+    fn forward_hidden(&self, token_ids: &[u32]) -> Result<B::Tensor> {
         if token_ids.is_empty() {
             return Err(ModelError::InvalidInput(
                 "token_ids must contain at least one token".into(),
             ));
         }
-        let max_ctx = self
-            .config
-            .max_position_embeddings
-            .min(self.backend.capabilities().max_context_len);
+        let max_ctx = self.effective_max_context();
         if token_ids.len() > max_ctx {
             return Err(ModelError::InvalidInput(format!(
                 "sequence length {} exceeds maximum permitted context length {max_ctx}",
@@ -289,9 +287,303 @@ impl<B: Backend> DecoderModel<B> {
             hidden = self.backend.add(&hidden, &mlp_out)?;
         }
 
-        let hidden = self.backend.rms_norm(&hidden, &self.output_norm, eps)?;
+        Ok(hidden)
+    }
+
+    /// Maximum sequence length permitted by both model metadata and backend limits.
+    pub fn effective_max_context(&self) -> usize {
+        self.config
+            .max_position_embeddings
+            .min(self.backend.capabilities().max_context_len)
+    }
+
+    /// Construct a validated FP32 KV cache specification sized from this model's
+    /// actual `kv_heads`, `head_dim`, and `layer_count`.
+    pub fn kv_cache_spec(&self, max_seq_len: Option<usize>) -> Result<KvCacheSpec> {
+        let model_max = self.effective_max_context();
+        let resolved_max = match max_seq_len {
+            Some(0) => {
+                return Err(BackendError::KvCache(KvCacheError::InvalidSpec(
+                    "max_seq_len must be positive".into(),
+                ))
+                .into());
+            }
+            Some(requested) if requested > model_max => {
+                return Err(BackendError::KvCache(KvCacheError::ContextLimitExceeded {
+                    requested_tokens: requested,
+                    max_seq_len: model_max,
+                })
+                .into());
+            }
+            Some(requested) => requested,
+            None => model_max,
+        };
+        let spec = KvCacheSpec::f32(
+            self.config.layer_count,
+            self.config.kv_heads,
+            self.config.head_dim,
+            resolved_max,
+        );
+        spec.validate().map_err(BackendError::KvCache)?;
+        Ok(spec)
+    }
+
+    /// Allocate a new backend-owned per-sequence KV cache compatible with this
+    /// model, enforcing both model context limits and configured memory budgets.
+    pub fn create_kv_cache(
+        &self,
+        max_seq_len: Option<usize>,
+        config: KvCacheConfig,
+    ) -> Result<B::KvCache> {
+        let spec = self.kv_cache_spec(max_seq_len)?;
+        Ok(self.backend.create_kv_cache(spec, config)?)
+    }
+
+    /// Execute prompt prefill over `prompt_tokens` starting at position `0`,
+    /// populating every decoder layer's KV cache and returning `[vocab_size]`
+    /// FP32 logits for the final prompt position.
+    ///
+    /// Requires `cache.seq_len() == 0` (fresh or reset cache). If execution
+    /// fails at any layer, the cache is rolled back to length `0`.
+    pub fn prefill(&self, prompt_tokens: &[u32], cache: &mut B::KvCache) -> Result<Vec<f32>> {
+        self.forward_cached_step(prompt_tokens, 0, cache)
+    }
+
+    /// Execute one incremental autoregressive decode step for `token_id` at the
+    /// cache's current absolute position (`cache.seq_len()`), appending its key
+    /// and value to every decoder layer and returning `[vocab_size]` next-token
+    /// FP32 logits.
+    pub fn decode_token(&self, token_id: u32, cache: &mut B::KvCache) -> Result<Vec<f32>> {
+        let pos = cache.seq_len();
+        self.decode_token_at(token_id, pos, cache)
+    }
+
+    /// Execute one incremental decode step at an explicitly verified absolute
+    /// `position` (which must equal `cache.seq_len()`), rejecting mismatched
+    /// positions explicitly before modifying cache state.
+    pub fn decode_token_at(
+        &self,
+        token_id: u32,
+        position: usize,
+        cache: &mut B::KvCache,
+    ) -> Result<Vec<f32>> {
+        self.forward_cached_step(&[token_id], position, cache)
+    }
+
+    fn validate_cache_compatibility(&self, cache: &B::KvCache) -> Result<()> {
+        let spec = cache.spec();
+        if spec.layer_count != self.config.layer_count {
+            return Err(BackendError::KvCache(KvCacheError::CacheMismatch(format!(
+                "cache layer_count ({}) does not match model layer_count ({})",
+                spec.layer_count, self.config.layer_count
+            )))
+            .into());
+        }
+        if spec.kv_heads != self.config.kv_heads {
+            return Err(BackendError::KvCache(KvCacheError::CacheMismatch(format!(
+                "cache kv_heads ({}) does not match model kv_heads ({})",
+                spec.kv_heads, self.config.kv_heads
+            )))
+            .into());
+        }
+        if spec.head_dim != self.config.head_dim {
+            return Err(BackendError::KvCache(KvCacheError::CacheMismatch(format!(
+                "cache head_dim ({}) does not match model head_dim ({})",
+                spec.head_dim, self.config.head_dim
+            )))
+            .into());
+        }
+        if spec.dtype != DType::F32 {
+            return Err(BackendError::KvCache(KvCacheError::CacheMismatch(format!(
+                "cache dtype ({}) is unsupported; expected F32",
+                spec.dtype
+            )))
+            .into());
+        }
+        let max_ctx = self.effective_max_context();
+        if spec.max_seq_len > max_ctx {
+            return Err(BackendError::KvCache(KvCacheError::ContextLimitExceeded {
+                requested_tokens: spec.max_seq_len,
+                max_seq_len: max_ctx,
+            })
+            .into());
+        }
+        Ok(())
+    }
+
+    fn forward_cached_step(
+        &self,
+        token_ids: &[u32],
+        expected_start_pos: usize,
+        cache: &mut B::KvCache,
+    ) -> Result<Vec<f32>> {
+        if token_ids.is_empty() {
+            return Err(ModelError::InvalidInput(
+                "token_ids must contain at least one token".into(),
+            ));
+        }
+        self.validate_cache_compatibility(cache)?;
+
+        let start_pos = cache.seq_len();
+        if expected_start_pos != start_pos {
+            return Err(BackendError::KvCache(KvCacheError::InvalidPosition {
+                expected_pos: start_pos,
+                actual_pos: expected_start_pos,
+            })
+            .into());
+        }
+
+        let new_len = start_pos
+            .checked_add(token_ids.len())
+            .ok_or(BackendError::KvCache(KvCacheError::Overflow(
+                "sequence length addition",
+            )))?;
+        let spec = cache.spec();
+        if new_len > spec.max_seq_len {
+            return Err(BackendError::KvCache(KvCacheError::ContextLimitExceeded {
+                requested_tokens: new_len,
+                max_seq_len: spec.max_seq_len,
+            })
+            .into());
+        }
+        if new_len > cache.max_capacity_tokens() {
+            let requested_bytes = spec
+                .required_bytes(new_len)
+                .map_err(BackendError::KvCache)?;
+            return Err(BackendError::KvCache(KvCacheError::BudgetExceeded {
+                requested_bytes,
+                budget_bytes: cache.config().max_memory_bytes,
+                capacity_tokens: new_len,
+            })
+            .into());
+        }
+
+        for &token_id in token_ids {
+            if token_id as usize >= self.config.vocab_size {
+                return Err(BackendError::TokenOutOfBounds {
+                    token_id,
+                    vocab_size: self.config.vocab_size,
+                }
+                .into());
+            }
+        }
+
+        // Reserve storage across all layers before mutating any layer state.
+        self.backend.reserve_kv_cache(cache, new_len)?;
+
+        // Execute all layers and final projection; roll back cache on ANY error
+        // so failed execution can never leave inconsistent layer lengths.
+        match self.execute_cached_layers_and_logits(token_ids, start_pos, cache) {
+            Ok(logits) => {
+                if let Err(err) = self.backend.commit_kv_cache(cache, new_len) {
+                    self.backend.rollback_kv_cache(cache);
+                    return Err(err.into());
+                }
+                Ok(logits)
+            }
+            Err(err) => {
+                self.backend.rollback_kv_cache(cache);
+                Err(err)
+            }
+        }
+    }
+
+    fn execute_cached_layers_and_logits(
+        &self,
+        token_ids: &[u32],
+        start_pos: usize,
+        cache: &mut B::KvCache,
+    ) -> Result<Vec<f32>> {
+        let seq_len = token_ids.len();
+        let q_heads = self.config.query_heads;
+        let kv_heads = self.config.kv_heads;
+        let head_dim = self.config.head_dim;
+        let q_width = self.config.query_width();
+        let eps = self.config.rms_norm_eps;
+        let theta = self.config.rope_theta;
+        let attn_scale = (head_dim as f32).powf(-0.5);
+
+        let mut hidden = self
+            .backend
+            .embedding_lookup(&self.token_embedding, token_ids)?;
+
+        for (layer_idx, layer) in self.layers.iter().enumerate() {
+            let normed = self.backend.rms_norm(&hidden, &layer.attention_norm, eps)?;
+
+            let q = self.backend.linear(&normed, &layer.attn_q, None)?;
+            let k = self.backend.linear(&normed, &layer.attn_k, None)?;
+            let v = self.backend.linear(&normed, &layer.attn_v, None)?;
+
+            let mut q = self.backend.reshape(&q, vec![seq_len, q_heads, head_dim])?;
+            let mut k = self
+                .backend
+                .reshape(&k, vec![seq_len, kv_heads, head_dim])?;
+            let v = self
+                .backend
+                .reshape(&v, vec![seq_len, kv_heads, head_dim])?;
+
+            // Preserve Dhir-specific per-head Q/K RMSNorm before RoPE.
+            if let (Some(q_norm), Some(k_norm)) = (&layer.attn_q_norm, &layer.attn_k_norm) {
+                q = self.backend.rms_norm(&q, q_norm, eps)?;
+                k = self.backend.rms_norm(&k, k_norm, eps)?;
+            }
+
+            // Apply split-half RoPE at the exact absolute position before caching K.
+            q = self.backend.rope_split_half(&q, theta, start_pos)?;
+            k = self.backend.rope_split_half(&k, theta, start_pos)?;
+
+            let attn = self
+                .backend
+                .cached_causal_gqa(cache, layer_idx, &q, &k, &v, start_pos, attn_scale)?;
+            let attn = self.backend.reshape(&attn, vec![seq_len, q_width])?;
+            let attn_out = self.backend.linear(&attn, &layer.attn_o, None)?;
+            hidden = self.backend.add(&hidden, &attn_out)?;
+
+            let normed = self.backend.rms_norm(&hidden, &layer.ffn_norm, eps)?;
+            let gate = self.backend.linear(&normed, &layer.ffn_gate, None)?;
+            let up = self.backend.linear(&normed, &layer.ffn_up, None)?;
+            let gated = self.backend.swiglu(&gate, &up)?;
+            let mlp_out = self.backend.linear(&gated, &layer.ffn_down, None)?;
+            hidden = self.backend.add(&hidden, &mlp_out)?;
+        }
+
+        let last_hidden = if seq_len == 1 {
+            hidden
+        } else {
+            let sliced = self.backend.slice_last_row(&hidden)?;
+            drop(hidden);
+            sliced
+        };
+        let normed = self
+            .backend
+            .rms_norm(&last_hidden, &self.output_norm, eps)?;
+        let logits = self.backend.linear(&normed, &self.output_weight, None)?;
+        Ok(self.backend.tensor_to_f32_vec(&logits)?)
+    }
+
+    /// Execute an uncached full-sequence forward pass: `token_ids` (`[seq_len]`)
+    /// -> vocabulary logits tensor of shape `[seq_len, vocab_size]`.
+    pub fn forward(&self, token_ids: &[u32]) -> Result<B::Tensor> {
+        let hidden = self.forward_hidden(token_ids)?;
+        let hidden = self
+            .backend
+            .rms_norm(&hidden, &self.output_norm, self.config.rms_norm_eps)?;
         let logits = self.backend.linear(&hidden, &self.output_weight, None)?;
         Ok(logits)
+    }
+
+    /// Execute an uncached forward pass and project only the final sequence
+    /// position through `output_norm` and `output.weight`, returning `[vocab_size]`
+    /// FP32 next-token logits without allocating `[seq_len, vocab_size]` logits.
+    pub fn forward_last_logits(&self, token_ids: &[u32]) -> Result<Vec<f32>> {
+        let hidden = self.forward_hidden(token_ids)?;
+        let last_hidden = self.backend.slice_last_row(&hidden)?;
+        drop(hidden);
+        let normed =
+            self.backend
+                .rms_norm(&last_hidden, &self.output_norm, self.config.rms_norm_eps)?;
+        let logits = self.backend.linear(&normed, &self.output_weight, None)?;
+        Ok(self.backend.tensor_to_f32_vec(&logits)?)
     }
 
     /// Convenience wrapper returning flattened `[seq_len * vocab_size]` FP32 logits.

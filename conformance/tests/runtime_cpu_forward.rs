@@ -703,6 +703,7 @@ fn rejects_quantized_rif_unsupported_features_and_execution_bounds() {
     let tiny_budget = CpuReferenceBackend::with_config(CpuReferenceConfig {
         max_weight_bytes: 16,
         max_context_len: 16,
+        ..CpuReferenceConfig::default()
     });
     let err = DecoderModel::load_from_bytes(&rif_bytes, tiny_budget)
         .err()
@@ -712,6 +713,7 @@ fn rejects_quantized_rif_unsupported_features_and_execution_bounds() {
     let short_ctx = CpuReferenceBackend::with_config(CpuReferenceConfig {
         max_weight_bytes: 1 << 20,
         max_context_len: 2,
+        ..CpuReferenceConfig::default()
     });
     let model = DecoderModel::load_from_bytes(&rif_bytes, short_ctx).unwrap();
     assert!(matches!(

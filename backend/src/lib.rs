@@ -4,6 +4,10 @@
 //! kernels or storage layouts.
 #![forbid(unsafe_code)]
 
+pub use engine_kvcache::{
+    KvCache, KvCacheConfig, KvCacheError, KvCacheMemoryStats, KvCacheSpec, SequenceId,
+    DEFAULT_GROWTH_CHUNK_TOKENS, DEFAULT_MAX_KV_CACHE_BYTES,
+};
 use engine_tensor::DType;
 
 /// Hardware-neutral execution capabilities and resource budgets exposed by a
@@ -18,6 +22,8 @@ pub struct ExecutionCapabilities {
     pub max_weight_bytes: u64,
     /// Maximum sequence length permitted for a single forward execution.
     pub max_context_len: usize,
+    /// Maximum aggregate KV cache bytes permitted for a single sequence cache.
+    pub max_kv_cache_bytes: u64,
 }
 
 impl ExecutionCapabilities {
@@ -38,6 +44,8 @@ pub enum BackendError {
     TokenOutOfBounds { token_id: u32, vocab_size: usize },
     #[error("backend resource limit exceeded: {0}")]
     ResourceLimit(String),
+    #[error(transparent)]
+    KvCache(#[from] KvCacheError),
 }
 
 pub type Result<T> = std::result::Result<T, BackendError>;
@@ -54,8 +62,55 @@ pub trait Backend {
     /// Contiguous row-major FP32 activation tensor owned by the backend.
     type Tensor;
 
+    /// Mutable per-sequence KV cache owned by the backend.
+    ///
+    /// Device-specific storage layouts remain private behind this type so model
+    /// execution code stays completely independent of CPU or GPU buffer layouts.
+    type KvCache: KvCache;
+
     /// Describe execution capabilities and budgets for runtime preflight.
     fn capabilities(&self) -> ExecutionCapabilities;
+
+    /// Allocate a backend-owned KV cache for one sequence after validating
+    /// geometry, context limits, and memory budgets.
+    fn create_kv_cache(&self, spec: KvCacheSpec, config: KvCacheConfig) -> Result<Self::KvCache>;
+
+    /// Ensure `cache` has allocated backing storage for at least `target_tokens`
+    /// across all layers without exceeding `spec.max_seq_len` or memory budgets.
+    fn reserve_kv_cache(&self, cache: &mut Self::KvCache, target_tokens: usize) -> Result<()>;
+
+    /// Append newly projected (and post-QK-norm, post-RoPE) `k` and `v` tensors
+    /// for `layer` at absolute position `start_pos` and execute causal
+    /// grouped-query attention over the valid cached prefix `0..start_pos + q_seq`.
+    ///
+    /// - `q`: `[q_seq, query_heads, head_dim]`
+    /// - `k`: `[q_seq, kv_heads, head_dim]`
+    /// - `v`: `[q_seq, kv_heads, head_dim]`
+    /// - `start_pos`: absolute position of `q[0]`; must equal the cache's committed length
+    /// - `scale`: attention score scaling factor (`1 / sqrt(head_dim)`)
+    ///
+    /// Returns `[q_seq, query_heads, head_dim]`.
+    ///
+    /// Committed cache length is not advanced until [`Self::commit_kv_cache`]
+    /// succeeds across all layers; call [`Self::rollback_kv_cache`] on failure so
+    /// partial layer writes can never leave inconsistent cache lengths.
+    #[allow(clippy::too_many_arguments)]
+    fn cached_causal_gqa(
+        &self,
+        cache: &mut Self::KvCache,
+        layer: usize,
+        q: &Self::Tensor,
+        k: &Self::Tensor,
+        v: &Self::Tensor,
+        start_pos: usize,
+        scale: f32,
+    ) -> Result<Self::Tensor>;
+
+    /// Verify every layer reached `new_seq_len` and commit the new valid cache length.
+    fn commit_kv_cache(&self, cache: &mut Self::KvCache, new_seq_len: usize) -> Result<()>;
+
+    /// Roll back any uncommitted layer writes to the last committed sequence length.
+    fn rollback_kv_cache(&self, cache: &mut Self::KvCache);
 
     /// Prepare an immutable dense weight tensor from canonical little-endian
     /// row-major bytes without requiring whole-model expansion to FP32.
@@ -135,4 +190,7 @@ pub trait Backend {
 
     /// Elementwise SiLU-gated product `silu(gate) * up` for same-shape tensors.
     fn swiglu(&self, gate: &Self::Tensor, up: &Self::Tensor) -> Result<Self::Tensor>;
+
+    /// Extract the final row `[1, width]` from a rank-2 activation tensor `[rows, width]`.
+    fn slice_last_row(&self, input: &Self::Tensor) -> Result<Self::Tensor>;
 }

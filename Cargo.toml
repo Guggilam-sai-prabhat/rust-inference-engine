@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "weights", "tensor", "backend", "backend-cpu", "backend-vk",
     "models", "tokenizer", "kvcache", "scheduler", "sampler", "server",
-    "conformance", "engine-format",
+    "conformance", "engine-format", "cli",
 ]
 
 [workspace.package]
@@ -13,12 +13,18 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
+aho-corasick = "1"
 engine-backend = { path = "backend" }
 engine-backend-cpu = { path = "backend-cpu" }
 engine-format = { path = "engine-format" }
+engine-kvcache = { path = "kvcache" }
 engine-models = { path = "models" }
+engine-sampler = { path = "sampler" }
 engine-tensor = { path = "tensor" }
+engine-tokenizer = { path = "tokenizer" }
 engine-weights = { path = "weights" }
+fancy-regex = "0.21"
+minijinja = { version = "3.1", default-features = false, features = ["builtins", "json", "macros", "fuel", "loop_controls", "adjacent_loop_items", "serde", "std_collections"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

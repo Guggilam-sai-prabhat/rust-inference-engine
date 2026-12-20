@@ -1,0 +1,662 @@
+//! Native CLI for RIF 1.1 inspection, validation, conversion, and text generation.
+#![forbid(unsafe_code)]
+
+use engine_backend_cpu::{CpuReferenceBackend, CpuReferenceConfig};
+use engine_format::{checkpoint, RifReader, CHAT_TEMPLATES, GENERATION_DEFAULTS, TOKENIZER};
+use engine_models::{
+    generate_streaming, DecoderModel, GenerationConfig, GenerationExecutionMode, PromptInput,
+};
+use engine_sampler::{SamplingConfig, StopConfig};
+use engine_tokenizer::{ChatMessage, Tokenizer};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+
+const USAGE: &str = "\
+Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>]
+       engine validate --model <RIF> [--against <DIR|GGUF>] [--snapshot-dir <DIR>]
+                       [--max-file-bytes <N>]
+       engine convert --model <DIR|GGUF> --output <FILE> [--snapshot-dir <DIR>]
+                      [--max-file-bytes <N>] [--source <ID>] [--source-revision <REV>]
+       engine generate --model <RIF> --prompt <TEXT> [--system <TEXT>] [--chat]
+                       [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]
+                       [--max-weight-bytes <N>] [--max-kv-cache-bytes <N>] [--uncached]
+                       [--temperature <F>] [--top-k <N>] [--top-p <F>]
+                       [--repetition-penalty <F>] [--seed <U64>] [--stop <TEXT>]...
+                       [--ignore-eos] [--show-special-tokens] [--no-stream]
+                       [--snapshot-dir <DIR>] [--max-file-bytes <N>]";
+
+struct GenerateOptions {
+    prompt: String,
+    system: Option<String>,
+    chat: bool,
+    force_bos: Option<bool>,
+    max_new_tokens: usize,
+    max_context: Option<usize>,
+    max_weight_bytes: u64,
+    max_kv_cache_bytes: u64,
+    uncached: bool,
+    temperature: f32,
+    top_k: Option<usize>,
+    top_p: f32,
+    repetition_penalty: f32,
+    seed: u64,
+    stop_sequences: Vec<String>,
+    ignore_eos: bool,
+    show_special_tokens: bool,
+    stream: bool,
+}
+
+impl Default for GenerateOptions {
+    fn default() -> Self {
+        let cpu_defaults = CpuReferenceConfig::default();
+        Self {
+            prompt: String::new(),
+            system: None,
+            chat: false,
+            force_bos: None,
+            max_new_tokens: 64,
+            max_context: None,
+            max_weight_bytes: cpu_defaults.max_weight_bytes,
+            max_kv_cache_bytes: cpu_defaults.max_kv_cache_bytes,
+            uncached: false,
+            temperature: 0.0,
+            top_k: None,
+            top_p: 1.0,
+            repetition_penalty: 1.0,
+            seed: 0,
+            stop_sequences: Vec::new(),
+            ignore_eos: false,
+            show_special_tokens: false,
+            stream: true,
+        }
+    }
+}
+
+struct Arguments {
+    command: std::ffi::OsString,
+    model: PathBuf,
+    other: Option<PathBuf>,
+    options: checkpoint::Options,
+    generate: GenerateOptions,
+}
+
+fn parse() -> Result<Option<Arguments>, String> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    let command = args
+        .next()
+        .ok_or("expected inspect, validate, convert, or generate")?;
+    if command == "--help" || command == "-h" {
+        return Ok(None);
+    }
+    let convert = command == "convert";
+    let generate = command == "generate";
+    if command != "inspect" && command != "validate" && !convert && !generate {
+        return Err(format!("unknown command {command:?}"));
+    }
+    let mut model = None;
+    let mut other = None;
+    let mut options = checkpoint::Options::default();
+    let mut gen = GenerateOptions::default();
+    let mut file_limit_set = false;
+    let mut prompt_set = false;
+    let mut max_new_set = false;
+    let mut max_ctx_set = false;
+    let mut max_weight_set = false;
+    let mut max_kv_cache_set = false;
+    let mut temp_set = false;
+    let mut top_k_set = false;
+    let mut top_p_set = false;
+    let mut rep_pen_set = false;
+    let mut seed_set = false;
+
+    while let Some(flag) = args.next() {
+        if flag == "--help" || flag == "-h" {
+            return Ok(None);
+        }
+        // Boolean flags for `generate`.
+        if generate {
+            match flag.to_str() {
+                Some("--chat") => {
+                    gen.chat = true;
+                    continue;
+                }
+                Some("--add-bos") => {
+                    if gen.force_bos == Some(false) {
+                        return Err("--add-bos and --no-bos are mutually exclusive".into());
+                    }
+                    gen.force_bos = Some(true);
+                    continue;
+                }
+                Some("--no-bos") => {
+                    if gen.force_bos == Some(true) {
+                        return Err("--add-bos and --no-bos are mutually exclusive".into());
+                    }
+                    gen.force_bos = Some(false);
+                    continue;
+                }
+                Some("--ignore-eos") => {
+                    gen.ignore_eos = true;
+                    continue;
+                }
+                Some("--show-special-tokens") => {
+                    gen.show_special_tokens = true;
+                    continue;
+                }
+                Some("--no-stream") => {
+                    gen.stream = false;
+                    continue;
+                }
+                Some("--uncached") => {
+                    gen.uncached = true;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+
+        let name = match flag.to_str() {
+            Some(name @ ("--model" | "--snapshot-dir" | "--max-file-bytes")) => name,
+            Some(name @ ("--output" | "--source" | "--source-revision")) if convert => name,
+            Some("--against") if command == "validate" => "--against",
+            Some(
+                name @ ("--prompt"
+                | "--system"
+                | "--max-new-tokens"
+                | "--max-context"
+                | "--max-weight-bytes"
+                | "--max-kv-cache-bytes"
+                | "--temperature"
+                | "--top-k"
+                | "--top-p"
+                | "--repetition-penalty"
+                | "--seed"
+                | "--stop"),
+            ) if generate => name,
+            _ => return Err(format!("unexpected option {flag:?} for {command:?}")),
+        };
+        let value = args
+            .next_if(|value| !value.to_string_lossy().starts_with("--") && value != "-h")
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("{name} requires a value"))?;
+        let utf8 = || {
+            value
+                .to_str()
+                .ok_or_else(|| format!("{name} requires UTF-8"))
+        };
+        match name {
+            "--model" if model.is_none() => model = Some(PathBuf::from(value)),
+            "--output" | "--against" if other.is_none() => other = Some(PathBuf::from(value)),
+            "--source" if options.source.is_none() => {
+                options.source = Some(utf8()?.into());
+            }
+            "--source-revision" if options.source_revision.is_none() => {
+                options.source_revision = Some(utf8()?.into());
+            }
+            "--snapshot-dir" if options.snapshot_dir.is_none() => {
+                options.snapshot_dir = Some(PathBuf::from(value));
+            }
+            "--max-file-bytes" if !file_limit_set => {
+                options.limits.max_file_bytes = utf8()?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&limit| limit > 0)
+                    .ok_or("--max-file-bytes requires a positive byte count (u64)")?;
+                file_limit_set = true;
+            }
+            "--prompt" if !prompt_set => {
+                gen.prompt = utf8()?.to_string();
+                prompt_set = true;
+            }
+            "--system" if gen.system.is_none() => {
+                gen.system = Some(utf8()?.to_string());
+            }
+            "--max-new-tokens" if !max_new_set => {
+                gen.max_new_tokens = utf8()?
+                    .parse::<usize>()
+                    .map_err(|_| "--max-new-tokens requires a non-negative integer")?;
+                max_new_set = true;
+            }
+            "--max-context" if !max_ctx_set => {
+                let ctx = utf8()?
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or("--max-context requires a positive integer")?;
+                gen.max_context = Some(ctx);
+                max_ctx_set = true;
+            }
+            "--max-weight-bytes" if !max_weight_set => {
+                gen.max_weight_bytes = utf8()?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or("--max-weight-bytes requires a positive byte count (u64)")?;
+                max_weight_set = true;
+            }
+            "--max-kv-cache-bytes" if !max_kv_cache_set => {
+                gen.max_kv_cache_bytes = utf8()?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or("--max-kv-cache-bytes requires a positive byte count (u64)")?;
+                max_kv_cache_set = true;
+            }
+            "--temperature" if !temp_set => {
+                let t = utf8()?
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|t| t.is_finite() && *t >= 0.0)
+                    .ok_or("--temperature requires a finite number >= 0.0")?;
+                gen.temperature = t;
+                temp_set = true;
+            }
+            "--top-k" if !top_k_set => {
+                let k = utf8()?
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|&k| k > 0)
+                    .ok_or("--top-k requires a positive integer")?;
+                gen.top_k = Some(k);
+                top_k_set = true;
+            }
+            "--top-p" if !top_p_set => {
+                let p = utf8()?
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|p| p.is_finite() && *p > 0.0 && *p <= 1.0)
+                    .ok_or("--top-p requires a finite number in (0.0, 1.0]")?;
+                gen.top_p = p;
+                top_p_set = true;
+            }
+            "--repetition-penalty" if !rep_pen_set => {
+                let rp = utf8()?
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|rp| rp.is_finite() && *rp > 0.0)
+                    .ok_or("--repetition-penalty requires a finite number > 0.0")?;
+                gen.repetition_penalty = rp;
+                rep_pen_set = true;
+            }
+            "--seed" if !seed_set => {
+                gen.seed = utf8()?
+                    .parse::<u64>()
+                    .map_err(|_| "--seed requires a non-negative integer (u64)")?;
+                seed_set = true;
+            }
+            "--stop" => {
+                gen.stop_sequences.push(utf8()?.to_string());
+            }
+            _ => return Err(format!("duplicate option {name}")),
+        }
+    }
+    let model = model.ok_or("missing required option --model")?;
+    if convert && other.is_none() {
+        return Err("missing required option --output".into());
+    }
+    if generate {
+        if !prompt_set {
+            return Err("missing required option --prompt".into());
+        }
+        if gen.system.is_some() && !gen.chat {
+            return Err("--system requires --chat".into());
+        }
+        if gen.chat && gen.force_bos.is_some() {
+            return Err("--add-bos / --no-bos cannot be combined with --chat".into());
+        }
+    }
+    Ok(Some(Arguments {
+        command,
+        model,
+        other,
+        options,
+        generate: gen,
+    }))
+}
+
+fn run(args: Arguments) -> Result<(), Box<dyn std::error::Error>> {
+    let Arguments {
+        command,
+        model,
+        other,
+        options,
+        generate,
+    } = args;
+
+    if command == "generate" {
+        return run_generate(model, options, generate);
+    }
+
+    let mut out = io::stdout().lock();
+    if command == "validate" {
+        if let Some(source) = &other {
+            let report = checkpoint::verify(source, &model, &options)?;
+            writeln!(
+                out,
+                "Valid RIF 1.1, {} tensors, {} bytes, exact checkpoint comparison passed",
+                report.rif_tensors, report.rif_bytes
+            )?;
+            return Ok(());
+        }
+    }
+    if command == "convert" {
+        let report = checkpoint::convert(&model, &other.expect("parsed --output"), &options)?;
+        writeln!(
+            out,
+            "Converted {} source tensors in {} shard(s) to {} RIF tensors, exact payload comparison passed",
+            report.source_tensors, report.shard_count, report.rif_tensors,
+        )?;
+        let weight_format = if report.gguf_io.is_some() {
+            "GGUF file"
+        } else {
+            "safetensors files"
+        };
+        writeln!(
+            out,
+            "Source {} bytes ({} in {weight_format}, {} payload), RIF {} bytes, {:.3} seconds",
+            report.source_bytes,
+            report.source_weight_file_bytes,
+            report.source_payload_bytes,
+            report.rif_bytes,
+            report.elapsed.as_secs_f64(),
+        )?;
+        if let Some(io) = report.gguf_io {
+            writeln!(
+                out,
+                "GGUF snapshot {} bytes read and written; snapshot planning {} bytes/{} seeks, write {} bytes/{} seeks, verification {} bytes/{} seeks; staged RIF {} bytes written and read",
+                report.source_bytes, io.planning.bytes, io.planning.seeks, io.writing.bytes,
+                io.writing.seeks, io.verifying.bytes, io.verifying.seeks, report.rif_bytes,
+            )?;
+            if let Some(phases) = io.publication {
+                let millis = |time: std::time::Duration| time.as_secs_f64() * 1000.0;
+                writeln!(
+                    out,
+                    "GGUF timings ms: capture={:.3} plan={:.3} write={:.3} sync={:.3} verify={:.3} publish={:.3} write_rows={:.3} verify_rows={:.3} plan_seeks={:.3} write_seeks={:.3} verify_seeks={:.3}",
+                    millis(io.capture_time), millis(io.planning_time), millis(phases.writing),
+                    millis(phases.syncing), millis(phases.verifying), millis(phases.publishing),
+                    millis(io.writing.row_time), millis(io.verifying.row_time),
+                    millis(io.planning.seek_time), millis(io.writing.seek_time),
+                    millis(io.verifying.seek_time),
+                )?;
+            }
+        }
+        return Ok(());
+    }
+    let model =
+        RifReader::open_with_limits(&model, options.limits, options.snapshot_dir.as_deref())
+            .map_err(|error| format!("{model:?}: {error}"))?;
+    let index = model.index();
+    if command == "validate" {
+        writeln!(
+            out,
+            "Valid RIF 1.1, {} tensors, {} bytes",
+            index.tensors().len(),
+            index.file_len()
+        )?;
+        return Ok(());
+    }
+    let metadata = index.metadata();
+    writeln!(out, "RIF 1.1, {} bytes", index.file_len())?;
+    writeln!(
+        out,
+        "Architecture {:?}, configuration version {}",
+        metadata.architecture, metadata.configuration_version
+    )?;
+    match index
+        .sections()
+        .iter()
+        .find(|section| section.id == TOKENIZER)
+    {
+        Some(section) => writeln!(
+            out,
+            "Tokenizer section present ({} bytes). Execution compatibility unchecked.",
+            section.len
+        )?,
+        None => writeln!(out, "Tokenizer section absent.")?,
+    }
+    if let Some(section) = index
+        .sections()
+        .iter()
+        .find(|section| section.id == CHAT_TEMPLATES)
+    {
+        writeln!(
+            out,
+            "Chat template section present ({} bytes).",
+            section.len
+        )?;
+    }
+    if let Some(section) = index
+        .sections()
+        .iter()
+        .find(|section| section.id == GENERATION_DEFAULTS)
+    {
+        writeln!(
+            out,
+            "Generation defaults section present ({} bytes).",
+            section.len
+        )?;
+    }
+    writeln!(
+        out,
+        "Configuration {:?}",
+        serde_json::to_string(&metadata.configuration)?
+    )?;
+    writeln!(
+        out,
+        "Provenance {:?}",
+        serde_json::to_string(&metadata.provenance)?
+    )?;
+    writeln!(out, "SECTION\tREQUIRED\tOFFSET\tBYTES")?;
+    for section in index.sections() {
+        writeln!(
+            out,
+            "{:#x}\t{}\t{}\t{}",
+            section.id, section.required, section.offset, section.len
+        )?;
+    }
+    writeln!(
+        out,
+        "ID\tNAME\tDTYPE\tSHAPE\tENCODING\tLAYOUT\tPAYLOAD\tSHARED_WITH\tENCODING_NAME"
+    )?;
+    for tensor in index.tensors() {
+        writeln!(
+            out,
+            "{}\t{:?}\t{}\t{:?}\t{}\t{}\t{:?}\t{:?}\t{}",
+            tensor.id,
+            tensor.name,
+            tensor.dtype,
+            tensor.shape,
+            tensor.encoding,
+            tensor.layout,
+            tensor.payload,
+            tensor.shared_with,
+            tensor.storage_encoding()?.name()
+        )?;
+    }
+    Ok(())
+}
+
+fn run_generate(
+    model_path: PathBuf,
+    options: checkpoint::Options,
+    gen: GenerateOptions,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Model file open + RIF 1.1 container validation (single private snapshot).
+    let t_load = Instant::now();
+    let mut reader =
+        RifReader::open_with_limits(&model_path, options.limits, options.snapshot_dir.as_deref())
+            .map_err(|error| format!("{model_path:?}: {error}"))?;
+    let load_s = t_load.elapsed().as_secs_f64();
+
+    // 2. Prepare phase: tokenizer load/validation + backend preflight + weight upload.
+    let t_prep = Instant::now();
+    let t_tok = Instant::now();
+    let tokenizer = Tokenizer::from_rif(&mut reader)?;
+    let tok_prep_s = t_tok.elapsed().as_secs_f64();
+
+    let t_weights = Instant::now();
+    let backend = CpuReferenceBackend::with_config(CpuReferenceConfig {
+        max_weight_bytes: gen.max_weight_bytes,
+        max_context_len: gen
+            .max_context
+            .unwrap_or(CpuReferenceConfig::default().max_context_len)
+            .max(CpuReferenceConfig::default().max_context_len),
+        max_kv_cache_bytes: gen.max_kv_cache_bytes,
+    });
+    let model = DecoderModel::load_from_reader(reader, backend)?;
+    let weight_prep_s = t_weights.elapsed().as_secs_f64();
+    let prep_s = t_prep.elapsed().as_secs_f64();
+
+    let prompt_input = if gen.chat {
+        let mut messages = Vec::new();
+        if let Some(sys) = gen.system {
+            messages.push(ChatMessage::system(sys));
+        }
+        messages.push(ChatMessage::user(gen.prompt));
+        PromptInput::Chat {
+            messages,
+            add_generation_prompt: true,
+        }
+    } else {
+        PromptInput::Raw {
+            prompt: gen.prompt,
+            force_bos: gen.force_bos,
+        }
+    };
+
+    let eos_token_ids = if gen.ignore_eos {
+        Vec::new()
+    } else {
+        tokenizer.special_tokens().eos_token_ids.clone()
+    };
+
+    let config = GenerationConfig {
+        sampling: SamplingConfig {
+            temperature: gen.temperature,
+            top_k: gen.top_k,
+            top_p: gen.top_p,
+            repetition_penalty: gen.repetition_penalty,
+            seed: gen.seed,
+        },
+        stop: StopConfig {
+            max_new_tokens: gen.max_new_tokens,
+            eos_token_ids,
+            stop_sequences: gen.stop_sequences,
+            max_context_len: gen.max_context,
+        },
+        skip_special_tokens: !gen.show_special_tokens,
+        execution_mode: if gen.uncached {
+            GenerationExecutionMode::UncachedReference
+        } else {
+            GenerationExecutionMode::Cached
+        },
+        kv_cache: None,
+    };
+
+    let mut stdout = io::stdout().lock();
+    let result = generate_streaming(&model, &tokenizer, &prompt_input, &config, |chunk| {
+        if gen.stream {
+            stdout
+                .write_all(chunk.as_bytes())
+                .and_then(|()| stdout.flush())
+                .map_err(|e| format!("stdout write failed: {e}"))?;
+        }
+        Ok(())
+    })?;
+
+    if !gen.stream {
+        stdout.write_all(result.generated_text.as_bytes())?;
+    }
+    if !result.generated_text.is_empty() && !result.generated_text.ends_with('\n') {
+        writeln!(stdout)?;
+    }
+    stdout.flush()?;
+
+    let gen_s = result.timings.generation.as_secs_f64();
+    let tok_per_s = if gen_s > 0.0 {
+        result.generated_tokens.len() as f64 / gen_s
+    } else {
+        0.0
+    };
+    let mode_label = match result.execution_mode {
+        GenerationExecutionMode::Cached => "cached",
+        GenerationExecutionMode::UncachedReference => "uncached",
+    };
+    let mut stderr = io::stderr().lock();
+    writeln!(
+        stderr,
+        "[engine] mode={mode_label} profile={:?} tokenizer={:?} prompt_tokens={} generated_tokens={} max_context={} stop={:?}",
+        model.profile(),
+        tokenizer.profile(),
+        result.prompt_tokens.len(),
+        result.generated_tokens.len(),
+        result.effective_max_context,
+        result.stop_reason,
+    )?;
+    writeln!(
+        stderr,
+        "[engine] weights: unique_owners={} unique_bytes={} tied={}",
+        model.unique_owner_count(),
+        model.unique_weight_bytes(),
+        model.config().tied_embeddings,
+    )?;
+    if let Some(stats) = result.kv_cache_stats {
+        writeln!(
+            stderr,
+            "[engine] kv_cache: seq_len={} capacity={} max_capacity={} utilized_bytes={} allocated_bytes={} budget_bytes={}",
+            stats.seq_len,
+            stats.capacity_tokens,
+            stats.max_capacity_tokens,
+            stats.utilized_bytes,
+            stats.allocated_bytes,
+            stats.budget_bytes,
+        )?;
+    }
+    let prefill_s = result.timings.prefill.map_or(0.0, |d| d.as_secs_f64());
+    let prefill_tok_per_s = if prefill_s > 0.0 {
+        result.prompt_tokens.len() as f64 / prefill_s
+    } else {
+        0.0
+    };
+    let decode_s = result.timings.decode.as_secs_f64();
+    let decode_ms_per_tok = if result.timings.decode_steps > 0 {
+        (decode_s * 1000.0) / (result.timings.decode_steps as f64)
+    } else {
+        0.0
+    };
+    let decode_tok_per_s = if decode_s > 0.0 && result.timings.decode_steps > 0 {
+        result.timings.decode_steps as f64 / decode_s
+    } else {
+        0.0
+    };
+    writeln!(
+        stderr,
+        "[engine] timing: load_s={load_s:.4} prepare_s={prep_s:.4} (tokenizer_s={tok_prep_s:.4} weights_s={weight_prep_s:.4}) tokenize_s={:.6} prefill_s={prefill_s:.4} prefill_tok_per_s={prefill_tok_per_s:.2} first_token_s={:.4} decode_s={decode_s:.4} decode_steps={} decode_ms_per_tok={decode_ms_per_tok:.2} decode_tok_per_s={decode_tok_per_s:.2} generate_s={gen_s:.4} tok_per_s={tok_per_s:.2}",
+        result.timings.prompt_tokenize.as_secs_f64(),
+        result.timings.first_token.map_or(0.0, |d| d.as_secs_f64()),
+        result.timings.decode_steps,
+    )?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args = match parse() {
+        Ok(Some(args)) => args,
+        Ok(None) => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            eprintln!("engine: {error}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("engine: {:?}", error.to_string());
+            ExitCode::FAILURE
+        }
+    }
+}

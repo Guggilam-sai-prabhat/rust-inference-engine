@@ -63,6 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backend = CpuReferenceBackend::with_config(CpuReferenceConfig {
         max_weight_bytes,
         max_context_len: 16_384,
+        ..CpuReferenceConfig::default()
     });
     let model = DecoderModel::load_from_reader(reader, backend)?;
     let prep_s = t_prep.elapsed().as_secs_f64();

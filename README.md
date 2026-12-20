@@ -1,8 +1,11 @@
 # Rust inference engine
 
 A native Rust LLM inference engine. This repository implements Safetensors and
-GGUF conversion and Rust Inference Format (RIF) 1.1. Model execution and serving are
-scaffolded for later milestones.
+GGUF conversion, Rust Inference Format (RIF) 1.1, a hardware-neutral causal
+decoder runtime (`Llama` and `Dhir`) with a dense scalar CPU backend, native
+`HFAS`/`GGTK` ByteLevel BPE tokenization, chat templates, deterministic seeded
+sampling, and end-to-end CLI text generation (`engine generate`). KV caching,
+quantized/SIMD/Vulkan kernels, and concurrent serving belong to later milestones.
 The repository name and `engine-*` package prefixes are provisional.
 
 ## Run
@@ -25,9 +28,20 @@ dense row-major weights and ten block encodings. Reconvert the original
 checkpoint with `engine convert` if you have a RIF 1.0 artifact.
 
 ```sh
-cargo run --locked -p engine-format --bin engine -- inspect --model model.rif
-cargo run --locked -p engine-format --bin engine -- validate --model model.rif
+cargo run --locked --bin engine -- inspect --model model.rif
+cargo run --locked --bin engine -- validate --model model.rif
+cargo run --locked --release --bin engine -- \
+  generate --model model.rif --prompt "Explain gravity." --max-new-tokens 64 --temperature 0.7
 ```
+
+Use `--chat` (and optional `--system "..."`) with `engine generate` on models
+carrying a qualified chat template (`chat_template.jinja`, `tokenizer_config.json`,
+or GGUF `GGTK` `tokenizer.chat_template`). Additional flags include `--top-k`,
+`--top-p`, `--repetition-penalty`, `--seed`, `--stop`, `--max-context`,
+`--add-bos` / `--no-bos`, `--ignore-eos`, `--show-special-tokens`, and
+`--no-stream`. See the [Runtime 1 report](validation/runtime-1/report.md) and
+[Runtime 2 report](validation/runtime-2/report.md) for qualification evidence,
+supported profiles, sampling behavior, and benchmarks.
 
 Both commands validate every section and report the format version. Inspect also
 reports architecture, shapes, storage encodings, ties and tokenizer section
@@ -43,7 +57,7 @@ for golden fixture regeneration and storage measurements.
 ## Convert a Hugging Face checkpoint
 
 ```sh
-cargo run --locked --release -p engine-format --bin engine -- \
+cargo run --locked --release --bin engine -- \
   convert --model ./model-directory --output model.rif
 ```
 
@@ -58,7 +72,7 @@ compares every logical tensor against its source. See the
 ## Convert a GGUF model
 
 ```sh
-cargo run --locked --release -p engine-format --bin engine -- \
+cargo run --locked --release --bin engine -- \
   convert --model model.gguf --output model.rif
 ```
 
@@ -128,18 +142,19 @@ validation errors. No tensor float conversions happen during listing.
 | Directory | Milestone and ownership |
 |---|---|
 | weights/ | M1 native safetensors importer, checked metadata, safe mmap access |
-| engine-format/ | Native RIF reader, writer, Safetensors and GGUF converters, and CLI |
-| tensor/ | M1 dtype vocabulary and checked storage sizing; later shapes, layouts and quantization blocks |
-| backend/ | M2 typed Backend trait |
-| backend-cpu/ | M2 fp32 reference CPU kernels; M4 SIMD and Rayon |
-| backend-vk/ | M7 Vulkan matvec, matmul, attention |
-| models/ | M2 plain Rust Llama-style decoder; Qwen/Mistral later |
-| tokenizer/ | M3 HF tokenizers and chat templates |
-| kvcache/ | M3 KV cache; M6 paging and prefix reuse |
-| scheduler/ | M6 continuous batching |
-| sampler/ | M3 seeded sampling |
-| server/ | M5 axum, OpenAI-compatible API, SSE, cancellation |
-| conformance/ | Safetensors differential tests and RIF golden fixtures and conformance tests |
+| engine-format/ | Native RIF 1.1 reader, writer, Safetensors and GGUF converters, runtime admission |
+| cli/ | Unified `engine` CLI (`inspect`, `validate`, `convert`, `generate`) |
+| tensor/ | DType vocabulary, checked storage sizing, and IEEE 754 F16/BF16 helpers |
+| backend/ | Hardware-neutral typed `Backend` trait and `ExecutionCapabilities` |
+| backend-cpu/ | Dense F32/F16/BF16 scalar FP32 reference CPU backend |
+| backend-vk/ | Planned Vulkan compute backend |
+| models/ | Hardware-neutral Llama/Dhir causal decoders and uncached autoregressive generation |
+| tokenizer/ | Native `HFAS`/`GGTK` ByteLevel BPE tokenizer, UTF-8 streaming decoder, and chat templates |
+| sampler/ | Deterministic seeded sampling (greedy, temperature, top-k, top-p, repetition penalty, stop sequences) |
+| kvcache/ | Planned Runtime 3 KV cache |
+| scheduler/ | Planned continuous batching scheduler |
+| server/ | Planned HTTP/SSE serving layer |
+| conformance/ | Safetensors, RIF 1.1, forward-pass, tokenizer, and generation conformance tests |
 
 The placeholder crates intentionally have no speculative operator API or
 unused dependencies. The dependency direction planned for M2 is

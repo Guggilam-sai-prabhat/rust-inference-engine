@@ -1,7 +1,7 @@
 use crate::config::{DecoderConfig, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
 use engine_backend::ExecutionCapabilities;
 use engine_format::runtime::{BackendCapabilities, Profile, TensorUse};
-use engine_format::{Index, TensorEncoding};
+use engine_format::{DType, Index, TensorEncoding};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Hardware-neutral preflight adapter connecting `engine_format::runtime::AdmittedModel`
@@ -86,30 +86,71 @@ impl BackendCapabilities for DecoderPreflight {
 
     fn check_tensor(&self, profile: Profile, tensor: TensorUse<'_>) -> Result<(), String> {
         let _ = profile;
-        match tensor.encoding {
-            TensorEncoding::Raw => {
-                if !self.capabilities.supports_dense_dtype(tensor.owner.dtype) {
-                    return Err(format!(
-                        "dense dtype {} is not supported by this backend",
-                        tensor.owner.dtype
-                    ));
-                }
-            }
-            TensorEncoding::Block(_) => {
-                if !self.capabilities.supports_block_encodings {
-                    return Err(format!(
-                        "packed block encoding {} is not supported by this backend; dense FP32/FP16/BF16 weights are required",
-                        tensor.encoding.name()
-                    ));
-                }
-            }
-        }
-        // Re-check shape against the role's expected geometry even for aliases.
+        let op = DecoderConfig::role_op(&tensor.role.name)
+            .ok_or_else(|| format!("unrecognized tensor role {:?}", tensor.role.name))?;
+
+        // Re-check shape against the owner's geometry even for aliases.
         if tensor.role.shape != tensor.owner.shape {
             return Err(format!(
                 "role shape {:?} differs from owner shape {:?}",
                 tensor.role.shape, tensor.owner.shape
             ));
+        }
+
+        match tensor.encoding {
+            TensorEncoding::Raw => {
+                if !self.capabilities.supports_dense_dtype(tensor.owner.dtype) {
+                    return Err(format!(
+                        "dense dtype {} is not supported for {op} by this backend",
+                        tensor.owner.dtype
+                    ));
+                }
+            }
+            TensorEncoding::Block(block) => {
+                if tensor.owner.dtype != DType::F32 {
+                    return Err(format!(
+                        "packed block encoding {} requires logical dtype F32, got {}",
+                        block.name(),
+                        tensor.owner.dtype
+                    ));
+                }
+                if !self.capabilities.supports_block_encoding(op, block) {
+                    return Err(format!(
+                        "packed block encoding {} is not supported for {op} by this backend",
+                        block.name()
+                    ));
+                }
+                let shape_usize = tensor
+                    .role
+                    .shape
+                    .iter()
+                    .map(|&d| {
+                        usize::try_from(d)
+                            .map_err(|_| format!("dimension {d} exceeds platform usize for {op}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let expected_bytes =
+                    block.checked_payload_bytes(&shape_usize).ok_or_else(|| {
+                        format!(
+                            "shape {:?} is not aligned to {} block size {}",
+                            tensor.role.shape,
+                            block.name(),
+                            block.block_elements()
+                        )
+                    })?;
+                let actual_bytes = tensor
+                    .owner
+                    .payload
+                    .end
+                    .saturating_sub(tensor.owner.payload.start);
+                if actual_bytes != expected_bytes as u64 {
+                    return Err(format!(
+                        "packed payload length ({actual_bytes} bytes) does not match expected {expected_bytes} bytes for {} shape {:?}",
+                        block.name(),
+                        tensor.role.shape
+                    ));
+                }
+            }
         }
         Ok(())
     }

@@ -4,8 +4,8 @@
 //! caches, and atomic rollback on mid-layer failure.
 
 use engine_backend::{
-    Backend, BackendError, ExecutionCapabilities, KvCache, KvCacheConfig, KvCacheError,
-    KvCacheSpec, Result as BackendResult, SequenceId,
+    Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCache, KvCacheConfig,
+    KvCacheError, KvCacheSpec, Result as BackendResult, SequenceId, WeightEncoding,
 };
 use engine_backend_cpu::{CpuKvCache, CpuReferenceBackend, CpuReferenceConfig};
 use engine_format::{
@@ -1123,6 +1123,24 @@ impl Backend for FailingLayerBackend {
         raw_le_bytes: Vec<u8>,
     ) -> BackendResult<Self::Weight> {
         self.inner.upload_dense_weight(dtype, shape, raw_le_bytes)
+    }
+    fn upload_quantized_weight(
+        &self,
+        encoding: BlockEncoding,
+        shape: Vec<usize>,
+        packed_bytes: Vec<u8>,
+    ) -> BackendResult<Self::Weight> {
+        self.inner
+            .upload_quantized_weight(encoding, shape, packed_bytes)
+    }
+    fn weight_encoding(&self, weight: &Self::Weight) -> WeightEncoding {
+        self.inner.weight_encoding(weight)
+    }
+    fn weight_shape<'a>(&self, weight: &'a Self::Weight) -> &'a [usize] {
+        self.inner.weight_shape(weight)
+    }
+    fn weight_byte_len(&self, weight: &Self::Weight) -> usize {
+        self.inner.weight_byte_len(weight)
     }
     fn tensor_shape<'a>(&self, tensor: &'a Self::Tensor) -> &'a [usize] {
         self.inner.tensor_shape(tensor)

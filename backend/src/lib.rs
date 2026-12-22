@@ -9,6 +9,40 @@ pub use engine_kvcache::{
     DEFAULT_GROWTH_CHUNK_TOKENS, DEFAULT_MAX_KV_CACHE_BYTES,
 };
 use engine_tensor::DType;
+pub use engine_tensor::{BlockEncoding, WeightEncoding};
+use std::fmt;
+
+/// Architecture-independent operator class for which a logical weight role is
+/// consumed during model execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WeightOp {
+    /// Row lookup from a rank-2 embedding table (`Backend::embedding_lookup`).
+    EmbeddingLookup,
+    /// Rank-2 matrix projection (`Backend::matvec`, `Backend::matmul`, `Backend::linear`),
+    /// including attention projections, MLP projections, and vocabulary output head.
+    LinearProjection,
+    /// 1D RMSNorm scale vector (`Backend::rms_norm`).
+    RmsNorm,
+    /// 1D additive bias vector (`Backend::linear` with `bias = Some(...)`).
+    LinearBias,
+}
+
+impl WeightOp {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EmbeddingLookup => "embedding_lookup",
+            Self::LinearProjection => "linear_projection",
+            Self::RmsNorm => "rms_norm",
+            Self::LinearBias => "linear_bias",
+        }
+    }
+}
+
+impl fmt::Display for WeightOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// Hardware-neutral execution capabilities and resource budgets exposed by a
 /// backend for runtime preflight admission.
@@ -16,8 +50,13 @@ use engine_tensor::DType;
 pub struct ExecutionCapabilities {
     /// Dense raw floating-point dtypes supported natively by this backend.
     pub supported_dense_dtypes: &'static [DType],
-    /// Whether this backend can execute packed block-quantized tensors directly.
-    pub supports_block_encodings: bool,
+    /// Canonical block quantization encodings supported for embedding lookups.
+    pub supported_embedding_block_encodings: &'static [BlockEncoding],
+    /// Canonical block quantization encodings supported for linear projections
+    /// (`matvec`, `matmul`, `linear`, including vocabulary output projections).
+    pub supported_linear_block_encodings: &'static [BlockEncoding],
+    /// Canonical block quantization encodings supported for 1D RMSNorm gain weights.
+    pub supported_norm_block_encodings: &'static [BlockEncoding],
     /// Maximum total unique weight payload bytes permitted for one model.
     pub max_weight_bytes: u64,
     /// Maximum sequence length permitted for a single forward execution.
@@ -30,12 +69,44 @@ impl ExecutionCapabilities {
     pub fn supports_dense_dtype(&self, dtype: DType) -> bool {
         self.supported_dense_dtypes.contains(&dtype)
     }
+
+    /// Returns `true` if `encoding` is supported natively for `op`.
+    pub fn supports_block_encoding(&self, op: WeightOp, encoding: BlockEncoding) -> bool {
+        match op {
+            WeightOp::EmbeddingLookup => {
+                self.supported_embedding_block_encodings.contains(&encoding)
+            }
+            WeightOp::LinearProjection => self.supported_linear_block_encodings.contains(&encoding),
+            WeightOp::RmsNorm => self.supported_norm_block_encodings.contains(&encoding),
+            WeightOp::LinearBias => false,
+        }
+    }
+
+    /// Returns `true` if a dense or block-quantized `encoding` is supported for `op`.
+    pub fn supports_weight_encoding(&self, op: WeightOp, encoding: WeightEncoding) -> bool {
+        match encoding {
+            WeightEncoding::Dense(dtype) => self.supports_dense_dtype(dtype),
+            WeightEncoding::Block(block) => self.supports_block_encoding(op, block),
+        }
+    }
+
+    /// Returns `true` if this backend supports any block quantization encoding.
+    pub fn supports_any_block_encodings(&self) -> bool {
+        !self.supported_embedding_block_encodings.is_empty()
+            || !self.supported_linear_block_encodings.is_empty()
+            || !self.supported_norm_block_encodings.is_empty()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum BackendError {
     #[error("{op}: unsupported dtype {dtype}")]
     UnsupportedDType { op: &'static str, dtype: DType },
+    #[error("{op}: unsupported weight encoding {encoding}")]
+    UnsupportedEncoding {
+        op: &'static str,
+        encoding: WeightEncoding,
+    },
     #[error("{op}: shape mismatch: {message}")]
     ShapeMismatch { op: &'static str, message: String },
     #[error("{op}: invalid argument: {message}")]
@@ -50,7 +121,8 @@ pub enum BackendError {
 
 pub type Result<T> = std::result::Result<T, BackendError>;
 
-/// Common compute backend interface for dense transformer forward execution.
+/// Common compute backend interface for dense and block-quantized transformer
+/// forward execution.
 pub trait Backend {
     /// Immutable weight handle owned by the backend.
     ///
@@ -121,6 +193,40 @@ pub trait Backend {
         raw_le_bytes: Vec<u8>,
     ) -> Result<Self::Weight>;
 
+    /// Prepare an immutable block-quantized weight tensor from canonical RIF 1.1
+    /// packed row-major block bytes without expanding the tensor to FP32.
+    fn upload_quantized_weight(
+        &self,
+        encoding: BlockEncoding,
+        shape: Vec<usize>,
+        packed_bytes: Vec<u8>,
+    ) -> Result<Self::Weight>;
+
+    /// Prepare an immutable dense or block-quantized weight tensor from its
+    /// canonical encoded payload bytes.
+    fn upload_weight(
+        &self,
+        encoding: WeightEncoding,
+        shape: Vec<usize>,
+        payload_bytes: Vec<u8>,
+    ) -> Result<Self::Weight> {
+        match encoding {
+            WeightEncoding::Dense(dtype) => self.upload_dense_weight(dtype, shape, payload_bytes),
+            WeightEncoding::Block(block) => {
+                self.upload_quantized_weight(block, shape, payload_bytes)
+            }
+        }
+    }
+
+    /// Return the canonical storage encoding preserved by a backend weight handle.
+    fn weight_encoding(&self, weight: &Self::Weight) -> WeightEncoding;
+
+    /// Return the logical shape of a backend weight handle.
+    fn weight_shape<'a>(&self, weight: &'a Self::Weight) -> &'a [usize];
+
+    /// Return the encoded payload byte length retained by a backend weight handle.
+    fn weight_byte_len(&self, weight: &Self::Weight) -> usize;
+
     /// Return the logical shape of an activation tensor.
     fn tensor_shape<'a>(&self, tensor: &'a Self::Tensor) -> &'a [usize];
 
@@ -128,7 +234,7 @@ pub trait Backend {
     fn tensor_to_f32_vec(&self, tensor: &Self::Tensor) -> Result<Vec<f32>>;
 
     /// Look up rows `[vocab_size, hidden_size]` for `token_ids`, returning
-    /// `[seq_len, hidden_size]`.
+    /// `[seq_len, hidden_size]`. Supports dense and admitted block-quantized tables.
     fn embedding_lookup(&self, table: &Self::Weight, token_ids: &[u32]) -> Result<Self::Tensor>;
 
     /// Apply RMSNorm along the innermost dimension of `input` using 1D `weight`
@@ -140,16 +246,16 @@ pub trait Backend {
         eps: f32,
     ) -> Result<Self::Tensor>;
 
-    /// Dense matrix-vector product: `input` `[1, k]` times `weight^T` (`weight`
-    /// `[n, k]`) -> `[1, n]`.
+    /// Matrix-vector product: `input` `[1, k]` times `weight^T` (`weight`
+    /// `[n, k]`) -> `[1, n]`. Supports dense and admitted block-quantized weights.
     fn matvec(&self, input: &Self::Tensor, weight: &Self::Weight) -> Result<Self::Tensor>;
 
-    /// Dense matrix-matrix product: `input` `[m, k]` times `weight^T` (`weight`
-    /// `[n, k]`) -> `[m, n]`.
+    /// Matrix-matrix product: `input` `[m, k]` times `weight^T` (`weight`
+    /// `[n, k]`) -> `[m, n]`. Supports dense and admitted block-quantized weights.
     fn matmul(&self, input: &Self::Tensor, weight: &Self::Weight) -> Result<Self::Tensor>;
 
-    /// Dense linear projection `input * weight^T (+ bias)`, dispatching to
-    /// `matvec` for single-row inputs and `matmul` for multi-row inputs.
+    /// Linear projection `input * weight^T (+ bias)`, dispatching to `matvec`
+    /// for single-row inputs and `matmul` for multi-row inputs.
     fn linear(
         &self,
         input: &Self::Tensor,

@@ -1,13 +1,24 @@
 use crate::config::{DecoderConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
 use crate::preflight::DecoderPreflight;
 use crate::{ModelError, Result};
-use engine_backend::{Backend, BackendError, KvCache, KvCacheConfig, KvCacheError, KvCacheSpec};
+use engine_backend::{
+    Backend, BackendError, KvCache, KvCacheConfig, KvCacheError, KvCacheSpec, WeightEncoding,
+};
 use engine_format::runtime::{AdmittedModel, Profile};
-use engine_format::{Limits, RifReader};
+use engine_format::{Limits, RifReader, TensorEncoding};
 use engine_tensor::DType;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek};
 use std::path::Path;
+
+/// Per-encoding aggregate count and byte residency for a loaded model's unique
+/// weight owners (aliases are counted once under their owner).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeightEncodingSummary {
+    pub encoding: WeightEncoding,
+    pub owner_count: usize,
+    pub byte_len: u64,
+}
 
 struct DecoderLayer<B: Backend> {
     attention_norm: B::Weight,
@@ -35,6 +46,7 @@ pub struct DecoderModel<B: Backend> {
     layers: Vec<DecoderLayer<B>>,
     unique_weight_bytes: u64,
     unique_owner_count: usize,
+    weight_encodings: Vec<WeightEncodingSummary>,
 }
 
 impl<B: Backend> DecoderModel<B> {
@@ -117,14 +129,19 @@ impl<B: Backend> DecoderModel<B> {
                     owner.name
                 ))
             })?;
+            let weight_encoding = match owner.storage_encoding()? {
+                TensorEncoding::Raw => WeightEncoding::Dense(owner.dtype),
+                TensorEncoding::Block(block) => WeightEncoding::Block(block),
+            };
             seen_owners.insert(owner_id, ());
-            owner_specs.push((owner_id, owner.dtype, shape, byte_len, byte_len_usize));
+            owner_specs.push((owner_id, weight_encoding, shape, byte_len, byte_len_usize));
         }
 
         // Stream each unique owner payload once and upload it to the backend.
         let mut owner_weights: HashMap<u32, B::Weight> = HashMap::with_capacity(owner_specs.len());
+        let mut encoding_totals: BTreeMap<&'static str, WeightEncodingSummary> = BTreeMap::new();
         let mut unique_weight_bytes = 0u64;
-        for (owner_id, dtype, shape, byte_len, byte_len_usize) in owner_specs {
+        for (owner_id, weight_encoding, shape, byte_len, byte_len_usize) in owner_specs {
             let mut raw = Vec::with_capacity(byte_len_usize);
             let copied = storage.copy_tensor(owner_id, &mut raw)?;
             if copied != byte_len || raw.len() != byte_len_usize {
@@ -132,11 +149,24 @@ impl<B: Backend> DecoderModel<B> {
                     "short read for owner tensor ID {owner_id}: copied {copied} of {byte_len} bytes"
                 )));
             }
-            let weight = backend.upload_dense_weight(dtype, shape, raw)?;
+            let weight = backend.upload_weight(weight_encoding, shape, raw)?;
             owner_weights.insert(owner_id, weight);
-            unique_weight_bytes += byte_len;
+            unique_weight_bytes = unique_weight_bytes.checked_add(byte_len).ok_or_else(|| {
+                ModelError::InvalidModel("aggregate weight byte count overflow".into())
+            })?;
+            let entry =
+                encoding_totals
+                    .entry(weight_encoding.name())
+                    .or_insert(WeightEncodingSummary {
+                        encoding: weight_encoding,
+                        owner_count: 0,
+                        byte_len: 0,
+                    });
+            entry.owner_count += 1;
+            entry.byte_len += byte_len;
         }
         let unique_owner_count = owner_weights.len();
+        let weight_encodings: Vec<WeightEncodingSummary> = encoding_totals.into_values().collect();
 
         let role_weight = |name: &str| -> Result<B::Weight> {
             let info = storage.index().tensor_by_name(name).ok_or_else(|| {
@@ -191,6 +221,7 @@ impl<B: Backend> DecoderModel<B> {
             layers,
             unique_weight_bytes,
             unique_owner_count,
+            weight_encodings,
         })
     }
 
@@ -212,6 +243,29 @@ impl<B: Backend> DecoderModel<B> {
 
     pub fn unique_owner_count(&self) -> usize {
         self.unique_owner_count
+    }
+
+    /// Breakdown of unique model weight owners and bytes by canonical storage encoding.
+    pub fn weight_encoding_summary(&self) -> &[WeightEncodingSummary] {
+        &self.weight_encodings
+    }
+
+    /// Total unique owner bytes stored in canonical block-quantized encodings.
+    pub fn quantized_weight_bytes(&self) -> u64 {
+        self.weight_encodings
+            .iter()
+            .filter(|s| s.encoding.is_block())
+            .map(|s| s.byte_len)
+            .sum()
+    }
+
+    /// Total unique owner bytes stored in dense raw encodings.
+    pub fn dense_weight_bytes(&self) -> u64 {
+        self.weight_encodings
+            .iter()
+            .filter(|s| !s.encoding.is_block())
+            .map(|s| s.byte_len)
+            .sum()
     }
 
     pub fn token_embedding(&self) -> &B::Weight {

@@ -1,3 +1,4 @@
+use engine_backend::WeightOp;
 use engine_format::runtime::Profile;
 use engine_format::Index;
 use serde::Deserialize;
@@ -254,6 +255,35 @@ impl DecoderConfig {
 
     pub fn kv_width(&self) -> usize {
         self.kv_heads * self.head_dim
+    }
+
+    /// Map a canonical Llama/Dhir tensor role name to its hardware-neutral
+    /// backend operation class for capability preflight validation.
+    pub fn role_op(name: &str) -> Option<WeightOp> {
+        match name {
+            TOKEN_EMBEDDING => Some(WeightOp::EmbeddingLookup),
+            OUTPUT_WEIGHT => Some(WeightOp::LinearProjection),
+            OUTPUT_NORM => Some(WeightOp::RmsNorm),
+            _ => {
+                let rest = name.strip_prefix("layers.")?;
+                let (layer_str, suffix) = rest.split_once('.')?;
+                layer_str.parse::<usize>().ok()?;
+                match suffix {
+                    "attention_norm.weight"
+                    | "ffn_norm.weight"
+                    | "attention.query_norm.weight"
+                    | "attention.key_norm.weight" => Some(WeightOp::RmsNorm),
+                    "attention.query.weight"
+                    | "attention.key.weight"
+                    | "attention.value.weight"
+                    | "attention.output.weight"
+                    | "ffn.gate.weight"
+                    | "ffn.up.weight"
+                    | "ffn.down.weight" => Some(WeightOp::LinearProjection),
+                    _ => None,
+                }
+            }
+        }
     }
 
     /// Return the exact canonical RIF tensor roles and shapes required for this

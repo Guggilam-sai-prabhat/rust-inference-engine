@@ -1,6 +1,13 @@
 //! Device-independent tensor vocabulary. No backend or file-format dependencies.
 #![forbid(unsafe_code)]
 
+pub mod quant;
+
+pub use quant::{
+    decode_block, decode_block_validated, BlockEncoding, BlockError, BlockField, BlockFieldType,
+    BlockSpec, WeightEncoding, MAX_BLOCK_ELEMENTS, MAX_BLOCK_RANK,
+};
+
 use std::fmt;
 use std::str::FromStr;
 

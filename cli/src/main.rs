@@ -594,11 +594,19 @@ fn run_generate(
         result.effective_max_context,
         result.stop_reason,
     )?;
+    let encoding_list = model
+        .weight_encoding_summary()
+        .iter()
+        .map(|s| format!("{}:{}", s.encoding.name(), s.owner_count))
+        .collect::<Vec<_>>()
+        .join(",");
     writeln!(
         stderr,
-        "[engine] weights: unique_owners={} unique_bytes={} tied={}",
+        "[engine] weights: unique_owners={} unique_bytes={} dense_bytes={} quantized_bytes={} encodings=[{encoding_list}] tied={}",
         model.unique_owner_count(),
         model.unique_weight_bytes(),
+        model.dense_weight_bytes(),
+        model.quantized_weight_bytes(),
         model.config().tied_embeddings,
     )?;
     if let Some(stats) = result.kv_cache_stats {

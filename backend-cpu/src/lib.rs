@@ -1,18 +1,21 @@
-//! Scalar CPU reference backend for dense FP32/FP16/BF16 weights with FP32 compute.
+//! Scalar CPU reference backend for dense (`F32`/`F16`/`BF16`) and RIF 1.1
+//! block-quantized (`Q4_0`..`Q6_K`) weights with FP32 reference computation.
 #![forbid(unsafe_code)]
 
 mod kvcache;
+mod quant;
 
 pub use kvcache::CpuKvCache;
 
 use engine_backend::{
-    Backend, BackendError, ExecutionCapabilities, KvCacheConfig, KvCacheSpec, Result,
-    DEFAULT_MAX_KV_CACHE_BYTES,
+    Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCacheConfig, KvCacheSpec,
+    Result, WeightEncoding, DEFAULT_MAX_KV_CACHE_BYTES,
 };
 use engine_tensor::{bf16_bits_to_f32, f16_bits_to_f32, DType};
 use std::sync::Arc;
 
 const SUPPORTED_DENSE_DTYPES: &[DType] = &[DType::F32, DType::F16, DType::BF16];
+const SUPPORTED_BLOCK_ENCODINGS: &[BlockEncoding] = &BlockEncoding::ALL;
 
 /// Resource budgets for the scalar CPU reference backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,8 +38,9 @@ impl Default for CpuReferenceConfig {
     }
 }
 
-/// Scalar CPU reference backend targeting dense `F32`, `F16`, and `BF16` weights
-/// with `FP32` reference computation.
+/// Scalar CPU reference backend targeting dense (`F32`, `F16`, `BF16`) and
+/// canonical RIF 1.1 block-quantized (`Q4_0`..`Q6_K`) weights with `FP32`
+/// reference computation.
 #[derive(Debug, Clone, Default)]
 pub struct CpuReferenceBackend {
     config: CpuReferenceConfig,
@@ -57,22 +61,37 @@ impl CpuReferenceBackend {
 }
 
 #[derive(Debug)]
-struct DenseWeight {
-    dtype: DType,
+struct CpuWeightInner {
+    encoding: WeightEncoding,
     shape: Vec<usize>,
     data: Vec<u8>,
 }
 
-/// Shared handle to an immutable dense weight stored in canonical little-endian
-/// `F32`, `F16`, or `BF16` bytes without expanding the weight buffer to `FP32`.
+/// Shared handle to an immutable CPU weight stored in canonical little-endian
+/// dense (`F32`, `F16`, `BF16`) or RIF 1.1 packed block (`Q4_0`..`Q6_K`) bytes
+/// without expanding the weight buffer to `FP32`.
 #[derive(Debug, Clone)]
 pub struct CpuWeight {
-    inner: Arc<DenseWeight>,
+    inner: Arc<CpuWeightInner>,
 }
 
 impl CpuWeight {
+    pub fn encoding(&self) -> WeightEncoding {
+        self.inner.encoding
+    }
+
+    /// Logical scalar dtype (`F32`/`F16`/`BF16` for dense weights; `F32` for
+    /// canonical RIF 1.1 block-quantized weights).
     pub fn dtype(&self) -> DType {
-        self.inner.dtype
+        self.inner.encoding.logical_dtype()
+    }
+
+    pub fn block_encoding(&self) -> Option<BlockEncoding> {
+        self.inner.encoding.block_encoding()
+    }
+
+    pub fn is_quantized(&self) -> bool {
+        self.inner.encoding.is_block()
     }
 
     pub fn shape(&self) -> &[usize] {
@@ -81,6 +100,11 @@ impl CpuWeight {
 
     pub fn byte_len(&self) -> usize {
         self.inner.data.len()
+    }
+
+    /// Read-only view of the preserved canonical weight bytes (dense or packed).
+    pub fn packed_bytes(&self) -> &[u8] {
+        &self.inner.data
     }
 
     /// Returns `true` when two weight handles point to the same underlying
@@ -129,7 +153,9 @@ impl Backend for CpuReferenceBackend {
     fn capabilities(&self) -> ExecutionCapabilities {
         ExecutionCapabilities {
             supported_dense_dtypes: SUPPORTED_DENSE_DTYPES,
-            supports_block_encodings: false,
+            supported_embedding_block_encodings: SUPPORTED_BLOCK_ENCODINGS,
+            supported_linear_block_encodings: SUPPORTED_BLOCK_ENCODINGS,
+            supported_norm_block_encodings: &[],
             max_weight_bytes: self.config.max_weight_bytes,
             max_context_len: self.config.max_context_len,
             max_kv_cache_bytes: self.config.max_kv_cache_bytes,
@@ -194,12 +220,67 @@ impl Backend for CpuReferenceBackend {
             });
         }
         Ok(CpuWeight {
-            inner: Arc::new(DenseWeight {
-                dtype,
+            inner: Arc::new(CpuWeightInner {
+                encoding: WeightEncoding::Dense(dtype),
                 shape,
                 data: raw_le_bytes,
             }),
         })
+    }
+
+    fn upload_quantized_weight(
+        &self,
+        encoding: BlockEncoding,
+        shape: Vec<usize>,
+        packed_bytes: Vec<u8>,
+    ) -> Result<Self::Weight> {
+        let spec = encoding.spec();
+        let expected_bytes =
+            encoding
+                .checked_payload_bytes(&shape)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op: "upload_quantized_weight",
+                    message: format!(
+                        "shape {shape:?} is invalid or not aligned to {} block size {}",
+                        spec.name, spec.elements
+                    ),
+                })?;
+        if packed_bytes.len() != expected_bytes {
+            return Err(BackendError::ShapeMismatch {
+                op: "upload_quantized_weight",
+                message: format!(
+                    "shape {shape:?} ({}) expects {expected_bytes} packed bytes, got {}",
+                    spec.name,
+                    packed_bytes.len()
+                ),
+            });
+        }
+        for (block_idx, block) in packed_bytes.chunks_exact(spec.bytes).enumerate() {
+            spec.validate_block(block)
+                .map_err(|err| BackendError::InvalidArgument {
+                    op: "upload_quantized_weight",
+                    message: format!("invalid {} block {block_idx}: {err}", spec.name),
+                })?;
+        }
+        Ok(CpuWeight {
+            inner: Arc::new(CpuWeightInner {
+                encoding: WeightEncoding::Block(encoding),
+                shape,
+                data: packed_bytes,
+            }),
+        })
+    }
+
+    fn weight_encoding(&self, weight: &Self::Weight) -> WeightEncoding {
+        weight.encoding()
+    }
+
+    fn weight_shape<'a>(&self, weight: &'a Self::Weight) -> &'a [usize] {
+        weight.shape()
+    }
+
+    fn weight_byte_len(&self, weight: &Self::Weight) -> usize {
+        weight.byte_len()
     }
 
     fn tensor_shape<'a>(&self, tensor: &'a Self::Tensor) -> &'a [usize] {
@@ -221,14 +302,6 @@ impl Backend for CpuReferenceBackend {
             });
         };
         let (vocab_size, hidden_size) = (*vocab_size, *hidden_size);
-        let elem_bytes = elem_byte_width(table.dtype(), "embedding_lookup")?;
-        let row_bytes =
-            hidden_size
-                .checked_mul(elem_bytes)
-                .ok_or_else(|| BackendError::ShapeMismatch {
-                    op: "embedding_lookup",
-                    message: "row byte stride overflow".into(),
-                })?;
         let total = token_ids.len().checked_mul(hidden_size).ok_or_else(|| {
             BackendError::ShapeMismatch {
                 op: "embedding_lookup",
@@ -236,17 +309,52 @@ impl Backend for CpuReferenceBackend {
             }
         })?;
         let mut out = vec![0.0f32; total];
-        for (pos, &token_id) in token_ids.iter().enumerate() {
-            let idx = token_id as usize;
-            if idx >= vocab_size {
-                return Err(BackendError::TokenOutOfBounds {
-                    token_id,
-                    vocab_size,
-                });
+        match table.encoding() {
+            WeightEncoding::Dense(dtype) => {
+                let elem_bytes = elem_byte_width(dtype, "embedding_lookup")?;
+                let row_bytes = hidden_size.checked_mul(elem_bytes).ok_or_else(|| {
+                    BackendError::ShapeMismatch {
+                        op: "embedding_lookup",
+                        message: "row byte stride overflow".into(),
+                    }
+                })?;
+                for (pos, &token_id) in token_ids.iter().enumerate() {
+                    let idx = token_id as usize;
+                    if idx >= vocab_size {
+                        return Err(BackendError::TokenOutOfBounds {
+                            token_id,
+                            vocab_size,
+                        });
+                    }
+                    let src = &table.inner.data[idx * row_bytes..(idx + 1) * row_bytes];
+                    let dst = &mut out[pos * hidden_size..(pos + 1) * hidden_size];
+                    decode_slice(dtype, src, dst);
+                }
             }
-            let src = &table.inner.data[idx * row_bytes..(idx + 1) * row_bytes];
-            let dst = &mut out[pos * hidden_size..(pos + 1) * hidden_size];
-            decode_slice(table.dtype(), src, dst);
+            WeightEncoding::Block(block_enc) => {
+                let row_bytes = block_enc.checked_row_bytes(hidden_size).ok_or_else(|| {
+                    BackendError::ShapeMismatch {
+                        op: "embedding_lookup",
+                        message: format!(
+                            "embedding hidden_size {hidden_size} is not aligned to {} block size {}",
+                            block_enc.name(),
+                            block_enc.block_elements()
+                        ),
+                    }
+                })?;
+                for (pos, &token_id) in token_ids.iter().enumerate() {
+                    let idx = token_id as usize;
+                    if idx >= vocab_size {
+                        return Err(BackendError::TokenOutOfBounds {
+                            token_id,
+                            vocab_size,
+                        });
+                    }
+                    let src = &table.inner.data[idx * row_bytes..(idx + 1) * row_bytes];
+                    let dst = &mut out[pos * hidden_size..(pos + 1) * hidden_size];
+                    quant::decode_row(block_enc, src, dst);
+                }
+            }
         }
         Ok(CpuTensor {
             shape: vec![token_ids.len(), hidden_size],
@@ -287,9 +395,14 @@ impl Backend for CpuReferenceBackend {
                 ),
             });
         }
+        let WeightEncoding::Dense(dtype) = weight.encoding() else {
+            return Err(BackendError::UnsupportedEncoding {
+                op: "rms_norm",
+                encoding: weight.encoding(),
+            });
+        };
         let mut out = vec![0.0f32; input.data.len()];
         let w_bytes = &weight.inner.data;
-        let dtype = weight.dtype();
         for (src_row, dst_row) in input
             .data
             .chunks_exact(last_dim)
@@ -371,40 +484,47 @@ impl Backend for CpuReferenceBackend {
             });
         }
         let (n, k) = (*n, *k);
-        let elem_bytes = elem_byte_width(weight.dtype(), "matvec")?;
-        let row_bytes = k
-            .checked_mul(elem_bytes)
-            .ok_or_else(|| BackendError::ShapeMismatch {
-                op: "matvec",
-                message: "weight row stride overflow".into(),
-            })?;
         let mut out = vec![0.0f32; n];
         let x = &input.data;
         let w_data = &weight.inner.data;
-        match weight.dtype() {
-            DType::F32 => {
-                for (row_idx, slot) in out.iter_mut().enumerate() {
-                    let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                    *slot = dot_f32_row(row, x);
+        match weight.encoding() {
+            WeightEncoding::Dense(dtype) => {
+                let elem_bytes = elem_byte_width(dtype, "matvec")?;
+                let row_bytes =
+                    k.checked_mul(elem_bytes)
+                        .ok_or_else(|| BackendError::ShapeMismatch {
+                            op: "matvec",
+                            message: "weight row stride overflow".into(),
+                        })?;
+                match dtype {
+                    DType::F32 => {
+                        for (row_idx, slot) in out.iter_mut().enumerate() {
+                            let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
+                            *slot = dot_f32_row(row, x);
+                        }
+                    }
+                    DType::F16 => {
+                        for (row_idx, slot) in out.iter_mut().enumerate() {
+                            let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
+                            *slot = dot_f16_row(row, x);
+                        }
+                    }
+                    DType::BF16 => {
+                        for (row_idx, slot) in out.iter_mut().enumerate() {
+                            let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
+                            *slot = dot_bf16_row(row, x);
+                        }
+                    }
+                    other => {
+                        return Err(BackendError::UnsupportedDType {
+                            op: "matvec",
+                            dtype: other,
+                        });
+                    }
                 }
             }
-            DType::F16 => {
-                for (row_idx, slot) in out.iter_mut().enumerate() {
-                    let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                    *slot = dot_f16_row(row, x);
-                }
-            }
-            DType::BF16 => {
-                for (row_idx, slot) in out.iter_mut().enumerate() {
-                    let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                    *slot = dot_bf16_row(row, x);
-                }
-            }
-            other => {
-                return Err(BackendError::UnsupportedDType {
-                    op: "matvec",
-                    dtype: other,
-                });
+            WeightEncoding::Block(block_enc) => {
+                quant::matvec(block_enc, w_data, x, &mut out, k)?;
             }
         }
         Ok(CpuTensor {
@@ -433,13 +553,6 @@ impl Backend for CpuReferenceBackend {
             });
         }
         let (m, n, k) = (*m, *n, *k);
-        let elem_bytes = elem_byte_width(weight.dtype(), "matmul")?;
-        let row_bytes = k
-            .checked_mul(elem_bytes)
-            .ok_or_else(|| BackendError::ShapeMismatch {
-                op: "matmul",
-                message: "weight row stride overflow".into(),
-            })?;
         let total = m
             .checked_mul(n)
             .ok_or_else(|| BackendError::ShapeMismatch {
@@ -448,42 +561,56 @@ impl Backend for CpuReferenceBackend {
             })?;
         let mut out = vec![0.0f32; total];
         let w_data = &weight.inner.data;
-        match weight.dtype() {
-            DType::F32 => {
-                for t in 0..m {
-                    let x = &input.data[t * k..(t + 1) * k];
-                    let y = &mut out[t * n..(t + 1) * n];
-                    for (row_idx, slot) in y.iter_mut().enumerate() {
-                        let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                        *slot = dot_f32_row(row, x);
+        match weight.encoding() {
+            WeightEncoding::Dense(dtype) => {
+                let elem_bytes = elem_byte_width(dtype, "matmul")?;
+                let row_bytes =
+                    k.checked_mul(elem_bytes)
+                        .ok_or_else(|| BackendError::ShapeMismatch {
+                            op: "matmul",
+                            message: "weight row stride overflow".into(),
+                        })?;
+                match dtype {
+                    DType::F32 => {
+                        for t in 0..m {
+                            let x = &input.data[t * k..(t + 1) * k];
+                            let y = &mut out[t * n..(t + 1) * n];
+                            for (row_idx, slot) in y.iter_mut().enumerate() {
+                                let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
+                                *slot = dot_f32_row(row, x);
+                            }
+                        }
+                    }
+                    DType::F16 => {
+                        for t in 0..m {
+                            let x = &input.data[t * k..(t + 1) * k];
+                            let y = &mut out[t * n..(t + 1) * n];
+                            for (row_idx, slot) in y.iter_mut().enumerate() {
+                                let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
+                                *slot = dot_f16_row(row, x);
+                            }
+                        }
+                    }
+                    DType::BF16 => {
+                        for t in 0..m {
+                            let x = &input.data[t * k..(t + 1) * k];
+                            let y = &mut out[t * n..(t + 1) * n];
+                            for (row_idx, slot) in y.iter_mut().enumerate() {
+                                let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
+                                *slot = dot_bf16_row(row, x);
+                            }
+                        }
+                    }
+                    other => {
+                        return Err(BackendError::UnsupportedDType {
+                            op: "matmul",
+                            dtype: other,
+                        });
                     }
                 }
             }
-            DType::F16 => {
-                for t in 0..m {
-                    let x = &input.data[t * k..(t + 1) * k];
-                    let y = &mut out[t * n..(t + 1) * n];
-                    for (row_idx, slot) in y.iter_mut().enumerate() {
-                        let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                        *slot = dot_f16_row(row, x);
-                    }
-                }
-            }
-            DType::BF16 => {
-                for t in 0..m {
-                    let x = &input.data[t * k..(t + 1) * k];
-                    let y = &mut out[t * n..(t + 1) * n];
-                    for (row_idx, slot) in y.iter_mut().enumerate() {
-                        let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                        *slot = dot_bf16_row(row, x);
-                    }
-                }
-            }
-            other => {
-                return Err(BackendError::UnsupportedDType {
-                    op: "matmul",
-                    dtype: other,
-                });
+            WeightEncoding::Block(block_enc) => {
+                quant::matmul(block_enc, w_data, &input.data, &mut out, m, n, k)?;
             }
         }
         Ok(CpuTensor {
@@ -510,6 +637,12 @@ impl Backend for CpuReferenceBackend {
             self.matmul(input, weight)?
         };
         if let Some(bias) = bias {
+            let WeightEncoding::Dense(bias_dtype) = bias.encoding() else {
+                return Err(BackendError::UnsupportedEncoding {
+                    op: "linear",
+                    encoding: bias.encoding(),
+                });
+            };
             let n = out.shape[1];
             if bias.shape() != [n] {
                 return Err(BackendError::ShapeMismatch {
@@ -521,7 +654,7 @@ impl Backend for CpuReferenceBackend {
                 });
             }
             let mut decoded_bias = vec![0.0f32; n];
-            decode_slice(bias.dtype(), &bias.inner.data, &mut decoded_bias);
+            decode_slice(bias_dtype, &bias.inner.data, &mut decoded_bias);
             for row in out.data.chunks_exact_mut(n) {
                 for (y, &b) in row.iter_mut().zip(decoded_bias.iter()) {
                     *y += b;
@@ -1200,5 +1333,225 @@ mod tests {
         assert_eq!(cache.seq_len(), 0);
         assert_eq!(cache.capacity_tokens(), 4);
         assert_eq!(cache.layer_lens(), vec![0, 0]);
+    }
+
+    fn deterministic_packed_blocks(
+        encoding: BlockEncoding,
+        num_blocks: usize,
+        seed: u64,
+    ) -> Vec<u8> {
+        use engine_tensor::BlockFieldType;
+        let spec = encoding.spec();
+        let mut out = vec![0u8; num_blocks * spec.bytes];
+        let mut state = seed ^ (u64::from(encoding.id()) << 32) ^ 0x9e37_79b9_7f4a_7c15;
+        let mut next_u64 = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            state ^ (state >> 29)
+        };
+        // Mix of positive/negative normals, subnormals, and signed zeros for finite f16 scales.
+        const FINITE_F16_SCALES: &[u16] = &[
+            0x3000, // 0.125
+            0xb000, // -0.125
+            0x2800, // 0.03125
+            0xa800, // -0.03125
+            0x2400, // 0.015625
+            0x0015, // positive subnormal
+            0x8007, // negative subnormal
+            0x0000, // +0.0
+            0x8000, // -0.0
+            0x3400, // 0.25
+        ];
+        for blk in 0..num_blocks {
+            let slice = &mut out[blk * spec.bytes..(blk + 1) * spec.bytes];
+            for byte in slice.iter_mut() {
+                *byte = (next_u64() & 0xff) as u8;
+            }
+            for field in spec.fields {
+                if field.field_type == BlockFieldType::F16 {
+                    let scale = FINITE_F16_SCALES[(next_u64() as usize) % FINITE_F16_SCALES.len()];
+                    slice[field.offset..field.offset + 2].copy_from_slice(&scale.to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+
+    fn decode_packed_to_f32_bytes(encoding: BlockEncoding, packed: &[u8]) -> Vec<u8> {
+        let spec = encoding.spec();
+        let mut decoded_block = vec![0.0f32; spec.elements];
+        let mut out = Vec::with_capacity((packed.len() / spec.bytes) * spec.elements * 4);
+        for block in packed.chunks_exact(spec.bytes) {
+            engine_tensor::decode_block(encoding, block, &mut decoded_block).unwrap();
+            for &v in &decoded_block {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn all_ten_block_encodings_match_decoded_f32_for_embedding_matvec_matmul_and_linear() {
+        let backend = CpuReferenceBackend::new();
+        for (idx, encoding) in BlockEncoding::ALL.into_iter().enumerate() {
+            let rows = 5usize;
+            let cols = encoding.block_elements() * 2; // 2 blocks per row (64 or 512)
+            let packed = deterministic_packed_blocks(encoding, rows * 2, 100 + idx as u64);
+            let expected_f32_bytes = decode_packed_to_f32_bytes(encoding, &packed);
+
+            let q_weight = backend
+                .upload_quantized_weight(encoding, vec![rows, cols], packed.clone())
+                .unwrap();
+            assert_eq!(q_weight.encoding(), WeightEncoding::Block(encoding));
+            assert_eq!(q_weight.block_encoding(), Some(encoding));
+            assert!(q_weight.is_quantized());
+            assert_eq!(q_weight.dtype(), DType::F32);
+            assert_eq!(q_weight.shape(), &[rows, cols]);
+            assert_eq!(q_weight.byte_len(), packed.len());
+            assert_eq!(q_weight.packed_bytes(), packed.as_slice());
+            assert_eq!(
+                backend.weight_encoding(&q_weight),
+                WeightEncoding::Block(encoding)
+            );
+            assert_eq!(backend.weight_shape(&q_weight), &[rows, cols]);
+            assert_eq!(backend.weight_byte_len(&q_weight), packed.len());
+
+            // Tied handle shares the exact same packed storage.
+            let tied_alias = q_weight.clone();
+            assert!(q_weight.ptr_eq(&tied_alias));
+
+            let ref_weight = backend
+                .upload_dense_weight(DType::F32, vec![rows, cols], expected_f32_bytes)
+                .unwrap();
+
+            // 1. Quantized embedding lookup matches decoded FP32 bit-for-bit.
+            let tokens = [4u32, 0, 2, 4];
+            let q_emb = backend.embedding_lookup(&q_weight, &tokens).unwrap();
+            let r_emb = backend.embedding_lookup(&ref_weight, &tokens).unwrap();
+            assert_eq!(q_emb.shape(), r_emb.shape());
+            for (i, (&a, &b)) in q_emb
+                .as_slice()
+                .iter()
+                .zip(r_emb.as_slice().iter())
+                .enumerate()
+            {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "{encoding} embedding mismatch at {i}: {a} vs {b}"
+                );
+            }
+
+            // 2. Quantized matvec (m == 1) and linear(m == 1) match decoded FP32 bit-for-bit.
+            let x1_vals: Vec<f32> = (0..cols)
+                .map(|c| ((c as i32 % 19) - 9) as f32 * 0.125)
+                .collect();
+            let x1 = CpuTensor::from_vec(vec![1, cols], x1_vals).unwrap();
+            let q_mv = backend.matvec(&x1, &q_weight).unwrap();
+            let q_lin1 = backend.linear(&x1, &tied_alias, None).unwrap();
+            let r_mv = backend.matvec(&x1, &ref_weight).unwrap();
+            assert_eq!(q_mv.shape(), &[1, rows]);
+            assert_eq!(q_mv, q_lin1);
+            for (i, (&a, &b)) in q_mv
+                .as_slice()
+                .iter()
+                .zip(r_mv.as_slice().iter())
+                .enumerate()
+            {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "{encoding} matvec mismatch at {i}: {a} vs {b}"
+                );
+            }
+
+            // 3. Quantized matmul (m == 3) and linear(m == 3) match decoded FP32 bit-for-bit.
+            let m = 3usize;
+            let xm_vals: Vec<f32> = (0..m * cols)
+                .map(|j| (((j * 7) % 23) as i32 - 11) as f32 * 0.0625)
+                .collect();
+            let xm = CpuTensor::from_vec(vec![m, cols], xm_vals).unwrap();
+            let q_mm = backend.matmul(&xm, &q_weight).unwrap();
+            let q_linm = backend.linear(&xm, &tied_alias, None).unwrap();
+            let r_mm = backend.matmul(&xm, &ref_weight).unwrap();
+            assert_eq!(q_mm.shape(), &[m, rows]);
+            assert_eq!(q_mm, q_linm);
+            for (i, (&a, &b)) in q_mm
+                .as_slice()
+                .iter()
+                .zip(r_mm.as_slice().iter())
+                .enumerate()
+            {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "{encoding} matmul mismatch at {i}: {a} vs {b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn quantized_weight_validation_and_unsupported_op_rejections() {
+        let backend = CpuReferenceBackend::new();
+
+        // Misaligned inner dimension rejected.
+        assert!(matches!(
+            backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![2, 33], vec![0; 36]),
+            Err(BackendError::ShapeMismatch { .. })
+        ));
+        // Wrong packed byte length rejected.
+        assert!(matches!(
+            backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![2, 32], vec![0; 35]),
+            Err(BackendError::ShapeMismatch { .. })
+        ));
+        // Rank-0 and zero-dim rejected.
+        assert!(matches!(
+            backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![], vec![]),
+            Err(BackendError::ShapeMismatch { .. })
+        ));
+        assert!(matches!(
+            backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![0, 32], vec![]),
+            Err(BackendError::ShapeMismatch { .. })
+        ));
+        // Non-finite f16 scale rejected at upload.
+        let mut bad_scale = vec![0u8; 18];
+        bad_scale[0..2].copy_from_slice(&0x7e00u16.to_le_bytes()); // NaN
+        assert!(matches!(
+            backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![1, 32], bad_scale),
+            Err(BackendError::InvalidArgument { .. })
+        ));
+
+        // Quantized 1D weight rejected by rms_norm and linear bias.
+        let q1d = backend
+            .upload_quantized_weight(
+                BlockEncoding::Q8_0,
+                vec![32],
+                deterministic_packed_blocks(BlockEncoding::Q8_0, 1, 7),
+            )
+            .unwrap();
+        let x = CpuTensor::from_vec(vec![1, 32], vec![1.0; 32]).unwrap();
+        assert!(matches!(
+            backend.rms_norm(&x, &q1d, 1e-5),
+            Err(BackendError::UnsupportedEncoding {
+                op: "rms_norm",
+                encoding: WeightEncoding::Block(BlockEncoding::Q8_0),
+            })
+        ));
+        let w2d = backend
+            .upload_quantized_weight(
+                BlockEncoding::Q4_0,
+                vec![32, 32],
+                deterministic_packed_blocks(BlockEncoding::Q4_0, 32, 9),
+            )
+            .unwrap();
+        assert!(matches!(
+            backend.linear(&x, &w2d, Some(&q1d)),
+            Err(BackendError::UnsupportedEncoding {
+                op: "linear",
+                encoding: WeightEncoding::Block(BlockEncoding::Q8_0),
+            })
+        ));
     }
 }

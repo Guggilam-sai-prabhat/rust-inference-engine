@@ -1,4 +1,4 @@
-use engine_backend::BackendError;
+use engine_backend::{Backend, BackendError};
 use engine_backend_cpu::{CpuReferenceBackend, CpuReferenceConfig};
 use engine_format::checkpoint;
 use engine_format::runtime::{AdmissionError, Profile};
@@ -607,8 +607,9 @@ fn llama_v2_untied_and_dense_gguf_converted_rif_execute() {
 }
 
 #[test]
-fn rejects_quantized_rif_unsupported_features_and_execution_bounds() {
-    // 1. Packed quantized GGUF RIF must be explicitly rejected at preflight.
+fn rejects_unsupported_features_quantized_role_mismatch_and_execution_bounds() {
+    // 1. Packed quantized GGUF RIF now executes on CpuReferenceBackend (Milestone 4),
+    //    while a dense-only capability declaration still rejects it explicitly at preflight.
     let dir = tempfile::tempdir().unwrap();
     let mixed_gguf = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -616,11 +617,25 @@ fn rejects_quantized_rif_unsupported_features_and_execution_bounds() {
     ));
     let mixed_rif = dir.path().join("mixed.rif");
     checkpoint::convert(mixed_gguf, &mixed_rif, &checkpoint::Options::default()).unwrap();
-    let err = DecoderModel::load_from_path(&mixed_rif, CpuReferenceBackend::new())
-        .err()
-        .expect("quantized RIF must be rejected");
+
+    // Verify native quantized execution succeeds on the default CPU backend.
+    let q_model = DecoderModel::load_from_path(&mixed_rif, CpuReferenceBackend::new()).unwrap();
+    assert_eq!(q_model.profile(), Profile::LlamaV2);
+    assert!(q_model.quantized_weight_bytes() > 0);
+    let q_logits = q_model.forward_logits(&[0, 1]).unwrap();
+    assert_eq!(q_logits.len(), 2 * q_model.config().vocab_size);
+    assert!(q_logits.iter().all(|v| v.is_finite()));
+
+    // Verify preflight explicitly rejects packed encodings when a backend declares dense-only support.
+    let mut dense_only_caps = CpuReferenceBackend::new().capabilities();
+    dense_only_caps.supported_embedding_block_encodings = &[];
+    dense_only_caps.supported_linear_block_encodings = &[];
+    let preflight = engine_models::DecoderPreflight::new(dense_only_caps);
+    let reader = engine_format::RifReader::open(&mixed_rif).unwrap();
+    let err = engine_format::runtime::AdmittedModel::admit(reader, &preflight)
+        .expect_err("dense-only preflight must reject quantized RIF");
     assert!(
-        matches!(err, ModelError::Admission(AdmissionError::Tensor { .. })),
+        matches!(err, AdmissionError::Tensor { .. }),
         "unexpected error: {err}"
     );
     assert!(err.to_string().contains("packed block encoding"));

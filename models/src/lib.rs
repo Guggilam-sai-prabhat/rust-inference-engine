@@ -8,7 +8,7 @@ mod generate;
 mod preflight;
 
 pub use config::{DecoderConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
-pub use decoder::{load_from_slice, DecoderModel};
+pub use decoder::{load_from_slice, DecoderModel, WeightEncodingSummary};
 pub use engine_kvcache::{
     KvCache, KvCacheConfig, KvCacheError, KvCacheMemoryStats, KvCacheSpec, SequenceId,
 };

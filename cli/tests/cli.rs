@@ -316,11 +316,316 @@ fn cli_generate_rejects_quantized_or_tokenizerless_rif_explicitly() {
     ]);
     assert_eq!(result.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&result.stderr);
-    // Synthetic mixed GGUF fixture lacks tokenizer.ggml.model (and uses packed weights).
+    // Synthetic mixed GGUF fixture lacks tokenizer.ggml.model.
     assert!(
-        stderr.contains("missing required tokenizer.ggml.model")
-            || stderr.contains("unsupported")
-            || stderr.contains("packed block"),
+        stderr.contains("missing required tokenizer.ggml.model") || stderr.contains("unsupported"),
         "unexpected stderr: {stderr}"
     );
+}
+
+#[test]
+fn cli_generate_executes_quantized_rif_cached_and_uncached_identically() {
+    use engine_format::{
+        write, BlockEncoding, ModelMetadata, Provenance, SectionInput, TensorEncoding, TensorInput,
+        TensorSource,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let vocab = 32usize;
+    let hidden = 32usize;
+    let inter = 32usize;
+    let q_heads = 2usize;
+    let kv_heads = 1usize;
+    let head_dim = 16usize;
+
+    // Minimal HFAS v1 tokenizer covering vocab 0..32.
+    let mut vocab_map = serde_json::Map::new();
+    vocab_map.insert("<bos>".into(), serde_json::json!(0));
+    vocab_map.insert("<eos>".into(), serde_json::json!(1));
+    for id in 2..vocab {
+        let ch = char::from(b'a' + ((id - 2) % 26) as u8);
+        let tok = if id < 28 {
+            ch.to_string()
+        } else {
+            format!("{ch}{}", id - 28)
+        };
+        vocab_map.insert(tok, serde_json::json!(id));
+    }
+    let tok_json = serde_json::json!({
+        "version": "1.0",
+        "truncation": null,
+        "padding": null,
+        "added_tokens": [
+            {"id": 0, "content": "<bos>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+            {"id": 1, "content": "<eos>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}
+        ],
+        "normalizer": null,
+        "pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": false},
+        "post_processor": null,
+        "decoder": {"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": true, "use_regex": true},
+        "model": {
+            "type": "BPE",
+            "dropout": null,
+            "unk_token": null,
+            "continuing_subword_prefix": null,
+            "end_of_word_suffix": null,
+            "fuse_unk": false,
+            "byte_fallback": false,
+            "vocab": vocab_map,
+            "merges": []
+        }
+    });
+    let tok_cfg = serde_json::json!({"bos_token": "<bos>", "eos_token": "<eos>"});
+    let tok_json_bytes = serde_json::to_vec(&tok_json).unwrap();
+    let tok_cfg_bytes = serde_json::to_vec(&tok_cfg).unwrap();
+    let mut hfas = Vec::new();
+    hfas.extend_from_slice(b"HFAS");
+    hfas.extend_from_slice(&1u16.to_le_bytes());
+    hfas.extend_from_slice(&2u16.to_le_bytes());
+    for (name, bytes) in [
+        ("tokenizer.json", tok_json_bytes.as_slice()),
+        ("tokenizer_config.json", tok_cfg_bytes.as_slice()),
+    ] {
+        hfas.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        hfas.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        hfas.extend_from_slice(name.as_bytes());
+        hfas.extend_from_slice(bytes);
+    }
+
+    let make_q8_0 = |rows: usize, seed: u8| -> Vec<u8> {
+        let mut buf = vec![0u8; rows * 34];
+        for r in 0..rows {
+            let blk = &mut buf[r * 34..(r + 1) * 34];
+            blk[0..2].copy_from_slice(&0x2400u16.to_le_bytes()); // d = 0.015625
+            for (j, slot) in blk[2..34].iter_mut().enumerate() {
+                *slot = ((r.wrapping_mul(7) + j.wrapping_mul(3) + usize::from(seed)) % 25) as u8;
+            }
+        }
+        buf
+    };
+    let make_q4_0 = |rows: usize, seed: u8| -> Vec<u8> {
+        let mut buf = vec![0u8; rows * 18];
+        for r in 0..rows {
+            let blk = &mut buf[r * 18..(r + 1) * 18];
+            blk[0..2].copy_from_slice(&0x2400u16.to_le_bytes());
+            for (j, slot) in blk[2..18].iter_mut().enumerate() {
+                let lo = ((r + j + usize::from(seed)) % 15) as u8;
+                let hi = ((r * 3 + j + usize::from(seed)) % 15) as u8;
+                *slot = lo | (hi << 4);
+            }
+        }
+        buf
+    };
+    let ones_f32: Vec<u8> = (0..hidden).flat_map(|_| 1.0f32.to_le_bytes()).collect();
+
+    let emb_bytes = make_q8_0(vocab, 1);
+    let q_bytes = make_q4_0(q_heads * head_dim, 2);
+    let k_bytes = make_q4_0(kv_heads * head_dim, 3);
+    let v_bytes = make_q8_0(kv_heads * head_dim, 4);
+    let o_bytes = make_q4_0(hidden, 5);
+    let gate_bytes = make_q4_0(inter, 6);
+    let up_bytes = make_q8_0(inter, 7);
+    let down_bytes = make_q4_0(hidden, 8);
+
+    let shape_vh = [vocab as u64, hidden as u64];
+    let shape_h = [hidden as u64];
+    let shape_qh = [(q_heads * head_dim) as u64, hidden as u64];
+    let shape_kh = [(kv_heads * head_dim) as u64, hidden as u64];
+    let shape_hq = [hidden as u64, (q_heads * head_dim) as u64];
+    let shape_ih = [inter as u64, hidden as u64];
+    let shape_hi = [hidden as u64, inter as u64];
+
+    let mut k_slice = k_bytes.as_slice();
+    let mut o_slice = o_bytes.as_slice();
+    let mut q_slice = q_bytes.as_slice();
+    let mut v_slice = v_bytes.as_slice();
+    let mut n1_slice = ones_f32.as_slice();
+    let mut down_slice = down_bytes.as_slice();
+    let mut gate_slice = gate_bytes.as_slice();
+    let mut up_slice = up_bytes.as_slice();
+    let mut n2_slice = ones_f32.as_slice();
+    let mut n3_slice = ones_f32.as_slice();
+    let mut emb_slice = emb_bytes.as_slice();
+
+    let mut inputs = vec![
+        TensorInput {
+            id: 1,
+            name: "layers.0.attention.key.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q4_0),
+            shape: &shape_kh,
+            source: TensorSource::Data(&mut k_slice),
+        },
+        TensorInput {
+            id: 2,
+            name: "layers.0.attention.output.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q4_0),
+            shape: &shape_hq,
+            source: TensorSource::Data(&mut o_slice),
+        },
+        TensorInput {
+            id: 3,
+            name: "layers.0.attention.query.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q4_0),
+            shape: &shape_qh,
+            source: TensorSource::Data(&mut q_slice),
+        },
+        TensorInput {
+            id: 4,
+            name: "layers.0.attention.value.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q8_0),
+            shape: &shape_kh,
+            source: TensorSource::Data(&mut v_slice),
+        },
+        TensorInput {
+            id: 5,
+            name: "layers.0.attention_norm.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Raw,
+            shape: &shape_h,
+            source: TensorSource::Data(&mut n1_slice),
+        },
+        TensorInput {
+            id: 6,
+            name: "layers.0.ffn.down.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q4_0),
+            shape: &shape_hi,
+            source: TensorSource::Data(&mut down_slice),
+        },
+        TensorInput {
+            id: 7,
+            name: "layers.0.ffn.gate.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q4_0),
+            shape: &shape_ih,
+            source: TensorSource::Data(&mut gate_slice),
+        },
+        TensorInput {
+            id: 8,
+            name: "layers.0.ffn.up.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q8_0),
+            shape: &shape_ih,
+            source: TensorSource::Data(&mut up_slice),
+        },
+        TensorInput {
+            id: 9,
+            name: "layers.0.ffn_norm.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Raw,
+            shape: &shape_h,
+            source: TensorSource::Data(&mut n2_slice),
+        },
+        TensorInput {
+            id: 10,
+            name: "output.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q8_0),
+            shape: &shape_vh,
+            source: TensorSource::Shared(12),
+        },
+        TensorInput {
+            id: 11,
+            name: "output_norm.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Raw,
+            shape: &shape_h,
+            source: TensorSource::Data(&mut n3_slice),
+        },
+        TensorInput {
+            id: 12,
+            name: "token_embedding.weight",
+            dtype: DType::F32,
+            encoding: TensorEncoding::Block(BlockEncoding::Q8_0),
+            shape: &shape_vh,
+            source: TensorSource::Data(&mut emb_slice),
+        },
+    ];
+    let cfg_val = serde_json::json!({
+        "vocab_size": vocab,
+        "hidden_size": hidden,
+        "intermediate_size": inter,
+        "layer_count": 1,
+        "max_position_embeddings": 32,
+        "attention": {"causal": true, "query_heads": q_heads, "kv_heads": kv_heads, "head_dim": head_dim, "bias": false, "dropout": 0.0, "qk_norm": "none"},
+        "rope": {"theta": 10000.0, "layout": "split_half", "type": "default", "parameters": null},
+        "normalization": {"kind": "rms", "epsilon": 1e-5, "placement": "pre_sublayer"},
+        "mlp": {"kind": "gated", "activation": "silu", "bias": false},
+        "tied_embeddings": true
+    });
+    let serde_json::Value::Object(cfg_map) = cfg_val else {
+        unreachable!()
+    };
+    let mut hfas_slice = hfas.as_slice();
+    let mut sections = vec![SectionInput {
+        id: TOKENIZER,
+        len: hfas.len() as u64,
+        source: &mut hfas_slice,
+    }];
+    let mut rif_bytes = Vec::new();
+    write(
+        &mut rif_bytes,
+        &ModelMetadata {
+            architecture: "org.rif.llama".into(),
+            configuration_version: 2,
+            configuration: cfg_map,
+            provenance: Provenance::default(),
+        },
+        &mut inputs,
+        &mut sections,
+        Limits::default(),
+    )
+    .unwrap();
+
+    let model_path = dir.path().join("quant-gen.rif");
+    std::fs::write(&model_path, &rif_bytes).unwrap();
+    let model_str = model_path.to_str().unwrap();
+    let snap_str = dir.path().to_str().unwrap();
+
+    let cached = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--max-new-tokens",
+        "6",
+        "--ignore-eos",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert!(
+        cached.status.success(),
+        "cached failed: {}",
+        String::from_utf8_lossy(&cached.stderr)
+    );
+    let uncached = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--max-new-tokens",
+        "6",
+        "--ignore-eos",
+        "--uncached",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert!(
+        uncached.status.success(),
+        "uncached failed: {}",
+        String::from_utf8_lossy(&uncached.stderr)
+    );
+    assert_eq!(cached.stdout, uncached.stdout);
+    let stderr = String::from_utf8(cached.stderr).unwrap();
+    assert!(stderr.contains("quantized_bytes="), "{stderr}");
+    assert!(stderr.contains("Q4_0:5"), "{stderr}");
+    assert!(stderr.contains("Q8_0:3"), "{stderr}");
+    assert!(stderr.contains("F32:3"), "{stderr}");
+    assert!(stderr.contains("tied=true"), "{stderr}");
 }

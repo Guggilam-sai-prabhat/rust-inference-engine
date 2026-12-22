@@ -49,6 +49,24 @@ Mutable per-sequence KV cache state is separated from immutable loaded model wei
    - `generate` and `generate_streaming` default to `GenerationExecutionMode::Cached` (one prefill followed by incremental decode steps), while preserving `GenerationExecutionMode::UncachedReference` (exposed via `engine generate --uncached`) and `DecoderModel::forward` / `forward_last_logits` as independent regression references.
    - `generate_streaming_with_cache` allows callers to reuse reset per-sequence caches across requests and prepares the interface for future concurrent multi-request execution without implementing request scheduling in this milestone.
 
+## Runtime 4 native quantized CPU execution
+
+Native block-quantized execution integrates directly into the hardware-neutral `engine-tensor`, `engine-backend`, `engine-backend-cpu`, `engine-models`, and `engine-cli` boundary without changing the RIF 1.1 container format or expanding weights into FP32 memory:
+
+1. **Canonical block registry & scalar reconstruction (`engine-tensor`, `engine-format`)**:
+   - `engine-tensor` owns the device- and format-independent `BlockEncoding` registry (`Q4_0`, `Q4_1`, `Q5_0`, `Q5_1`, `Q8_0`, `Q2_K`, `Q3_K`, `Q4_K`, `Q5_K`, `Q6_K`), `WeightEncoding` (`Dense(DType)` or `Block(BlockEncoding)`), checked row/payload byte geometry, finite binary16 scale validation, and `decode_block` following RIF 1.1 section 3.2 binary32 order without contraction.
+   - `engine-format` re-exports the same types and delegates `reference::decode_block` to `engine-tensor`, keeping a single source of truth across wire validation, conversion conformance, and runtime execution.
+2. **Role-aware backend capability & upload interface (`engine-backend`, `engine-models`)**:
+   - `WeightOp` classifies logical weight usage architecture-independently (`EmbeddingLookup`, `LinearProjection`, `RmsNorm`, `LinearBias`).
+   - `ExecutionCapabilities` declares per-operation block encoding slices (`supported_embedding_block_encodings`, `supported_linear_block_encodings`, `supported_norm_block_encodings`) alongside `supported_dense_dtypes` and memory/context limits.
+   - `DecoderPreflight::check_tensor` maps each canonical role via `DecoderConfig::role_op` and validates every logical role — including aliases such as tied `output.weight` — before allocating any weights. Unsupported encoding/operation combinations (such as quantized RMSNorm weights or a backend that admits an encoding for embeddings but not linear projections) fail explicitly at preflight with `AdmissionError::Tensor`.
+   - `Backend` provides `upload_quantized_weight`, unified `upload_weight`, `weight_encoding`, `weight_shape`, and `weight_byte_len`, plus `BackendError::UnsupportedEncoding` for runtime defense-in-depth.
+3. **Packed CPU storage & bounded-buffer scalar kernels (`engine-backend-cpu`)**:
+   - `CpuWeight` retains canonical dense (`F32`/`F16`/`BF16`) or packed block (`Q4_0`..`Q6_K`) bytes verbatim inside an `Arc`-shared handle; tied `token_embedding.weight` and `output.weight` share the single packed allocation (`ptr_eq == true`) with zero whole-model FP32 expansion.
+   - Quantized `embedding_lookup` decodes only the requested token rows block-by-block directly into the output activation slice.
+   - Quantized `matvec` and `matmul` decode one block (`32` or `256` FP32 values, `<= 1 KiB`) at a time on the stack and accumulate strictly in column order `0..k` using binary32 arithmetic, achieving bit-for-bit equivalence with independently decoded FP32 reference tensors. Multi-row `matmul` decodes each weight block once and reuses it across all `m` prompt rows.
+   - Mixed dense and quantized tensors execute seamlessly across Llama (`LlamaV1`, `LlamaV2`) and Dhir (`DhirV1`), through prefill, KV caching, rollback, incremental decoding, tokenization, sampling, and streaming CLI generation.
+
 ## Dense and encoded access
 
 | Storage | Access contract |

@@ -1,0 +1,132 @@
+{
+  "arch": "x86_64",
+  "logical_threads": 8,
+  "best_hardware_tier": "x86_64-avx2-fma-f16c",
+  "compiled_baseline_tier": "scalar",
+  "active_tier": "scalar",
+  "runtime_features": [
+    "sse2",
+    "sse3",
+    "ssse3",
+    "sse4.1",
+    "sse4.2",
+    "avx",
+    "avx2",
+    "fma",
+    "f16c",
+    "bmi1",
+    "bmi2"
+  ],
+  "compiled_features": [
+    "sse2",
+    "sse3"
+  ],
+  "timer_overhead_ns_per_call": 63.722,
+  "timer_empty_region_ns": 174.4544,
+  "memory_bandwidth": [
+    {
+      "label": "L1d-resident (16 KiB)",
+      "buffer_bytes": 16384,
+      "threads": 1,
+      "kind": "read",
+      "gb_per_s": 54.61333333333334,
+      "best_ms": 0.0003
+    },
+    {
+      "label": "L2-resident (128 KiB)",
+      "buffer_bytes": 131072,
+      "threads": 1,
+      "kind": "read",
+      "gb_per_s": 32.768,
+      "best_ms": 0.004
+    },
+    {
+      "label": "L3-resident (4 MiB)",
+      "buffer_bytes": 4194304,
+      "threads": 1,
+      "kind": "read",
+      "gb_per_s": 14.093763440860215,
+      "best_ms": 0.29760000000000003
+    },
+    {
+      "label": "DRAM Read (64 MiB)",
+      "buffer_bytes": 67108864,
+      "threads": 1,
+      "kind": "read",
+      "gb_per_s": 9.332340981782783,
+      "best_ms": 7.191000000000001
+    },
+    {
+      "label": "DRAM Read (64 MiB, 2T)",
+      "buffer_bytes": 67108864,
+      "threads": 2,
+      "kind": "read",
+      "gb_per_s": 13.404079415171974,
+      "best_ms": 5.0066
+    },
+    {
+      "label": "DRAM Read (64 MiB, 4T)",
+      "buffer_bytes": 67108864,
+      "threads": 4,
+      "kind": "read",
+      "gb_per_s": 12.543478439655335,
+      "best_ms": 5.3501
+    },
+    {
+      "label": "DRAM Read (64 MiB, 8T)",
+      "buffer_bytes": 67108864,
+      "threads": 8,
+      "kind": "read",
+      "gb_per_s": 13.8967642003686,
+      "best_ms": 4.8291
+    },
+    {
+      "label": "DRAM Copy (2x32 MiB, 1T)",
+      "buffer_bytes": 33554432,
+      "threads": 1,
+      "kind": "copy",
+      "gb_per_s": 10.645948252613545,
+      "best_ms": 6.3037
+    },
+    {
+      "label": "STREAM Triad (3x32 MiB, 1T)",
+      "buffer_bytes": 33554432,
+      "threads": 1,
+      "kind": "triad",
+      "gb_per_s": 9.78776967504813,
+      "best_ms": 10.2846
+    },
+    {
+      "label": "DRAM Copy (2x32 MiB, 4T)",
+      "buffer_bytes": 33554432,
+      "threads": 4,
+      "kind": "copy",
+      "gb_per_s": 10.572487435998426,
+      "best_ms": 6.3475
+    },
+    {
+      "label": "STREAM Triad (3x32 MiB, 4T)",
+      "buffer_bytes": 33554432,
+      "threads": 4,
+      "kind": "triad",
+      "gb_per_s": 7.753290457741868,
+      "best_ms": 12.9833
+    },
+    {
+      "label": "DRAM Copy (2x32 MiB, 8T)",
+      "buffer_bytes": 33554432,
+      "threads": 8,
+      "kind": "copy",
+      "gb_per_s": 10.832571548481864,
+      "best_ms": 6.1951
+    },
+    {
+      "label": "STREAM Triad (3x32 MiB, 8T)",
+      "buffer_bytes": 33554432,
+      "threads": 8,
+      "kind": "triad",
+      "gb_per_s": 7.378438308570758,
+      "best_ms": 13.6429
+    }
+  ]
+}

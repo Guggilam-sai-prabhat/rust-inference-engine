@@ -5,11 +5,13 @@
 //! `[capacity_tokens, kv_heads, head_dim]`. This layout is private to the CPU
 //! backend and never exposed to hardware-neutral model code.
 
+use crate::profiler::{CpuProfiler, ProfileOp};
 use crate::CpuTensor;
 use engine_backend::{
     BackendError, KvCache, KvCacheConfig, KvCacheError, KvCacheMemoryStats, KvCacheSpec, Result,
     SequenceId,
 };
+use std::time::Instant;
 
 #[derive(Debug, Clone)]
 struct CpuKvLayer {
@@ -130,7 +132,9 @@ impl CpuKvCache {
         v: &CpuTensor,
         start_pos: usize,
         scale: f32,
+        profiler: Option<&CpuProfiler>,
     ) -> Result<CpuTensor> {
+        let t_total = profiler.map(|_| Instant::now());
         if !scale.is_finite() || scale <= 0.0 {
             return Err(BackendError::InvalidArgument {
                 op: "cached_causal_gqa",
@@ -237,9 +241,11 @@ impl CpuKvCache {
             .ok_or(KvCacheError::Overflow("kv end offset"))?;
 
         let layer_buf = &mut self.layers[layer];
+        let t_append = profiler.map(|_| Instant::now());
         layer_buf.keys[start_offset..end_offset].copy_from_slice(k.as_slice());
         layer_buf.values[start_offset..end_offset].copy_from_slice(v.as_slice());
         layer_buf.len = end_pos;
+        let append_ns = t_append.map_or(0, |t| t.elapsed().as_nanos() as u64);
 
         let group_size = q_heads / kv_heads;
         let q_stride = q_heads
@@ -249,54 +255,162 @@ impl CpuKvCache {
         let k_cache = &layer_buf.keys[..end_offset];
         let v_cache = &layer_buf.values[..end_offset];
 
+        let t_alloc = profiler.map(|_| Instant::now());
         let mut out = vec![0.0f32; q_data.len()];
         let mut scores = vec![0.0f32; end_pos];
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
 
-        for qh in 0..q_heads {
-            let kvh = qh / group_size;
-            let kvh_offset = kvh * head_dim;
-            let qh_offset = qh * head_dim;
-            for t in 0..q_seq {
-                let attend_len = start_pos + t + 1;
-                let q_base = t * q_stride + qh_offset;
-                let q_vec = &q_data[q_base..q_base + head_dim];
+        let mut qk_ns = 0u64;
+        let mut softmax_ns = 0u64;
+        let mut pv_ns = 0u64;
+        let mut total_score_elems = 0u64;
+        let mut total_kv_read_bytes = 0u64;
 
-                let mut max_score = f32::NEG_INFINITY;
-                for (s, score) in scores.iter_mut().enumerate().take(attend_len) {
-                    let k_base = s * kv_stride + kvh_offset;
-                    let k_vec = &k_cache[k_base..k_base + head_dim];
-                    let mut dot = 0.0f32;
-                    for (&qv, &kv) in q_vec.iter().zip(k_vec.iter()) {
-                        dot += qv * kv;
+        if profiler.is_some() {
+            for qh in 0..q_heads {
+                let kvh = qh / group_size;
+                let kvh_offset = kvh * head_dim;
+                let qh_offset = qh * head_dim;
+                for t in 0..q_seq {
+                    let attend_len = start_pos + t + 1;
+                    total_score_elems += attend_len as u64;
+                    total_kv_read_bytes += (attend_len * head_dim * 4 * 2) as u64;
+                    let q_base = t * q_stride + qh_offset;
+                    let q_vec = &q_data[q_base..q_base + head_dim];
+
+                    let t_qk = Instant::now();
+                    let mut max_score = f32::NEG_INFINITY;
+                    for (s, score) in scores.iter_mut().enumerate().take(attend_len) {
+                        let k_base = s * kv_stride + kvh_offset;
+                        let k_vec = &k_cache[k_base..k_base + head_dim];
+                        let mut dot = 0.0f32;
+                        for (&qv, &kv) in q_vec.iter().zip(k_vec.iter()) {
+                            dot += qv * kv;
+                        }
+                        let scaled = dot * scale;
+                        *score = scaled;
+                        if scaled > max_score {
+                            max_score = scaled;
+                        }
                     }
-                    let scaled = dot * scale;
-                    *score = scaled;
-                    if scaled > max_score {
-                        max_score = scaled;
+                    qk_ns += t_qk.elapsed().as_nanos() as u64;
+
+                    let t_sm = Instant::now();
+                    let mut sum_exp = 0.0f32;
+                    for score in scores.iter_mut().take(attend_len) {
+                        let w = (*score - max_score).exp();
+                        *score = w;
+                        sum_exp += w;
                     }
-                }
+                    let inv_sum = 1.0f32 / sum_exp;
+                    softmax_ns += t_sm.elapsed().as_nanos() as u64;
 
-                let mut sum_exp = 0.0f32;
-                for score in scores.iter_mut().take(attend_len) {
-                    let w = (*score - max_score).exp();
-                    *score = w;
-                    sum_exp += w;
+                    let t_pv = Instant::now();
+                    let out_vec = &mut out[q_base..q_base + head_dim];
+                    for (s, &weight) in scores.iter().enumerate().take(attend_len) {
+                        let prob = weight * inv_sum;
+                        let v_base = s * kv_stride + kvh_offset;
+                        let v_vec = &v_cache[v_base..v_base + head_dim];
+                        for (dst, &vv) in out_vec.iter_mut().zip(v_vec.iter()) {
+                            *dst += prob * vv;
+                        }
+                    }
+                    pv_ns += t_pv.elapsed().as_nanos() as u64;
                 }
-                let inv_sum = 1.0f32 / sum_exp;
+            }
+        } else {
+            for qh in 0..q_heads {
+                let kvh = qh / group_size;
+                let kvh_offset = kvh * head_dim;
+                let qh_offset = qh * head_dim;
+                for t in 0..q_seq {
+                    let attend_len = start_pos + t + 1;
+                    let q_base = t * q_stride + qh_offset;
+                    let q_vec = &q_data[q_base..q_base + head_dim];
 
-                let out_vec = &mut out[q_base..q_base + head_dim];
-                for (s, &weight) in scores.iter().enumerate().take(attend_len) {
-                    let prob = weight * inv_sum;
-                    let v_base = s * kv_stride + kvh_offset;
-                    let v_vec = &v_cache[v_base..v_base + head_dim];
-                    for (dst, &vv) in out_vec.iter_mut().zip(v_vec.iter()) {
-                        *dst += prob * vv;
+                    let mut max_score = f32::NEG_INFINITY;
+                    for (s, score) in scores.iter_mut().enumerate().take(attend_len) {
+                        let k_base = s * kv_stride + kvh_offset;
+                        let k_vec = &k_cache[k_base..k_base + head_dim];
+                        let mut dot = 0.0f32;
+                        for (&qv, &kv) in q_vec.iter().zip(k_vec.iter()) {
+                            dot += qv * kv;
+                        }
+                        let scaled = dot * scale;
+                        *score = scaled;
+                        if scaled > max_score {
+                            max_score = scaled;
+                        }
+                    }
+
+                    let mut sum_exp = 0.0f32;
+                    for score in scores.iter_mut().take(attend_len) {
+                        let w = (*score - max_score).exp();
+                        *score = w;
+                        sum_exp += w;
+                    }
+                    let inv_sum = 1.0f32 / sum_exp;
+
+                    let out_vec = &mut out[q_base..q_base + head_dim];
+                    for (s, &weight) in scores.iter().enumerate().take(attend_len) {
+                        let prob = weight * inv_sum;
+                        let v_base = s * kv_stride + kvh_offset;
+                        let v_vec = &v_cache[v_base..v_base + head_dim];
+                        for (dst, &vv) in out_vec.iter_mut().zip(v_vec.iter()) {
+                            *dst += prob * vv;
+                        }
                     }
                 }
             }
         }
 
-        CpuTensor::from_vec(q.shape().to_vec(), out)
+        let res = CpuTensor::from_vec(q.shape().to_vec(), out)?;
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let append_bytes = ((end_offset - start_offset) * 4 * 2) as u64;
+            let alloc_bytes = ((q_data.len() + end_pos) * 4) as u64;
+            let stage_calls = (q_heads * q_seq) as u64;
+            p.record_substage(
+                ProfileOp::KvCacheAppend,
+                1,
+                append_ns,
+                ((end_offset - start_offset) * 2) as u64,
+                append_bytes,
+            );
+            p.record_substage(
+                ProfileOp::AttentionQkScores,
+                stage_calls,
+                qk_ns,
+                total_score_elems * (head_dim as u64),
+                total_kv_read_bytes / 2,
+            );
+            p.record_substage(
+                ProfileOp::AttentionSoftmax,
+                stage_calls,
+                softmax_ns,
+                total_score_elems,
+                0,
+            );
+            p.record_substage(
+                ProfileOp::AttentionPvAccum,
+                stage_calls,
+                pv_ns,
+                total_score_elems * (head_dim as u64),
+                total_kv_read_bytes / 2,
+            );
+            let child_ns = append_ns + qk_ns + softmax_ns + pv_ns;
+            p.record_op(
+                ProfileOp::CachedCausalGqa,
+                inclusive_ns,
+                child_ns,
+                alloc_ns,
+                2,
+                alloc_bytes,
+                q_data.len() as u64,
+                append_bytes + total_kv_read_bytes,
+            );
+        }
+        Ok(res)
     }
 
     pub(crate) fn commit(&mut self, new_seq_len: usize) -> Result<()> {

@@ -1,0 +1,152 @@
+{
+  "smollm2-135m-f16": {
+    "model_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime4-models\\SmolLM2-135M-Instruct-f16.rif",
+    "prompt_len": 32,
+    "gen_tokens": 16,
+    "iters": 3,
+    "rows": [
+      {
+        "mode": "off",
+        "iters": 3,
+        "prefill_median_ms": 8016.4384,
+        "decode_median_ms": 5024.5034000000005,
+        "total_median_ms": 13362.7184,
+        "prefill_overhead_pct": 0.0,
+        "decode_overhead_pct": 0.0,
+        "total_overhead_pct": 0.0,
+        "blocks_decoded_prefill": 0,
+        "blocks_decoded_decode": 0,
+        "block_decode_reported_prefill_ms": 0.0,
+        "block_decode_reported_decode_ms": 0.0
+      },
+      {
+        "mode": "operator",
+        "iters": 3,
+        "prefill_median_ms": 6538.932199999999,
+        "decode_median_ms": 4003.1823,
+        "total_median_ms": 10542.1145,
+        "prefill_overhead_pct": -18.43095557248966,
+        "decode_overhead_pct": -20.32680682433214,
+        "total_overhead_pct": -21.108009729517313,
+        "blocks_decoded_prefill": 0,
+        "blocks_decoded_decode": 0,
+        "block_decode_reported_prefill_ms": 0.0,
+        "block_decode_reported_decode_ms": 0.0
+      },
+      {
+        "mode": "block-decode",
+        "iters": 3,
+        "prefill_median_ms": 6770.476699999999,
+        "decode_median_ms": 4125.0988,
+        "total_median_ms": 10799.6497,
+        "prefill_overhead_pct": -15.542584347682393,
+        "decode_overhead_pct": -17.90036802443005,
+        "total_overhead_pct": -19.18074319369029,
+        "blocks_decoded_prefill": 0,
+        "blocks_decoded_decode": 0,
+        "block_decode_reported_prefill_ms": 0.0,
+        "block_decode_reported_decode_ms": 0.0
+      }
+    ]
+  },
+  "smollm2-135m-q8_0": {
+    "model_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime4-models\\SmolLM2-135M-Instruct-Q8_0.rif",
+    "prompt_len": 32,
+    "gen_tokens": 16,
+    "iters": 3,
+    "rows": [
+      {
+        "mode": "off",
+        "iters": 3,
+        "prefill_median_ms": 1985.6574999999998,
+        "decode_median_ms": 2795.8713,
+        "total_median_ms": 4775.6945,
+        "prefill_overhead_pct": 0.0,
+        "decode_overhead_pct": 0.0,
+        "total_overhead_pct": 0.0,
+        "blocks_decoded_prefill": 0,
+        "blocks_decoded_decode": 0,
+        "block_decode_reported_prefill_ms": 0.0,
+        "block_decode_reported_decode_ms": 0.0
+      },
+      {
+        "mode": "operator",
+        "iters": 3,
+        "prefill_median_ms": 1984.2604000000001,
+        "decode_median_ms": 2859.8571,
+        "total_median_ms": 4853.270399999999,
+        "prefill_overhead_pct": -0.07035956603793364,
+        "decode_overhead_pct": 2.2885817383654383,
+        "total_overhead_pct": 1.624389918576237,
+        "blocks_decoded_prefill": 4203072,
+        "blocks_decoded_decode": 63037710,
+        "block_decode_reported_prefill_ms": 0.0,
+        "block_decode_reported_decode_ms": 0.0
+      },
+      {
+        "mode": "block-decode",
+        "iters": 3,
+        "prefill_median_ms": 2395.3198,
+        "decode_median_ms": 8620.6554,
+        "total_median_ms": 11022.9921,
+        "prefill_overhead_pct": 20.631065528672515,
+        "decode_overhead_pct": 208.33520126623856,
+        "total_overhead_pct": 130.8144312832406,
+        "blocks_decoded_prefill": 4203072,
+        "blocks_decoded_decode": 63037710,
+        "block_decode_reported_prefill_ms": 226.0878,
+        "block_decode_reported_decode_ms": 3229.8662
+      }
+    ]
+  },
+  "smollm2-135m-q4_k_m": {
+    "model_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime4-models\\SmolLM2-135M-Instruct-Q4_K_M.rif",
+    "prompt_len": 32,
+    "gen_tokens": 16,
+    "iters": 3,
+    "rows": [
+      {
+        "mode": "off",
+        "iters": 3,
+        "prefill_median_ms": 2520.2264,
+        "decode_median_ms": 3098.8421000000003,
+        "total_median_ms": 5611.5154999999995,
+        "prefill_overhead_pct": 0.0,
+        "decode_overhead_pct": 0.0,
+        "total_overhead_pct": 0.0,
+        "blocks_decoded_prefill": 0,
+        "blocks_decoded_decode": 0,
+        "block_decode_reported_prefill_ms": 0.0,
+        "block_decode_reported_decode_ms": 0.0
+      },
+      {
+        "mode": "operator",
+        "iters": 3,
+        "prefill_median_ms": 2514.2113,
+        "decode_median_ms": 3210.8955,
+        "total_median_ms": 5732.1658,
+        "prefill_overhead_pct": -0.23867300175889256,
+        "decode_overhead_pct": 3.615976431971147,
+        "total_overhead_pct": 2.1500484138375855,
+        "blocks_decoded_prefill": 3477312,
+        "blocks_decoded_decode": 52151310,
+        "block_decode_reported_prefill_ms": 0.0,
+        "block_decode_reported_decode_ms": 0.0
+      },
+      {
+        "mode": "block-decode",
+        "iters": 3,
+        "prefill_median_ms": 2900.7012,
+        "decode_median_ms": 8466.9546,
+        "total_median_ms": 11355.9898,
+        "prefill_overhead_pct": 15.096850029029135,
+        "decode_overhead_pct": 173.22962341320968,
+        "total_overhead_pct": 102.3693920118371,
+        "blocks_decoded_prefill": 3477312,
+        "blocks_decoded_decode": 52151310,
+        "block_decode_reported_prefill_ms": 215.8418,
+        "block_decode_reported_decode_ms": 3288.4975
+      }
+    ]
+  }
+}

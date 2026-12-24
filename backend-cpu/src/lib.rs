@@ -2,17 +2,24 @@
 //! block-quantized (`Q4_0`..`Q6_K`) weights with FP32 reference computation.
 #![forbid(unsafe_code)]
 
+pub mod features;
 mod kvcache;
+pub mod profiler;
 mod quant;
 
+pub use features::{Aarch64Features, CpuArch, CpuCapabilities, SimdTier, X86Features};
 pub use kvcache::CpuKvCache;
+pub use profiler::{
+    CpuProfileSnapshot, CpuProfiler, EncodingOpStats, OpTimingStats, ProfileOp, ProfilingMode,
+};
 
 use engine_backend::{
-    Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCacheConfig, KvCacheSpec,
-    Result, WeightEncoding, DEFAULT_MAX_KV_CACHE_BYTES,
+    Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCache, KvCacheConfig,
+    KvCacheSpec, Result, WeightEncoding, DEFAULT_MAX_KV_CACHE_BYTES,
 };
 use engine_tensor::{bf16_bits_to_f32, f16_bits_to_f32, DType};
 use std::sync::Arc;
+use std::time::Instant;
 
 const SUPPORTED_DENSE_DTYPES: &[DType] = &[DType::F32, DType::F16, DType::BF16];
 const SUPPORTED_BLOCK_ENCODINGS: &[BlockEncoding] = &BlockEncoding::ALL;
@@ -44,6 +51,7 @@ impl Default for CpuReferenceConfig {
 #[derive(Debug, Clone, Default)]
 pub struct CpuReferenceBackend {
     config: CpuReferenceConfig,
+    profiler: Option<Arc<CpuProfiler>>,
 }
 
 impl CpuReferenceBackend {
@@ -52,11 +60,31 @@ impl CpuReferenceBackend {
     }
 
     pub fn with_config(config: CpuReferenceConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            profiler: None,
+        }
+    }
+
+    /// Create a reference backend with optional operator profiling instrumentation.
+    pub fn with_profiler(config: CpuReferenceConfig, profiler: Arc<CpuProfiler>) -> Self {
+        Self {
+            config,
+            profiler: Some(profiler),
+        }
     }
 
     pub fn config(&self) -> CpuReferenceConfig {
         self.config
+    }
+
+    pub fn profiler(&self) -> Option<&Arc<CpuProfiler>> {
+        self.profiler.as_ref()
+    }
+
+    /// Return the runtime-detected host CPU capability snapshot.
+    pub fn cpu_capabilities(&self) -> &'static CpuCapabilities {
+        CpuCapabilities::detect()
     }
 }
 
@@ -167,7 +195,35 @@ impl Backend for CpuReferenceBackend {
     }
 
     fn reserve_kv_cache(&self, cache: &mut Self::KvCache, target_tokens: usize) -> Result<()> {
-        cache.reserve(target_tokens)
+        let t0 = self.profiler.as_ref().map(|_| Instant::now());
+        let before_cap = cache.capacity_tokens();
+        let res = cache.reserve(target_tokens);
+        if let Some(p) = self.profiler.as_deref() {
+            let ns = t0.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let after_cap = cache.capacity_tokens();
+            let grown_bytes = if after_cap > before_cap {
+                let bpt = cache.spec().bytes_per_token().unwrap_or(0);
+                ((after_cap - before_cap) as u64).saturating_mul(bpt)
+            } else {
+                0
+            };
+            let (alloc_ns, alloc_count) = if grown_bytes > 0 {
+                (ns, (cache.spec().layer_count * 2) as u64)
+            } else {
+                (0, 0)
+            };
+            p.record_op(
+                ProfileOp::KvCacheReserve,
+                ns,
+                0,
+                alloc_ns,
+                alloc_count,
+                grown_bytes,
+                target_tokens as u64,
+                grown_bytes,
+            );
+        }
+        res
     }
 
     fn cached_causal_gqa(
@@ -180,15 +236,35 @@ impl Backend for CpuReferenceBackend {
         start_pos: usize,
         scale: f32,
     ) -> Result<Self::Tensor> {
-        cache.append_and_attend(layer, q, k, v, start_pos, scale)
+        cache.append_and_attend(layer, q, k, v, start_pos, scale, self.profiler.as_deref())
     }
 
     fn commit_kv_cache(&self, cache: &mut Self::KvCache, new_seq_len: usize) -> Result<()> {
-        cache.commit(new_seq_len)
+        let t0 = self.profiler.as_ref().map(|_| Instant::now());
+        let res = cache.commit(new_seq_len);
+        if let Some(p) = self.profiler.as_deref() {
+            let ns = t0.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            p.record_op(
+                ProfileOp::KvCacheCommit,
+                ns,
+                0,
+                0,
+                0,
+                0,
+                new_seq_len as u64,
+                0,
+            );
+        }
+        res
     }
 
     fn rollback_kv_cache(&self, cache: &mut Self::KvCache) {
+        let t0 = self.profiler.as_ref().map(|_| Instant::now());
         cache.rollback();
+        if let Some(p) = self.profiler.as_deref() {
+            let ns = t0.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            p.record_op(ProfileOp::KvCacheRollback, ns, 0, 0, 0, 0, 0, 0);
+        }
     }
 
     fn upload_dense_weight(
@@ -288,10 +364,28 @@ impl Backend for CpuReferenceBackend {
     }
 
     fn tensor_to_f32_vec(&self, tensor: &Self::Tensor) -> Result<Vec<f32>> {
-        Ok(tensor.data.clone())
+        let t0 = self.profiler.as_ref().map(|_| Instant::now());
+        let out = tensor.data.clone();
+        if let Some(p) = self.profiler.as_deref() {
+            let ns = t0.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let bytes = (out.len() * 4) as u64;
+            p.record_op(
+                ProfileOp::TensorToF32Vec,
+                ns,
+                0,
+                ns,
+                1,
+                bytes,
+                out.len() as u64,
+                bytes,
+            );
+        }
+        Ok(out)
     }
 
     fn embedding_lookup(&self, table: &Self::Weight, token_ids: &[u32]) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         let [vocab_size, hidden_size] = table.shape() else {
             return Err(BackendError::ShapeMismatch {
                 op: "embedding_lookup",
@@ -308,7 +402,13 @@ impl Backend for CpuReferenceBackend {
                 message: "output element count overflow".into(),
             }
         })?;
+        let t_alloc = profiler.map(|_| Instant::now());
         let mut out = vec![0.0f32; total];
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
+        let mut decode_ns = 0u64;
+        let mut blocks_decoded = 0u64;
+        let bytes_read: u64;
+
         match table.encoding() {
             WeightEncoding::Dense(dtype) => {
                 let elem_bytes = elem_byte_width(dtype, "embedding_lookup")?;
@@ -318,6 +418,7 @@ impl Backend for CpuReferenceBackend {
                         message: "row byte stride overflow".into(),
                     }
                 })?;
+                bytes_read = (token_ids.len() * row_bytes) as u64;
                 for (pos, &token_id) in token_ids.iter().enumerate() {
                     let idx = token_id as usize;
                     if idx >= vocab_size {
@@ -342,6 +443,9 @@ impl Backend for CpuReferenceBackend {
                         ),
                     }
                 })?;
+                bytes_read = (token_ids.len() * row_bytes) as u64;
+                let time_blocks =
+                    profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
                 for (pos, &token_id) in token_ids.iter().enumerate() {
                     let idx = token_id as usize;
                     if idx >= vocab_size {
@@ -352,9 +456,49 @@ impl Backend for CpuReferenceBackend {
                     }
                     let src = &table.inner.data[idx * row_bytes..(idx + 1) * row_bytes];
                     let dst = &mut out[pos * hidden_size..(pos + 1) * hidden_size];
-                    quant::decode_row(block_enc, src, dst);
+                    if time_blocks {
+                        let (blks, ns) = quant::decode_row_timed(block_enc, src, dst);
+                        blocks_decoded += blks;
+                        decode_ns += ns;
+                    } else {
+                        blocks_decoded += (hidden_size / block_enc.block_elements()) as u64;
+                        quant::decode_row(block_enc, src, dst);
+                    }
                 }
             }
+        }
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let alloc_bytes = (total * 4) as u64;
+            if blocks_decoded > 0 {
+                p.record_substage(
+                    ProfileOp::QuantizedBlockDecode,
+                    blocks_decoded,
+                    decode_ns,
+                    total as u64,
+                    bytes_read,
+                );
+            }
+            p.record_op(
+                ProfileOp::EmbeddingLookup,
+                inclusive_ns,
+                decode_ns,
+                alloc_ns,
+                1,
+                alloc_bytes,
+                total as u64,
+                bytes_read,
+            );
+            p.record_encoding(
+                "embedding",
+                table.encoding(),
+                inclusive_ns,
+                decode_ns,
+                alloc_ns,
+                blocks_decoded,
+                bytes_read,
+                0,
+            );
         }
         Ok(CpuTensor {
             shape: vec![token_ids.len(), hidden_size],
@@ -368,6 +512,8 @@ impl Backend for CpuReferenceBackend {
         weight: &Self::Weight,
         eps: f32,
     ) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         if !eps.is_finite() || eps <= 0.0 {
             return Err(BackendError::InvalidArgument {
                 op: "rms_norm",
@@ -401,7 +547,9 @@ impl Backend for CpuReferenceBackend {
                 encoding: weight.encoding(),
             });
         };
+        let t_alloc = profiler.map(|_| Instant::now());
         let mut out = vec![0.0f32; input.data.len()];
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         let w_bytes = &weight.inner.data;
         for (src_row, dst_row) in input
             .data
@@ -452,6 +600,20 @@ impl Backend for CpuReferenceBackend {
                 }
             }
         }
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let alloc_bytes = (out.len() * 4) as u64;
+            p.record_op(
+                ProfileOp::RmsNorm,
+                inclusive_ns,
+                0,
+                alloc_ns,
+                1,
+                alloc_bytes,
+                out.len() as u64,
+                alloc_bytes + w_bytes.len() as u64,
+            );
+        }
         Ok(CpuTensor {
             shape: input.shape.clone(),
             data: out,
@@ -459,6 +621,8 @@ impl Backend for CpuReferenceBackend {
     }
 
     fn matvec(&self, input: &Self::Tensor, weight: &Self::Weight) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         let [m, k] = input.shape.as_slice() else {
             return Err(BackendError::ShapeMismatch {
                 op: "matvec",
@@ -484,9 +648,13 @@ impl Backend for CpuReferenceBackend {
             });
         }
         let (n, k) = (*n, *k);
+        let t_alloc = profiler.map(|_| Instant::now());
         let mut out = vec![0.0f32; n];
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         let x = &input.data;
         let w_data = &weight.inner.data;
+        let mut q_metrics = quant::QuantKernelMetrics::default();
+        let is_quant = weight.is_quantized();
         match weight.encoding() {
             WeightEncoding::Dense(dtype) => {
                 let elem_bytes = elem_byte_width(dtype, "matvec")?;
@@ -524,8 +692,61 @@ impl Backend for CpuReferenceBackend {
                 }
             }
             WeightEncoding::Block(block_enc) => {
-                quant::matvec(block_enc, w_data, x, &mut out, k)?;
+                if let Some(p) = profiler {
+                    let time_blocks = p.mode() == ProfilingMode::OperatorWithBlockDecode;
+                    q_metrics =
+                        quant::matvec_profiled(block_enc, w_data, x, &mut out, k, time_blocks)?;
+                } else {
+                    quant::matvec(block_enc, w_data, x, &mut out, k)?;
+                }
             }
+        }
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let is_vocab = p.is_output_weight(weight);
+            let op = if is_vocab {
+                ProfileOp::VocabOutputProjection
+            } else if is_quant {
+                ProfileOp::QuantizedMatvec
+            } else {
+                ProfileOp::DenseMatvec
+            };
+            let role_kind = if is_vocab {
+                "vocab_matvec"
+            } else {
+                "layer_matvec"
+            };
+            let macs = (n as u64) * (k as u64);
+            let w_bytes = w_data.len() as u64;
+            if q_metrics.blocks_decoded > 0 {
+                p.record_substage(
+                    ProfileOp::QuantizedBlockDecode,
+                    q_metrics.blocks_decoded,
+                    q_metrics.decode_ns,
+                    macs,
+                    w_bytes,
+                );
+            }
+            p.record_op(
+                op,
+                inclusive_ns,
+                q_metrics.decode_ns,
+                alloc_ns,
+                1,
+                (n * 4) as u64,
+                macs,
+                w_bytes,
+            );
+            p.record_encoding(
+                role_kind,
+                weight.encoding(),
+                inclusive_ns,
+                q_metrics.decode_ns,
+                alloc_ns,
+                q_metrics.blocks_decoded,
+                w_bytes,
+                macs,
+            );
         }
         Ok(CpuTensor {
             shape: vec![1, n],
@@ -534,6 +755,8 @@ impl Backend for CpuReferenceBackend {
     }
 
     fn matmul(&self, input: &Self::Tensor, weight: &Self::Weight) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         let [m, k] = input.shape.as_slice() else {
             return Err(BackendError::ShapeMismatch {
                 op: "matmul",
@@ -559,8 +782,12 @@ impl Backend for CpuReferenceBackend {
                 op: "matmul",
                 message: "output size overflow".into(),
             })?;
+        let t_alloc = profiler.map(|_| Instant::now());
         let mut out = vec![0.0f32; total];
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         let w_data = &weight.inner.data;
+        let mut q_metrics = quant::QuantKernelMetrics::default();
+        let is_quant = weight.is_quantized();
         match weight.encoding() {
             WeightEncoding::Dense(dtype) => {
                 let elem_bytes = elem_byte_width(dtype, "matmul")?;
@@ -610,8 +837,78 @@ impl Backend for CpuReferenceBackend {
                 }
             }
             WeightEncoding::Block(block_enc) => {
-                quant::matmul(block_enc, w_data, &input.data, &mut out, m, n, k)?;
+                if let Some(p) = profiler {
+                    let time_blocks = p.mode() == ProfilingMode::OperatorWithBlockDecode;
+                    q_metrics = quant::matmul_profiled(
+                        block_enc,
+                        w_data,
+                        &input.data,
+                        &mut out,
+                        m,
+                        n,
+                        k,
+                        true,
+                        time_blocks,
+                    )?;
+                } else {
+                    quant::matmul(block_enc, w_data, &input.data, &mut out, m, n, k)?;
+                }
             }
+        }
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let is_vocab = p.is_output_weight(weight);
+            let op = if is_vocab {
+                ProfileOp::VocabOutputProjection
+            } else if is_quant {
+                ProfileOp::QuantizedMatmul
+            } else {
+                ProfileOp::DenseMatmul
+            };
+            let role_kind = if is_vocab {
+                "vocab_matmul"
+            } else {
+                "layer_matmul"
+            };
+            let macs = (m as u64) * (n as u64) * (k as u64);
+            // Quantized matmul streams weights once; dense matmul currently re-streams m times.
+            let w_bytes = if is_quant {
+                w_data.len() as u64
+            } else {
+                (w_data.len() as u64).saturating_mul(m as u64)
+            };
+            if q_metrics.blocks_decoded > 0 {
+                p.record_substage(
+                    ProfileOp::QuantizedBlockDecode,
+                    q_metrics.blocks_decoded,
+                    q_metrics.decode_ns,
+                    (n as u64) * (k as u64),
+                    w_data.len() as u64,
+                );
+            }
+            let total_alloc_ns = alloc_ns + q_metrics.scratch_alloc_ns;
+            let total_alloc_count = 1 + q_metrics.scratch_alloc_count;
+            let total_alloc_bytes = (total * 4) as u64 + q_metrics.scratch_alloc_bytes;
+            p.record_op(
+                op,
+                inclusive_ns,
+                q_metrics.decode_ns,
+                total_alloc_ns,
+                total_alloc_count,
+                total_alloc_bytes,
+                macs,
+                w_bytes,
+            );
+            p.record_encoding(
+                role_kind,
+                weight.encoding(),
+                inclusive_ns,
+                q_metrics.decode_ns,
+                total_alloc_ns,
+                q_metrics.blocks_decoded,
+                w_bytes,
+                macs,
+            );
         }
         Ok(CpuTensor {
             shape: vec![m, n],
@@ -637,6 +934,8 @@ impl Backend for CpuReferenceBackend {
             self.matmul(input, weight)?
         };
         if let Some(bias) = bias {
+            let profiler = self.profiler.as_deref();
+            let t_bias = profiler.map(|_| Instant::now());
             let WeightEncoding::Dense(bias_dtype) = bias.encoding() else {
                 return Err(BackendError::UnsupportedEncoding {
                     op: "linear",
@@ -653,18 +952,35 @@ impl Backend for CpuReferenceBackend {
                     ),
                 });
             }
+            let t_alloc = profiler.map(|_| Instant::now());
             let mut decoded_bias = vec![0.0f32; n];
+            let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
             decode_slice(bias_dtype, &bias.inner.data, &mut decoded_bias);
             for row in out.data.chunks_exact_mut(n) {
                 for (y, &b) in row.iter_mut().zip(decoded_bias.iter()) {
                     *y += b;
                 }
             }
+            if let Some(p) = profiler {
+                let ns = t_bias.map_or(0, |t| t.elapsed().as_nanos() as u64);
+                p.record_op(
+                    ProfileOp::LinearBiasAdd,
+                    ns,
+                    0,
+                    alloc_ns,
+                    1,
+                    (n * 4) as u64,
+                    out.data.len() as u64,
+                    bias.inner.data.len() as u64,
+                );
+            }
         }
         Ok(out)
     }
 
     fn reshape(&self, input: &Self::Tensor, shape: Vec<usize>) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         let expected = checked_numel(&shape, "reshape")?;
         if expected != input.data.len() {
             return Err(BackendError::ShapeMismatch {
@@ -676,10 +992,22 @@ impl Backend for CpuReferenceBackend {
                 ),
             });
         }
-        Ok(CpuTensor {
-            shape,
-            data: input.data.clone(),
-        })
+        let data = input.data.clone();
+        if let Some(p) = profiler {
+            let ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let bytes = (data.len() * 4) as u64;
+            p.record_op(
+                ProfileOp::ReshapeCopy,
+                ns,
+                0,
+                ns,
+                1,
+                bytes,
+                data.len() as u64,
+                bytes,
+            );
+        }
+        Ok(CpuTensor { shape, data })
     }
 
     fn rope_split_half(
@@ -688,6 +1016,8 @@ impl Backend for CpuReferenceBackend {
         theta: f32,
         start_pos: usize,
     ) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         if !theta.is_finite() || theta <= 0.0 {
             return Err(BackendError::InvalidArgument {
                 op: "rope_split_half",
@@ -717,12 +1047,15 @@ impl Backend for CpuReferenceBackend {
                 message: format!("start_pos ({start_pos}) + seq_len ({seq_len}) overflows usize"),
             })?;
         let half = head_dim / 2;
-        let inv_freq: Vec<f32> = (0..half)
-            .map(|i| 1.0f32 / theta.powf((2 * i) as f32 / (head_dim as f32)))
-            .collect();
+        let t_alloc = profiler.map(|_| Instant::now());
+        let mut inv_freq = vec![0.0f32; half];
         let mut cos = vec![0.0f32; half];
         let mut sin = vec![0.0f32; half];
         let mut out = vec![0.0f32; input.data.len()];
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
+        for (i, slot) in inv_freq.iter_mut().enumerate() {
+            *slot = 1.0f32 / theta.powf((2 * i) as f32 / (head_dim as f32));
+        }
         let token_stride = num_heads * head_dim;
         for t in 0..seq_len {
             let pos = (start_pos + t) as f32;
@@ -745,6 +1078,20 @@ impl Backend for CpuReferenceBackend {
                 }
             }
         }
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let alloc_bytes = ((3 * half + out.len()) * 4) as u64;
+            p.record_op(
+                ProfileOp::RopeSplitHalf,
+                inclusive_ns,
+                0,
+                alloc_ns,
+                4,
+                alloc_bytes,
+                out.len() as u64,
+                (out.len() * 4) as u64,
+            );
+        }
         Ok(CpuTensor {
             shape: input.shape.clone(),
             data: out,
@@ -758,6 +1105,8 @@ impl Backend for CpuReferenceBackend {
         v: &Self::Tensor,
         scale: f32,
     ) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         if !scale.is_finite() || scale <= 0.0 {
             return Err(BackendError::InvalidArgument {
                 op: "causal_gqa",
@@ -821,8 +1170,10 @@ impl Backend for CpuReferenceBackend {
         let group_size = q_heads / kv_heads;
         let q_stride = q_heads * head_dim;
         let kv_stride = kv_heads * head_dim;
+        let t_alloc = profiler.map(|_| Instant::now());
         let mut out = vec![0.0f32; q.data.len()];
         let mut scores = vec![0.0f32; seq_len];
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
 
         for qh in 0..q_heads {
             let kvh = qh / group_size;
@@ -862,6 +1213,20 @@ impl Backend for CpuReferenceBackend {
                 }
             }
         }
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let alloc_bytes = ((q.data.len() + seq_len) * 4) as u64;
+            p.record_op(
+                ProfileOp::CausalGqa,
+                inclusive_ns,
+                0,
+                alloc_ns,
+                2,
+                alloc_bytes,
+                q.data.len() as u64,
+                alloc_bytes,
+            );
+        }
         Ok(CpuTensor {
             shape: q.shape.clone(),
             data: out,
@@ -869,18 +1234,32 @@ impl Backend for CpuReferenceBackend {
     }
 
     fn add(&self, a: &Self::Tensor, b: &Self::Tensor) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         if a.shape != b.shape {
             return Err(BackendError::ShapeMismatch {
                 op: "add",
                 message: format!("shape mismatch: {:?} vs {:?}", a.shape, b.shape),
             });
         }
-        let data = a
-            .data
-            .iter()
-            .zip(b.data.iter())
-            .map(|(&x, &y)| x + y)
-            .collect();
+        let t_alloc = profiler.map(|_| Instant::now());
+        let mut data = Vec::with_capacity(a.data.len());
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
+        data.extend(a.data.iter().zip(b.data.iter()).map(|(&x, &y)| x + y));
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let alloc_bytes = (data.len() * 4) as u64;
+            p.record_op(
+                ProfileOp::ResidualAdd,
+                inclusive_ns,
+                0,
+                alloc_ns,
+                1,
+                alloc_bytes,
+                data.len() as u64,
+                alloc_bytes * 3,
+            );
+        }
         Ok(CpuTensor {
             shape: a.shape.clone(),
             data,
@@ -888,21 +1267,35 @@ impl Backend for CpuReferenceBackend {
     }
 
     fn swiglu(&self, gate: &Self::Tensor, up: &Self::Tensor) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         if gate.shape != up.shape {
             return Err(BackendError::ShapeMismatch {
                 op: "swiglu",
                 message: format!("shape mismatch: {:?} vs {:?}", gate.shape, up.shape),
             });
         }
-        let data = gate
-            .data
-            .iter()
-            .zip(up.data.iter())
-            .map(|(&g, &u)| {
-                let silu = g / (1.0f32 + (-g).exp());
-                silu * u
-            })
-            .collect();
+        let t_alloc = profiler.map(|_| Instant::now());
+        let mut data = Vec::with_capacity(gate.data.len());
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
+        data.extend(gate.data.iter().zip(up.data.iter()).map(|(&g, &u)| {
+            let silu = g / (1.0f32 + (-g).exp());
+            silu * u
+        }));
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let alloc_bytes = (data.len() * 4) as u64;
+            p.record_op(
+                ProfileOp::Swiglu,
+                inclusive_ns,
+                0,
+                alloc_ns,
+                1,
+                alloc_bytes,
+                data.len() as u64,
+                alloc_bytes * 3,
+            );
+        }
         Ok(CpuTensor {
             shape: gate.shape.clone(),
             data,
@@ -910,6 +1303,8 @@ impl Backend for CpuReferenceBackend {
     }
 
     fn slice_last_row(&self, input: &Self::Tensor) -> Result<Self::Tensor> {
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
         let [rows, cols] = input.shape.as_slice() else {
             return Err(BackendError::ShapeMismatch {
                 op: "slice_last_row",
@@ -924,6 +1319,20 @@ impl Backend for CpuReferenceBackend {
         }
         let start = (*rows - 1) * (*cols);
         let data = input.data[start..start + *cols].to_vec();
+        if let Some(p) = profiler {
+            let ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let bytes = (data.len() * 4) as u64;
+            p.record_op(
+                ProfileOp::SliceLastRow,
+                ns,
+                0,
+                ns,
+                1,
+                bytes,
+                data.len() as u64,
+                bytes,
+            );
+        }
         Ok(CpuTensor {
             shape: vec![1, *cols],
             data,

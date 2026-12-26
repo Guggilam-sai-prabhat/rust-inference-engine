@@ -99,17 +99,6 @@ fn decode_row_fixed_timed<const B: usize, const S: usize>(
 /// Decodes one block at a time into a fixed stack buffer (`[f32; 32]` or `[f32; 256]`)
 /// and accumulates in strictly increasing column order `0..k` using binary32 arithmetic,
 /// matching an independently decoded FP32 `matvec` bit-for-bit.
-pub(crate) fn matvec(
-    encoding: BlockEncoding,
-    w_data: &[u8],
-    x: &[f32],
-    out: &mut [f32],
-    k: usize,
-) -> Result<()> {
-    let _ = matvec_profiled(encoding, w_data, x, out, k, false)?;
-    Ok(())
-}
-
 pub(crate) fn matvec_profiled(
     encoding: BlockEncoding,
     w_data: &[u8],
@@ -222,19 +211,6 @@ fn matvec_fixed_timed<const B: usize, const S: usize>(
 /// `[f32; 256]`) and reuses that decoded block across all `m` input rows while keeping
 /// a tiny per-row accumulator slice `[f32; m]`. Each `(t, row_idx)` accumulates strictly
 /// in column order `0..k`, matching an independently decoded FP32 `matmul` bit-for-bit.
-pub(crate) fn matmul(
-    encoding: BlockEncoding,
-    w_data: &[u8],
-    x: &[f32],
-    out: &mut [f32],
-    m: usize,
-    n: usize,
-    k: usize,
-) -> Result<()> {
-    let _ = matmul_profiled(encoding, w_data, x, out, m, n, k, false, false)?;
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn matmul_profiled(
     encoding: BlockEncoding,

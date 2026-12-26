@@ -1,21 +1,23 @@
-//! Runtime Milestone 5A reproducible CPU profiling & benchmark harness.
+//! Runtime Milestones 5A & 5B reproducible CPU profiling & benchmark harness.
 //!
 //! Subcommands:
-//!   bench_cpu_profile hardware [--json]
-//!   bench_cpu_profile micro [--json]
+//!   bench_cpu_profile hardware [--cpu-mode <auto|scalar|optimized>] [--json]
+//!   bench_cpu_profile micro [--cpu-mode <auto|scalar|optimized>] [--json]
 //!   bench_cpu_profile e2e --model <RIF> [--prompt <TEXT> | --prompt-len <N>]
 //!                         [--gen-tokens <N>] [--max-context <N>]
+//!                         [--cpu-mode <auto|scalar|optimized>]
 //!                         [--profile <off|operator|block-decode>]
 //!                         [--sampling <greedy|stochastic>]
 //!                         [--snapshot-dir <DIR>] [--json]
 //!   bench_cpu_profile overhead --model <RIF> [--prompt-len <N>] [--gen-tokens <N>]
+//!                              [--cpu-mode <auto|scalar|optimized>]
 //!                              [--iters <N>] [--snapshot-dir <DIR>] [--json]
 #![forbid(unsafe_code)]
 
 use engine_backend::{Backend, BlockEncoding, KvCache, KvCacheConfig};
 use engine_backend_cpu::{
-    CpuCapabilities, CpuProfileSnapshot, CpuProfiler, CpuReferenceBackend, CpuReferenceConfig,
-    CpuTensor, ProfileOp, ProfilingMode,
+    CpuBackend, CpuBackendConfig, CpuCapabilities, CpuExecutionMode, CpuKernelReport,
+    CpuProfileSnapshot, CpuProfiler, CpuTensor, ProfileOp, ProfilingMode,
 };
 use engine_format::{Limits, RifReader};
 use engine_models::DecoderModel;
@@ -23,6 +25,7 @@ use engine_sampler::{Sampler, SamplingConfig, StopSequenceFilter};
 use engine_tensor::{decode_block_validated, BlockFieldType, DType};
 use engine_tokenizer::Tokenizer;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -79,7 +82,71 @@ struct OpMicro {
 }
 
 #[derive(Serialize)]
+struct KernelSelectionJson {
+    execution_mode: String,
+    arch: String,
+    best_hardware_tier: String,
+    compiled_baseline_tier: String,
+    active_tier: String,
+    runtime_features: Vec<String>,
+    compiled_features: Vec<String>,
+    dense_matvec: BTreeMap<String, String>,
+    dense_matmul: BTreeMap<String, String>,
+    quant_matvec: BTreeMap<String, String>,
+    quant_matmul: BTreeMap<String, String>,
+    transformed_weight_bytes: u64,
+    peak_temp_buffer_bytes: u64,
+}
+
+impl From<&CpuKernelReport> for KernelSelectionJson {
+    fn from(r: &CpuKernelReport) -> Self {
+        Self {
+            execution_mode: r.execution_mode.as_str().into(),
+            arch: r.capabilities.arch.as_str().into(),
+            best_hardware_tier: r.capabilities.best_hardware_tier.as_str().into(),
+            compiled_baseline_tier: r.capabilities.compiled_baseline_tier.as_str().into(),
+            active_tier: r.active_tier.as_str().into(),
+            runtime_features: r
+                .capabilities
+                .runtime_feature_names()
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            compiled_features: r
+                .capabilities
+                .compiled_feature_names()
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            dense_matvec: r
+                .dense_matvec
+                .iter()
+                .map(|(d, k)| (d.as_str().into(), (*k).into()))
+                .collect(),
+            dense_matmul: r
+                .dense_matmul
+                .iter()
+                .map(|(d, k)| (d.as_str().into(), (*k).into()))
+                .collect(),
+            quant_matvec: r
+                .quant_matvec
+                .iter()
+                .map(|(e, k)| (e.name().into(), (*k).into()))
+                .collect(),
+            quant_matmul: r
+                .quant_matmul
+                .iter()
+                .map(|(e, k)| (e.name().into(), (*k).into()))
+                .collect(),
+            transformed_weight_bytes: r.transformed_weight_bytes,
+            peak_temp_buffer_bytes: r.peak_temp_buffer_bytes,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct MicroReport {
+    kernel_selection: KernelSelectionJson,
     block_decode: Vec<BlockDecodeMicro>,
     operators: Vec<OpMicro>,
 }
@@ -124,6 +191,8 @@ struct PhaseProfileJson {
 #[derive(Serialize)]
 struct E2eReport {
     model_path: String,
+    cpu_mode: String,
+    kernel_selection: KernelSelectionJson,
     profile_mode: String,
     sampling_mode: String,
     architecture_profile: String,
@@ -155,6 +224,9 @@ struct E2eReport {
     decode_s: f64,
     decode_ms_per_tok: f64,
     decode_tok_per_s: f64,
+    decode_effective_weight_gb_s: f64,
+    transformed_weight_bytes: u64,
+    peak_temp_buffer_bytes: u64,
     sample_total_ms: f64,
     sample_calls: usize,
     detokenize_total_ms: f64,
@@ -166,6 +238,25 @@ struct E2eReport {
     kv_allocated_bytes: u64,
     prefill_profile: Option<PhaseProfileJson>,
     decode_profile: Option<PhaseProfileJson>,
+}
+
+#[derive(Serialize)]
+struct VerifyReport {
+    model_path: String,
+    active_tier: String,
+    prompt_len: usize,
+    gen_tokens: usize,
+    prefill_max_abs_err: f64,
+    prefill_mean_abs_err: f64,
+    prefill_cosine_sim: f64,
+    prefill_top1_match: bool,
+    prefill_top5_set_match: bool,
+    decode_step1_max_abs_err: f64,
+    decode_step1_cosine_sim: f64,
+    greedy_tokens_matched: usize,
+    greedy_tokens_total: usize,
+    scalar_token_ids: Vec<u32>,
+    optimized_token_ids: Vec<u32>,
 }
 
 #[derive(Serialize)]
@@ -523,7 +614,7 @@ fn run_hardware(json: bool) -> Result<(), Box<dyn std::error::Error>> {
 // Subcommand 2: Operator microbenchmarks
 // ============================================================================
 
-fn run_micro(json: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn run_micro(cpu_mode: CpuExecutionMode, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut block_decode = Vec::new();
     let mut buf = [0.0f32; 256];
     for enc in BlockEncoding::ALL {
@@ -554,7 +645,7 @@ fn run_micro(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    let backend = CpuReferenceBackend::new();
+    let backend = CpuBackend::with_config(CpuBackendConfig::default().with_mode(cpu_mode));
     let mut operators = Vec::new();
 
     // 1. Matvec & Matmul on representative SmolLM2-135M (FFN [1536, 576] / down [576, 1536]) & 1.7B ([2048, 2048])
@@ -601,13 +692,18 @@ fn run_micro(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
         let mm_us = t1.elapsed().as_secs_f64() * 1e6 / mm_iters as f64;
         let mm_gflops = (2.0 * 32.0 * n as f64 * k as f64) / (mm_us * 1e3);
+        let mm_w_passes = if cpu_mode == CpuExecutionMode::ScalarReference {
+            32.0
+        } else {
+            1.0
+        };
         operators.push(OpMicro {
             op: "dense_matmul".into(),
             shape: format!("32x{k} * {n}x{k}"),
             encoding: dtype.as_str().into(),
             us_per_call: mm_us,
             gflops_or_melem_s: mm_gflops,
-            effective_gb_s: (w_bytes * 32.0) / (mm_us * 1e3),
+            effective_gb_s: (w_bytes * mm_w_passes) / (mm_us * 1e3),
         });
     }
 
@@ -654,6 +750,59 @@ fn run_micro(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             us_per_call: mm_us,
             gflops_or_melem_s: mm_gflops,
             effective_gb_s: w_bytes / (mm_us * 1e3),
+        });
+    }
+
+    // 2b. Vocabulary output projection microbenchmarks (SmolLM2-135M [49152, 576] F16 & Q8_0)
+    let vocab_n = 49_152usize;
+    let vocab_k = 576usize;
+    let xv = CpuTensor::from_vec(
+        vec![1, vocab_k],
+        (0..vocab_k)
+            .map(|i| ((i % 29) as f32 - 14.0) * 0.05)
+            .collect(),
+    )?;
+    {
+        let raw_f16 = make_dense(DType::F16, vocab_n * vocab_k);
+        let w_bytes = raw_f16.len() as f64;
+        let w_f16 = backend.upload_dense_weight(DType::F16, vec![vocab_n, vocab_k], raw_f16)?;
+        black_box(backend.matvec(&xv, &w_f16)?);
+        let iters = 5;
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            black_box(backend.matvec(&xv, &w_f16)?);
+        }
+        let us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        operators.push(OpMicro {
+            op: "vocab_proj".into(),
+            shape: format!("1x{vocab_k} * {vocab_n}x{vocab_k}"),
+            encoding: "F16".into(),
+            us_per_call: us,
+            gflops_or_melem_s: (2.0 * vocab_n as f64 * vocab_k as f64) / (us * 1e3),
+            effective_gb_s: w_bytes / (us * 1e3),
+        });
+
+        let num_blocks = (vocab_n * vocab_k) / BlockEncoding::Q8_0.block_elements();
+        let packed_q8 = make_packed(BlockEncoding::Q8_0, num_blocks);
+        let w_bytes_q8 = packed_q8.len() as f64;
+        let w_q8 = backend.upload_quantized_weight(
+            BlockEncoding::Q8_0,
+            vec![vocab_n, vocab_k],
+            packed_q8,
+        )?;
+        black_box(backend.matvec(&xv, &w_q8)?);
+        let t1 = Instant::now();
+        for _ in 0..iters {
+            black_box(backend.matvec(&xv, &w_q8)?);
+        }
+        let us_q8 = t1.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        operators.push(OpMicro {
+            op: "vocab_proj".into(),
+            shape: format!("1x{vocab_k} * {vocab_n}x{vocab_k}"),
+            encoding: "Q8_0".into(),
+            us_per_call: us_q8,
+            gflops_or_melem_s: (2.0 * vocab_n as f64 * vocab_k as f64) / (us_q8 * 1e3),
+            effective_gb_s: w_bytes_q8 / (us_q8 * 1e3),
         });
     }
 
@@ -772,7 +921,9 @@ fn run_micro(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         effective_gb_s: (49_152.0 * 4.0) / (stoch_us * 1e3),
     });
 
+    let krep = backend.kernel_report();
     let report = MicroReport {
+        kernel_selection: KernelSelectionJson::from(&krep),
         block_decode,
         operators,
     };
@@ -780,6 +931,13 @@ fn run_micro(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
+        println!(
+            "=== CPU Kernel Selection: mode={} active_tier={} (best_hw={}) peak_temp={} B ===",
+            report.kernel_selection.execution_mode,
+            report.kernel_selection.active_tier,
+            report.kernel_selection.best_hardware_tier,
+            report.kernel_selection.peak_temp_buffer_bytes
+        );
         println!("=== Pure Block Decoding Microbenchmark (4M elements, 1T scalar) ===");
         println!(
             "{:<6} {:>4} {:>4} {:>10} {:>12} {:>12}",
@@ -941,6 +1099,7 @@ fn run_e2e(
     prompt_len: usize,
     gen_tokens: usize,
     max_context: Option<usize>,
+    cpu_mode: CpuExecutionMode,
     profile_mode: String,
     sampling_mode: String,
     json: bool,
@@ -960,9 +1119,10 @@ fn run_e2e(
         ))),
         other => return Err(format!("unknown --profile {other:?}").into()),
     };
+    let cfg_cpu = CpuBackendConfig::default().with_mode(cpu_mode);
     let backend = match &profiler {
-        Some(p) => CpuReferenceBackend::with_profiler(CpuReferenceConfig::default(), p.clone()),
-        None => CpuReferenceBackend::with_config(CpuReferenceConfig::default()),
+        Some(p) => CpuBackend::with_profiler(cfg_cpu, p.clone()),
+        None => CpuBackend::with_config(cfg_cpu),
     };
     let model = DecoderModel::load_from_reader(reader, backend)?;
     if let Some(p) = &profiler {
@@ -1079,8 +1239,19 @@ fn run_e2e(
     let kv = cache.memory_stats();
     let cfg = model.config();
     let actual_prompt_len = prompt_ids.len();
+    let krep = model.backend().kernel_report();
+    let decode_tok_per_s = if decode_s > 0.0 && decode_steps > 0 {
+        decode_steps as f64 / decode_s
+    } else {
+        0.0
+    };
+    // Effective unique weight bandwidth during single-token decode (bytes/tok * tok/s).
+    let decode_effective_weight_gb_s =
+        (model.unique_weight_bytes() as f64 * decode_tok_per_s) / 1e9;
     let report = E2eReport {
         model_path: model_path.display().to_string(),
+        cpu_mode: krep.execution_mode.as_str().into(),
+        kernel_selection: KernelSelectionJson::from(&krep),
         profile_mode,
         sampling_mode,
         architecture_profile: format!("{:?}", model.profile()),
@@ -1123,11 +1294,10 @@ fn run_e2e(
         } else {
             0.0
         },
-        decode_tok_per_s: if decode_s > 0.0 && decode_steps > 0 {
-            decode_steps as f64 / decode_s
-        } else {
-            0.0
-        },
+        decode_tok_per_s,
+        decode_effective_weight_gb_s,
+        transformed_weight_bytes: krep.transformed_weight_bytes,
+        peak_temp_buffer_bytes: krep.peak_temp_buffer_bytes,
         sample_total_ms: sample_ns as f64 / 1e6,
         sample_calls,
         detokenize_total_ms: detok_ns as f64 / 1e6,
@@ -1145,11 +1315,15 @@ fn run_e2e(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "=== E2E CPU Profile: {} (profile={}, sampling={}) ===",
-            report.model_path, report.profile_mode, report.sampling_mode
+            "=== E2E CPU Profile: {} (cpu_mode={}, tier={}, profile={}, sampling={}) ===",
+            report.model_path,
+            report.cpu_mode,
+            report.kernel_selection.active_tier,
+            report.profile_mode,
+            report.sampling_mode
         );
         println!(
-            "geometry: {}L hidden={} inter={} {}Q/{}KV d={} vocab={} tied={} weights={:.2} MiB",
+            "geometry: {}L hidden={} inter={} {}Q/{}KV d={} vocab={} tied={} weights={:.2} MiB transformed_wt={} B peak_temp={} B",
             report.layers,
             report.hidden_size,
             report.intermediate_size,
@@ -1159,9 +1333,11 @@ fn run_e2e(
             report.vocab_size,
             report.tied_embeddings,
             report.unique_weight_bytes as f64 / (1024.0 * 1024.0),
+            report.transformed_weight_bytes,
+            report.peak_temp_buffer_bytes,
         );
         println!(
-            "timing: load={:.3}s prep={:.3}s tok={:.3}ms prefill={:.4}s ({:.2} tok/s) ttft={:.4}s decode={:.4}s ({:.2} ms/tok, {:.2} tok/s) sample={:.3}ms detok={:.3}ms",
+            "timing: load={:.3}s prep={:.3}s tok={:.3}ms prefill={:.4}s ({:.2} tok/s) ttft={:.4}s decode={:.4}s ({:.2} ms/tok, {:.2} tok/s, {:.2} GB/s) sample={:.3}ms detok={:.3}ms",
             report.load_s,
             report.prepare_s,
             report.prompt_tokenize_ms,
@@ -1171,6 +1347,7 @@ fn run_e2e(
             report.decode_s,
             report.decode_ms_per_tok,
             report.decode_tok_per_s,
+            report.decode_effective_weight_gb_s,
             report.sample_total_ms,
             report.detokenize_total_ms,
         );
@@ -1183,6 +1360,162 @@ fn run_e2e(
             println!();
             print_phase_table("INCREMENTAL DECODE OPERATOR BREAKDOWN", d);
         }
+    }
+    Ok(())
+}
+
+fn logit_metrics(a: &[f32], b: &[f32]) -> (f64, f64, f64, bool, bool) {
+    let mut max_abs = 0.0f64;
+    let mut sum_abs = 0.0f64;
+    let mut dot = 0.0f64;
+    let mut na = 0.0f64;
+    let mut nb = 0.0f64;
+    for (&va, &vb) in a.iter().zip(b.iter()) {
+        let fa = f64::from(va);
+        let fb = f64::from(vb);
+        let d = (fa - fb).abs();
+        if d > max_abs {
+            max_abs = d;
+        }
+        sum_abs += d;
+        dot += fa * fb;
+        na += fa * fa;
+        nb += fb * fb;
+    }
+    let cos = if na > 0.0 && nb > 0.0 {
+        dot / (na.sqrt() * nb.sqrt())
+    } else {
+        1.0
+    };
+    let top_k = |v: &[f32], k: usize| -> Vec<usize> {
+        let mut idx: Vec<(usize, f32)> = v.iter().copied().enumerate().collect();
+        idx.sort_by(|x, y| y.1.total_cmp(&x.1).then_with(|| x.0.cmp(&y.0)));
+        idx.into_iter().take(k).map(|(i, _)| i).collect()
+    };
+    let mut ta = top_k(a, 5);
+    let mut tb = top_k(b, 5);
+    let top1 = ta.first() == tb.first();
+    ta.sort_unstable();
+    tb.sort_unstable();
+    let top5 = ta == tb;
+    (max_abs, sum_abs / (a.len().max(1) as f64), cos, top1, top5)
+}
+
+fn run_verify(
+    model_path: PathBuf,
+    snapshot_dir: Option<PathBuf>,
+    prompt_text: Option<String>,
+    prompt_len: usize,
+    gen_tokens: usize,
+    max_context: Option<usize>,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut r_scalar =
+        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
+    let tokenizer = Tokenizer::from_rif(&mut r_scalar)?;
+    let (prompt_ids, _) = build_prompt_ids(&tokenizer, prompt_text.as_deref(), prompt_len)?;
+    let scalar_model = DecoderModel::load_from_reader(r_scalar, CpuBackend::scalar())?;
+
+    let r_opt =
+        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
+    let opt_model = DecoderModel::load_from_reader(r_opt, CpuBackend::new())?;
+    let active_tier = opt_model.backend().active_tier().as_str().to_string();
+
+    let eff_ctx = max_context
+        .unwrap_or_else(|| opt_model.effective_max_context())
+        .min(opt_model.effective_max_context());
+    let total_needed = (prompt_ids.len() + gen_tokens).min(eff_ctx);
+    let mut c_scalar = scalar_model.create_kv_cache(
+        Some(eff_ctx),
+        KvCacheConfig::default().with_initial_capacity(total_needed),
+    )?;
+    let mut c_opt = opt_model.create_kv_cache(
+        Some(eff_ctx),
+        KvCacheConfig::default().with_initial_capacity(total_needed),
+    )?;
+
+    let mut l_s = scalar_model.prefill(&prompt_ids, &mut c_scalar)?;
+    let mut l_o = opt_model.prefill(&prompt_ids, &mut c_opt)?;
+    let (pre_max, pre_mean, pre_cos, pre_top1, pre_top5) = logit_metrics(&l_o, &l_s);
+
+    let mut sampler = Sampler::new(SamplingConfig::greedy())?;
+    let mut seq_s = prompt_ids.clone();
+    let mut seq_o = prompt_ids.clone();
+    let mut toks_s = Vec::with_capacity(gen_tokens);
+    let mut toks_o = Vec::with_capacity(gen_tokens);
+    let mut dec1_max = 0.0f64;
+    let mut dec1_cos = 1.0f64;
+
+    if gen_tokens > 0 {
+        let mut ts = sampler.sample(&l_s, &seq_s)?;
+        let mut to = sampler.sample(&l_o, &seq_o)?;
+        toks_s.push(ts);
+        toks_o.push(to);
+        seq_s.push(ts);
+        seq_o.push(to);
+
+        for step in 1..gen_tokens {
+            l_s = scalar_model.decode_token(ts, &mut c_scalar)?;
+            l_o = opt_model.decode_token(to, &mut c_opt)?;
+            if step == 1 {
+                let (m, _, c, _, _) = logit_metrics(&l_o, &l_s);
+                dec1_max = m;
+                dec1_cos = c;
+            }
+            ts = sampler.sample(&l_s, &seq_s)?;
+            to = sampler.sample(&l_o, &seq_o)?;
+            toks_s.push(ts);
+            toks_o.push(to);
+            seq_s.push(ts);
+            seq_o.push(to);
+        }
+    }
+
+    let matched = toks_s
+        .iter()
+        .zip(toks_o.iter())
+        .filter(|(a, b)| a == b)
+        .count();
+    let report = VerifyReport {
+        model_path: model_path.display().to_string(),
+        active_tier,
+        prompt_len: prompt_ids.len(),
+        gen_tokens: toks_o.len(),
+        prefill_max_abs_err: pre_max,
+        prefill_mean_abs_err: pre_mean,
+        prefill_cosine_sim: pre_cos,
+        prefill_top1_match: pre_top1,
+        prefill_top5_set_match: pre_top5,
+        decode_step1_max_abs_err: dec1_max,
+        decode_step1_cosine_sim: dec1_cos,
+        greedy_tokens_matched: matched,
+        greedy_tokens_total: toks_o.len(),
+        scalar_token_ids: toks_s,
+        optimized_token_ids: toks_o,
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "=== Verify Optimized ({}) vs Scalar: {} ===",
+            report.active_tier, report.model_path
+        );
+        println!(
+            "prefill: max_abs={:.3e} mean_abs={:.3e} cos={:.9} top1={} top5={}",
+            report.prefill_max_abs_err,
+            report.prefill_mean_abs_err,
+            report.prefill_cosine_sim,
+            report.prefill_top1_match,
+            report.prefill_top5_set_match
+        );
+        println!(
+            "decode1: max_abs={:.3e} cos={:.9} greedy_match={}/{}",
+            report.decode_step1_max_abs_err,
+            report.decode_step1_cosine_sim,
+            report.greedy_tokens_matched,
+            report.greedy_tokens_total
+        );
     }
     Ok(())
 }
@@ -1202,6 +1535,7 @@ fn run_overhead(
     snapshot_dir: Option<PathBuf>,
     prompt_len: usize,
     gen_tokens: usize,
+    cpu_mode: CpuExecutionMode,
     iters: usize,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1223,9 +1557,10 @@ fn run_overhead(
             ))),
             _ => unreachable!(),
         };
+        let cfg_cpu = CpuBackendConfig::default().with_mode(cpu_mode);
         let backend = match &profiler {
-            Some(p) => CpuReferenceBackend::with_profiler(CpuReferenceConfig::default(), p.clone()),
-            None => CpuReferenceBackend::with_config(CpuReferenceConfig::default()),
+            Some(p) => CpuBackend::with_profiler(cfg_cpu, p.clone()),
+            None => CpuBackend::with_config(cfg_cpu),
         };
         let model = DecoderModel::load_from_reader(reader, backend)?;
         if let Some(p) = &profiler {
@@ -1356,6 +1691,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut prompt_len = 32usize;
     let mut gen_tokens = 16usize;
     let mut max_context: Option<usize> = None;
+    let mut cpu_mode = CpuExecutionMode::Auto;
     let mut profile_mode = String::from("operator");
     let mut sampling_mode = String::from("greedy");
     let mut iters = 3usize;
@@ -1364,6 +1700,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json = true,
+            "--cpu-mode" => {
+                i += 1;
+                cpu_mode = CpuExecutionMode::parse_str(&args[i])
+                    .ok_or_else(|| format!("unknown --cpu-mode {:?}", args[i]))?;
+            }
             "--model" => {
                 i += 1;
                 model_path = Some(PathBuf::from(&args[i]));
@@ -1407,7 +1748,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match subcmd {
         "hardware" => run_hardware(json),
-        "micro" => run_micro(json),
+        "micro" => run_micro(cpu_mode, json),
         "e2e" => run_e2e(
             model_path.ok_or("missing --model")?,
             snapshot_dir,
@@ -1415,6 +1756,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             prompt_len,
             gen_tokens,
             max_context,
+            cpu_mode,
             profile_mode,
             sampling_mode,
             json,
@@ -1424,7 +1766,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             snapshot_dir,
             prompt_len,
             gen_tokens,
+            cpu_mode,
             iters,
+            json,
+        ),
+        "verify" => run_verify(
+            model_path.ok_or("missing --model")?,
+            snapshot_dir,
+            prompt_text,
+            prompt_len,
+            gen_tokens,
+            max_context,
             json,
         ),
         other => Err(format!("unknown subcommand {other:?}").into()),

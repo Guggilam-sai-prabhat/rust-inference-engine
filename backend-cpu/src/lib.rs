@@ -1,24 +1,33 @@
-//! Scalar CPU reference backend for dense (`F32`/`F16`/`BF16`) and RIF 1.1
-//! block-quantized (`Q4_0`..`Q6_K`) weights with FP32 reference computation.
+//! Independent CPU backend (`#![forbid(unsafe_code)]`) supporting both the
+//! bit-exact scalar reference implementation (`CpuReferenceBackend` /
+//! `CpuExecutionMode::ScalarReference`) and runtime-dispatched single-threaded
+//! optimized SIMD kernels (`CpuBackend` / `CpuExecutionMode::Auto` /
+//! `CpuExecutionMode::Optimized`) over canonical dense (`F32`/`F16`/`BF16`) and
+//! RIF 1.1 block-quantized (`Q4_0`..`Q6_K`) weights.
 #![forbid(unsafe_code)]
 
+pub mod dispatch;
 pub mod features;
 mod kvcache;
 pub mod profiler;
 mod quant;
 
+pub use dispatch::{CpuExecutionMode, CpuKernelReport};
 pub use features::{Aarch64Features, CpuArch, CpuCapabilities, SimdTier, X86Features};
 pub use kvcache::CpuKvCache;
 pub use profiler::{
     CpuProfileSnapshot, CpuProfiler, EncodingOpStats, OpTimingStats, ProfileOp, ProfilingMode,
 };
 
+use dispatch::CpuKernelDispatcher;
 use engine_backend::{
     Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCache, KvCacheConfig,
     KvCacheSpec, Result, WeightEncoding, DEFAULT_MAX_KV_CACHE_BYTES,
 };
 use engine_tensor::{bf16_bits_to_f32, f16_bits_to_f32, DType};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const SUPPORTED_DENSE_DTYPES: &[DType] = &[DType::F32, DType::F16, DType::BF16];
@@ -45,13 +54,199 @@ impl Default for CpuReferenceConfig {
     }
 }
 
-/// Scalar CPU reference backend targeting dense (`F32`, `F16`, `BF16`) and
-/// canonical RIF 1.1 block-quantized (`Q4_0`..`Q6_K`) weights with `FP32`
-/// reference computation.
-#[derive(Debug, Clone, Default)]
-pub struct CpuReferenceBackend {
-    config: CpuReferenceConfig,
+/// Configuration for the dispatching [`CpuBackend`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuBackendConfig {
+    /// Maximum aggregate unique weight bytes permitted during preflight.
+    pub max_weight_bytes: u64,
+    /// Maximum sequence length permitted for a forward pass.
+    pub max_context_len: usize,
+    /// Maximum aggregate KV cache bytes permitted for a single sequence cache.
+    pub max_kv_cache_bytes: u64,
+    /// Kernel execution mode (`Auto`, `ScalarReference`, or `Optimized`).
+    pub execution_mode: CpuExecutionMode,
+    /// Optional explicit SIMD tier override (resolved with scalar fallback if unsupported).
+    pub tier_override: Option<SimdTier>,
+}
+
+impl Default for CpuBackendConfig {
+    fn default() -> Self {
+        let base = CpuReferenceConfig::default();
+        Self {
+            max_weight_bytes: base.max_weight_bytes,
+            max_context_len: base.max_context_len,
+            max_kv_cache_bytes: base.max_kv_cache_bytes,
+            execution_mode: CpuExecutionMode::Auto,
+            tier_override: None,
+        }
+    }
+}
+
+impl From<CpuReferenceConfig> for CpuBackendConfig {
+    fn from(cfg: CpuReferenceConfig) -> Self {
+        Self {
+            max_weight_bytes: cfg.max_weight_bytes,
+            max_context_len: cfg.max_context_len,
+            max_kv_cache_bytes: cfg.max_kv_cache_bytes,
+            execution_mode: CpuExecutionMode::ScalarReference,
+            tier_override: Some(SimdTier::Scalar),
+        }
+    }
+}
+
+impl CpuBackendConfig {
+    pub const fn with_mode(mut self, mode: CpuExecutionMode) -> Self {
+        self.execution_mode = mode;
+        self
+    }
+
+    pub const fn with_tier_override(mut self, tier: SimdTier) -> Self {
+        self.tier_override = Some(tier);
+        self
+    }
+}
+
+type RopeFreqCache = Arc<Mutex<HashMap<(u32, usize), Arc<[f32]>>>>;
+
+/// Runtime-dispatching single-threaded CPU backend supporting both
+/// `ExactFp32Simd` optimized kernels (`AVX2 + FMA + F16C` / `AVX2 + FMA` /
+/// `NEON`) and the bit-exact `ScalarReference` implementation.
+#[derive(Debug, Clone)]
+pub struct CpuBackend {
+    config: CpuBackendConfig,
+    dispatcher: CpuKernelDispatcher,
     profiler: Option<Arc<CpuProfiler>>,
+    scratch_a_pack: Arc<Mutex<Vec<f32>>>,
+    peak_temp_buffer_bytes: Arc<AtomicU64>,
+    rope_inv_freq_cache: RopeFreqCache,
+}
+
+impl Default for CpuBackend {
+    fn default() -> Self {
+        Self::with_config(CpuBackendConfig::default())
+    }
+}
+
+impl CpuBackend {
+    /// Create a CPU backend with `CpuExecutionMode::Auto` (runtime-dispatched
+    /// SIMD with automatic scalar fallback).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create a CPU backend explicitly locked to `CpuExecutionMode::ScalarReference`.
+    pub fn scalar() -> Self {
+        Self::with_config(CpuBackendConfig::default().with_mode(CpuExecutionMode::ScalarReference))
+    }
+
+    /// Create a CPU backend explicitly requesting `CpuExecutionMode::Optimized`.
+    pub fn optimized() -> Self {
+        Self::with_config(CpuBackendConfig::default().with_mode(CpuExecutionMode::Optimized))
+    }
+
+    pub fn with_config(config: CpuBackendConfig) -> Self {
+        let dispatcher = CpuKernelDispatcher::new(config.execution_mode, config.tier_override);
+        Self {
+            config,
+            dispatcher,
+            profiler: None,
+            scratch_a_pack: Arc::new(Mutex::new(Vec::new())),
+            peak_temp_buffer_bytes: Arc::new(AtomicU64::new(0)),
+            rope_inv_freq_cache: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Create a CPU backend with optional operator profiling instrumentation.
+    pub fn with_profiler(config: CpuBackendConfig, profiler: Arc<CpuProfiler>) -> Self {
+        let mut backend = Self::with_config(config);
+        backend.profiler = Some(profiler);
+        backend
+    }
+
+    pub fn config(&self) -> CpuBackendConfig {
+        self.config
+    }
+
+    pub fn execution_mode(&self) -> CpuExecutionMode {
+        self.dispatcher.mode()
+    }
+
+    pub fn active_tier(&self) -> SimdTier {
+        self.dispatcher.active_tier()
+    }
+
+    pub fn profiler(&self) -> Option<&Arc<CpuProfiler>> {
+        self.profiler.as_ref()
+    }
+
+    /// Return host CPU capabilities with `active_tier` reflecting this backend's
+    /// resolved execution tier.
+    pub fn cpu_capabilities(&self) -> &CpuCapabilities {
+        self.dispatcher.capabilities()
+    }
+
+    /// Report active CPU features, selected per-encoding/per-operation kernel
+    /// implementations, transformed-weight memory (0 bytes), and peak temporary
+    /// scratch buffer bytes.
+    pub fn kernel_report(&self) -> CpuKernelReport {
+        self.dispatcher.report(self.peak_temp_buffer_bytes())
+    }
+
+    /// Peak temporary scratch buffer memory (e.g. `A_pack`) allocated by this backend.
+    pub fn peak_temp_buffer_bytes(&self) -> u64 {
+        self.peak_temp_buffer_bytes.load(Ordering::Relaxed)
+    }
+
+    /// Reset the tracked temporary-buffer high-water mark to current capacity.
+    pub fn reset_temp_buffer_peak(&self) {
+        let cur = self
+            .scratch_a_pack
+            .lock()
+            .map_or(0, |v| (v.capacity() * std::mem::size_of::<f32>()) as u64);
+        self.peak_temp_buffer_bytes.store(cur, Ordering::Relaxed);
+    }
+
+    fn record_temp_buffer_bytes(&self, bytes: u64) {
+        self.peak_temp_buffer_bytes
+            .fetch_max(bytes, Ordering::Relaxed);
+    }
+
+    fn get_or_compute_rope_inv_freq(&self, theta: f32, head_dim: usize) -> Arc<[f32]> {
+        let key = (theta.to_bits(), head_dim);
+        if let Ok(guard) = self.rope_inv_freq_cache.lock() {
+            if let Some(existing) = guard.get(&key) {
+                return Arc::clone(existing);
+            }
+        }
+        let half = head_dim / 2;
+        let mut inv_freq = Vec::with_capacity(half);
+        for i in 0..half {
+            inv_freq.push(1.0f32 / theta.powf((2 * i) as f32 / (head_dim as f32)));
+        }
+        let arc: Arc<[f32]> = Arc::from(inv_freq);
+        if let Ok(mut guard) = self.rope_inv_freq_cache.lock() {
+            guard.insert(key, Arc::clone(&arc));
+        }
+        arc
+    }
+}
+
+/// Scalar CPU reference backend targeting dense (`F32`, `F16`, `BF16`) and
+/// canonical RIF 1.1 block-quantized (`Q4_0`..`Q6_K`) weights with exact `FP32`
+/// sequential reference computation.
+///
+/// Always executes in [`CpuExecutionMode::ScalarReference`] and serves as the
+/// permanent bit-exact correctness oracle.
+#[derive(Debug, Clone)]
+pub struct CpuReferenceBackend {
+    ref_config: CpuReferenceConfig,
+    inner: CpuBackend,
+}
+
+impl Default for CpuReferenceBackend {
+    fn default() -> Self {
+        Self::with_config(CpuReferenceConfig::default())
+    }
 }
 
 impl CpuReferenceBackend {
@@ -61,30 +256,34 @@ impl CpuReferenceBackend {
 
     pub fn with_config(config: CpuReferenceConfig) -> Self {
         Self {
-            config,
-            profiler: None,
+            ref_config: config,
+            inner: CpuBackend::with_config(CpuBackendConfig::from(config)),
         }
     }
 
     /// Create a reference backend with optional operator profiling instrumentation.
     pub fn with_profiler(config: CpuReferenceConfig, profiler: Arc<CpuProfiler>) -> Self {
         Self {
-            config,
-            profiler: Some(profiler),
+            ref_config: config,
+            inner: CpuBackend::with_profiler(CpuBackendConfig::from(config), profiler),
         }
     }
 
     pub fn config(&self) -> CpuReferenceConfig {
-        self.config
+        self.ref_config
     }
 
     pub fn profiler(&self) -> Option<&Arc<CpuProfiler>> {
-        self.profiler.as_ref()
+        self.inner.profiler()
     }
 
     /// Return the runtime-detected host CPU capability snapshot.
     pub fn cpu_capabilities(&self) -> &'static CpuCapabilities {
         CpuCapabilities::detect()
+    }
+
+    pub fn kernel_report(&self) -> CpuKernelReport {
+        self.inner.kernel_report()
     }
 }
 
@@ -143,10 +342,13 @@ impl CpuWeight {
 }
 
 /// Contiguous row-major FP32 activation tensor on the CPU.
+///
+/// Backed by `Arc<[f32]>` so `Backend::reshape` executes in `O(1)` with zero
+/// data copy and zero heap allocation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CpuTensor {
     shape: Vec<usize>,
-    data: Vec<f32>,
+    data: Arc<[f32]>,
 }
 
 impl CpuTensor {
@@ -161,7 +363,10 @@ impl CpuTensor {
                 ),
             });
         }
-        Ok(Self { shape, data })
+        Ok(Self {
+            shape,
+            data: Arc::from(data),
+        })
     }
 
     pub fn shape(&self) -> &[usize] {
@@ -173,7 +378,7 @@ impl CpuTensor {
     }
 }
 
-impl Backend for CpuReferenceBackend {
+impl Backend for CpuBackend {
     type Weight = CpuWeight;
     type Tensor = CpuTensor;
     type KvCache = CpuKvCache;
@@ -365,7 +570,7 @@ impl Backend for CpuReferenceBackend {
 
     fn tensor_to_f32_vec(&self, tensor: &Self::Tensor) -> Result<Vec<f32>> {
         let t0 = self.profiler.as_ref().map(|_| Instant::now());
-        let out = tensor.data.clone();
+        let out = tensor.data.to_vec();
         if let Some(p) = self.profiler.as_deref() {
             let ns = t0.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let bytes = (out.len() * 4) as u64;
@@ -502,7 +707,7 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: vec![token_ids.len(), hidden_size],
-            data: out,
+            data: Arc::from(out),
         })
     }
 
@@ -616,7 +821,7 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: input.shape.clone(),
-            data: out,
+            data: Arc::from(out),
         })
     }
 
@@ -657,48 +862,15 @@ impl Backend for CpuReferenceBackend {
         let is_quant = weight.is_quantized();
         match weight.encoding() {
             WeightEncoding::Dense(dtype) => {
-                let elem_bytes = elem_byte_width(dtype, "matvec")?;
-                let row_bytes =
-                    k.checked_mul(elem_bytes)
-                        .ok_or_else(|| BackendError::ShapeMismatch {
-                            op: "matvec",
-                            message: "weight row stride overflow".into(),
-                        })?;
-                match dtype {
-                    DType::F32 => {
-                        for (row_idx, slot) in out.iter_mut().enumerate() {
-                            let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                            *slot = dot_f32_row(row, x);
-                        }
-                    }
-                    DType::F16 => {
-                        for (row_idx, slot) in out.iter_mut().enumerate() {
-                            let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                            *slot = dot_f16_row(row, x);
-                        }
-                    }
-                    DType::BF16 => {
-                        for (row_idx, slot) in out.iter_mut().enumerate() {
-                            let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                            *slot = dot_bf16_row(row, x);
-                        }
-                    }
-                    other => {
-                        return Err(BackendError::UnsupportedDType {
-                            op: "matvec",
-                            dtype: other,
-                        });
-                    }
-                }
+                self.dispatcher
+                    .dense_matvec(dtype, w_data, x, &mut out, k)?;
             }
             WeightEncoding::Block(block_enc) => {
-                if let Some(p) = profiler {
-                    let time_blocks = p.mode() == ProfilingMode::OperatorWithBlockDecode;
-                    q_metrics =
-                        quant::matvec_profiled(block_enc, w_data, x, &mut out, k, time_blocks)?;
-                } else {
-                    quant::matvec(block_enc, w_data, x, &mut out, k)?;
-                }
+                let time_blocks =
+                    profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
+                q_metrics =
+                    self.dispatcher
+                        .quant_matvec(block_enc, w_data, x, &mut out, k, time_blocks)?;
             }
         }
         if let Some(p) = profiler {
@@ -750,7 +922,7 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: vec![1, n],
-            data: out,
+            data: Arc::from(out),
         })
     }
 
@@ -788,73 +960,47 @@ impl Backend for CpuReferenceBackend {
         let w_data = &weight.inner.data;
         let mut q_metrics = quant::QuantKernelMetrics::default();
         let is_quant = weight.is_quantized();
+        let blocked_dense = self.dispatcher.uses_blocked_dense_matmul();
+
+        let mut scratch_guard = self
+            .scratch_a_pack
+            .lock()
+            .expect("cpu scratch buffer mutex poisoned");
+
         match weight.encoding() {
             WeightEncoding::Dense(dtype) => {
-                let elem_bytes = elem_byte_width(dtype, "matmul")?;
-                let row_bytes =
-                    k.checked_mul(elem_bytes)
-                        .ok_or_else(|| BackendError::ShapeMismatch {
-                            op: "matmul",
-                            message: "weight row stride overflow".into(),
-                        })?;
-                match dtype {
-                    DType::F32 => {
-                        for t in 0..m {
-                            let x = &input.data[t * k..(t + 1) * k];
-                            let y = &mut out[t * n..(t + 1) * n];
-                            for (row_idx, slot) in y.iter_mut().enumerate() {
-                                let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                                *slot = dot_f32_row(row, x);
-                            }
-                        }
-                    }
-                    DType::F16 => {
-                        for t in 0..m {
-                            let x = &input.data[t * k..(t + 1) * k];
-                            let y = &mut out[t * n..(t + 1) * n];
-                            for (row_idx, slot) in y.iter_mut().enumerate() {
-                                let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                                *slot = dot_f16_row(row, x);
-                            }
-                        }
-                    }
-                    DType::BF16 => {
-                        for t in 0..m {
-                            let x = &input.data[t * k..(t + 1) * k];
-                            let y = &mut out[t * n..(t + 1) * n];
-                            for (row_idx, slot) in y.iter_mut().enumerate() {
-                                let row = &w_data[row_idx * row_bytes..(row_idx + 1) * row_bytes];
-                                *slot = dot_bf16_row(row, x);
-                            }
-                        }
-                    }
-                    other => {
-                        return Err(BackendError::UnsupportedDType {
-                            op: "matmul",
-                            dtype: other,
-                        });
-                    }
-                }
+                self.dispatcher.dense_matmul(
+                    dtype,
+                    w_data,
+                    &input.data,
+                    &mut out,
+                    m,
+                    n,
+                    k,
+                    &mut scratch_guard,
+                )?;
             }
             WeightEncoding::Block(block_enc) => {
-                if let Some(p) = profiler {
-                    let time_blocks = p.mode() == ProfilingMode::OperatorWithBlockDecode;
-                    q_metrics = quant::matmul_profiled(
-                        block_enc,
-                        w_data,
-                        &input.data,
-                        &mut out,
-                        m,
-                        n,
-                        k,
-                        true,
-                        time_blocks,
-                    )?;
-                } else {
-                    quant::matmul(block_enc, w_data, &input.data, &mut out, m, n, k)?;
-                }
+                let time_blocks =
+                    profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
+                q_metrics = self.dispatcher.quant_matmul(
+                    block_enc,
+                    w_data,
+                    &input.data,
+                    &mut out,
+                    m,
+                    n,
+                    k,
+                    &mut scratch_guard,
+                    profiler.is_some(),
+                    time_blocks,
+                )?;
             }
         }
+        let temp_bytes = (scratch_guard.capacity() * std::mem::size_of::<f32>()) as u64;
+        drop(scratch_guard);
+        self.record_temp_buffer_bytes(temp_bytes);
+
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let is_vocab = p.is_output_weight(weight);
@@ -871,19 +1017,21 @@ impl Backend for CpuReferenceBackend {
                 "layer_matmul"
             };
             let macs = (m as u64) * (n as u64) * (k as u64);
-            // Quantized matmul streams weights once; dense matmul currently re-streams m times.
-            let w_bytes = if is_quant {
-                w_data.len() as u64
+            let w_passes = if !is_quant && !blocked_dense {
+                m as u64
+            } else if blocked_dense {
+                m.div_ceil(engine_cpu_kernels::GEMM_MC) as u64
             } else {
-                (w_data.len() as u64).saturating_mul(m as u64)
+                1u64
             };
+            let w_bytes = (w_data.len() as u64).saturating_mul(w_passes);
             if q_metrics.blocks_decoded > 0 {
                 p.record_substage(
                     ProfileOp::QuantizedBlockDecode,
                     q_metrics.blocks_decoded,
                     q_metrics.decode_ns,
                     (n as u64) * (k as u64),
-                    w_data.len() as u64,
+                    w_bytes,
                 );
             }
             let total_alloc_ns = alloc_ns + q_metrics.scratch_alloc_ns;
@@ -912,7 +1060,7 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: vec![m, n],
-            data: out,
+            data: Arc::from(out),
         })
     }
 
@@ -954,13 +1102,15 @@ impl Backend for CpuReferenceBackend {
             }
             let t_alloc = profiler.map(|_| Instant::now());
             let mut decoded_bias = vec![0.0f32; n];
+            let mut out_vec = out.data.to_vec();
             let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
             decode_slice(bias_dtype, &bias.inner.data, &mut decoded_bias);
-            for row in out.data.chunks_exact_mut(n) {
+            for row in out_vec.chunks_exact_mut(n) {
                 for (y, &b) in row.iter_mut().zip(decoded_bias.iter()) {
                     *y += b;
                 }
             }
+            out.data = Arc::from(out_vec);
             if let Some(p) = profiler {
                 let ns = t_bias.map_or(0, |t| t.elapsed().as_nanos() as u64);
                 p.record_op(
@@ -992,20 +1142,10 @@ impl Backend for CpuReferenceBackend {
                 ),
             });
         }
-        let data = input.data.clone();
+        let data = Arc::clone(&input.data);
         if let Some(p) = profiler {
             let ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let bytes = (data.len() * 4) as u64;
-            p.record_op(
-                ProfileOp::ReshapeCopy,
-                ns,
-                0,
-                ns,
-                1,
-                bytes,
-                data.len() as u64,
-                bytes,
-            );
+            p.record_op(ProfileOp::ReshapeCopy, ns, 0, 0, 0, 0, data.len() as u64, 0);
         }
         Ok(CpuTensor { shape, data })
     }
@@ -1047,15 +1187,12 @@ impl Backend for CpuReferenceBackend {
                 message: format!("start_pos ({start_pos}) + seq_len ({seq_len}) overflows usize"),
             })?;
         let half = head_dim / 2;
+        let inv_freq = self.get_or_compute_rope_inv_freq(theta, head_dim);
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut inv_freq = vec![0.0f32; half];
         let mut cos = vec![0.0f32; half];
         let mut sin = vec![0.0f32; half];
         let mut out = vec![0.0f32; input.data.len()];
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        for (i, slot) in inv_freq.iter_mut().enumerate() {
-            *slot = 1.0f32 / theta.powf((2 * i) as f32 / (head_dim as f32));
-        }
         let token_stride = num_heads * head_dim;
         for t in 0..seq_len {
             let pos = (start_pos + t) as f32;
@@ -1080,13 +1217,13 @@ impl Backend for CpuReferenceBackend {
         }
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let alloc_bytes = ((3 * half + out.len()) * 4) as u64;
+            let alloc_bytes = ((2 * half + out.len()) * 4) as u64;
             p.record_op(
                 ProfileOp::RopeSplitHalf,
                 inclusive_ns,
                 0,
                 alloc_ns,
-                4,
+                3,
                 alloc_bytes,
                 out.len() as u64,
                 (out.len() * 4) as u64,
@@ -1094,7 +1231,7 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: input.shape.clone(),
-            data: out,
+            data: Arc::from(out),
         })
     }
 
@@ -1229,7 +1366,7 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: q.shape.clone(),
-            data: out,
+            data: Arc::from(out),
         })
     }
 
@@ -1262,7 +1399,7 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: a.shape.clone(),
-            data,
+            data: Arc::from(data),
         })
     }
 
@@ -1298,7 +1435,7 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: gate.shape.clone(),
-            data,
+            data: Arc::from(data),
         })
     }
 
@@ -1335,8 +1472,152 @@ impl Backend for CpuReferenceBackend {
         }
         Ok(CpuTensor {
             shape: vec![1, *cols],
-            data,
+            data: Arc::from(data),
         })
+    }
+}
+
+impl Backend for CpuReferenceBackend {
+    type Weight = CpuWeight;
+    type Tensor = CpuTensor;
+    type KvCache = CpuKvCache;
+
+    fn capabilities(&self) -> ExecutionCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn create_kv_cache(&self, spec: KvCacheSpec, config: KvCacheConfig) -> Result<Self::KvCache> {
+        self.inner.create_kv_cache(spec, config)
+    }
+
+    fn reserve_kv_cache(&self, cache: &mut Self::KvCache, target_tokens: usize) -> Result<()> {
+        self.inner.reserve_kv_cache(cache, target_tokens)
+    }
+
+    fn cached_causal_gqa(
+        &self,
+        cache: &mut Self::KvCache,
+        layer: usize,
+        q: &Self::Tensor,
+        k: &Self::Tensor,
+        v: &Self::Tensor,
+        start_pos: usize,
+        scale: f32,
+    ) -> Result<Self::Tensor> {
+        self.inner
+            .cached_causal_gqa(cache, layer, q, k, v, start_pos, scale)
+    }
+
+    fn commit_kv_cache(&self, cache: &mut Self::KvCache, new_seq_len: usize) -> Result<()> {
+        self.inner.commit_kv_cache(cache, new_seq_len)
+    }
+
+    fn rollback_kv_cache(&self, cache: &mut Self::KvCache) {
+        self.inner.rollback_kv_cache(cache)
+    }
+
+    fn upload_dense_weight(
+        &self,
+        dtype: DType,
+        shape: Vec<usize>,
+        raw_le_bytes: Vec<u8>,
+    ) -> Result<Self::Weight> {
+        self.inner.upload_dense_weight(dtype, shape, raw_le_bytes)
+    }
+
+    fn upload_quantized_weight(
+        &self,
+        encoding: BlockEncoding,
+        shape: Vec<usize>,
+        packed_bytes: Vec<u8>,
+    ) -> Result<Self::Weight> {
+        self.inner
+            .upload_quantized_weight(encoding, shape, packed_bytes)
+    }
+
+    fn weight_encoding(&self, weight: &Self::Weight) -> WeightEncoding {
+        self.inner.weight_encoding(weight)
+    }
+
+    fn weight_shape<'a>(&self, weight: &'a Self::Weight) -> &'a [usize] {
+        self.inner.weight_shape(weight)
+    }
+
+    fn weight_byte_len(&self, weight: &Self::Weight) -> usize {
+        self.inner.weight_byte_len(weight)
+    }
+
+    fn tensor_shape<'a>(&self, tensor: &'a Self::Tensor) -> &'a [usize] {
+        self.inner.tensor_shape(tensor)
+    }
+
+    fn tensor_to_f32_vec(&self, tensor: &Self::Tensor) -> Result<Vec<f32>> {
+        self.inner.tensor_to_f32_vec(tensor)
+    }
+
+    fn embedding_lookup(&self, table: &Self::Weight, token_ids: &[u32]) -> Result<Self::Tensor> {
+        self.inner.embedding_lookup(table, token_ids)
+    }
+
+    fn rms_norm(
+        &self,
+        input: &Self::Tensor,
+        weight: &Self::Weight,
+        eps: f32,
+    ) -> Result<Self::Tensor> {
+        self.inner.rms_norm(input, weight, eps)
+    }
+
+    fn matvec(&self, input: &Self::Tensor, weight: &Self::Weight) -> Result<Self::Tensor> {
+        self.inner.matvec(input, weight)
+    }
+
+    fn matmul(&self, input: &Self::Tensor, weight: &Self::Weight) -> Result<Self::Tensor> {
+        self.inner.matmul(input, weight)
+    }
+
+    fn linear(
+        &self,
+        input: &Self::Tensor,
+        weight: &Self::Weight,
+        bias: Option<&Self::Weight>,
+    ) -> Result<Self::Tensor> {
+        self.inner.linear(input, weight, bias)
+    }
+
+    fn reshape(&self, input: &Self::Tensor, shape: Vec<usize>) -> Result<Self::Tensor> {
+        self.inner.reshape(input, shape)
+    }
+
+    fn rope_split_half(
+        &self,
+        input: &Self::Tensor,
+        theta: f32,
+        start_pos: usize,
+    ) -> Result<Self::Tensor> {
+        self.inner.rope_split_half(input, theta, start_pos)
+    }
+
+    fn causal_gqa(
+        &self,
+        q: &Self::Tensor,
+        k: &Self::Tensor,
+        v: &Self::Tensor,
+        scale: f32,
+    ) -> Result<Self::Tensor> {
+        self.inner.causal_gqa(q, k, v, scale)
+    }
+
+    fn add(&self, a: &Self::Tensor, b: &Self::Tensor) -> Result<Self::Tensor> {
+        self.inner.add(a, b)
+    }
+
+    fn swiglu(&self, gate: &Self::Tensor, up: &Self::Tensor) -> Result<Self::Tensor> {
+        self.inner.swiglu(gate, up)
+    }
+
+    fn slice_last_row(&self, input: &Self::Tensor) -> Result<Self::Tensor> {
+        self.inner.slice_last_row(input)
     }
 }
 
@@ -1377,36 +1658,6 @@ fn decode_slice(dtype: DType, src: &[u8], dst: &mut [f32]) {
         }
         _ => unreachable!("upload_dense_weight restricts weights to F32/F16/BF16"),
     }
-}
-
-#[inline]
-fn dot_f32_row(row_bytes: &[u8], x: &[f32]) -> f32 {
-    let mut acc = 0.0f32;
-    for (chunk, &xv) in row_bytes.chunks_exact(4).zip(x.iter()) {
-        let w = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-        acc += w * xv;
-    }
-    acc
-}
-
-#[inline]
-fn dot_f16_row(row_bytes: &[u8], x: &[f32]) -> f32 {
-    let mut acc = 0.0f32;
-    for (chunk, &xv) in row_bytes.chunks_exact(2).zip(x.iter()) {
-        let w = f16_bits_to_f32(u16::from_le_bytes([chunk[0], chunk[1]]));
-        acc += w * xv;
-    }
-    acc
-}
-
-#[inline]
-fn dot_bf16_row(row_bytes: &[u8], x: &[f32]) -> f32 {
-    let mut acc = 0.0f32;
-    for (chunk, &xv) in row_bytes.chunks_exact(2).zip(x.iter()) {
-        let w = bf16_bits_to_f32(u16::from_le_bytes([chunk[0], chunk[1]]));
-        acc += w * xv;
-    }
-    acc
 }
 
 #[cfg(test)]
@@ -1508,8 +1759,6 @@ mod tests {
             .unwrap();
 
         let x1 = CpuTensor::from_vec(vec![1, 3], vec![2.0, 1.0, -4.0]).unwrap();
-        // row0: 1*2 + (-2)*1 + 0.5*(-4) = -2.0
-        // row1: 3*2 + 0*1 + 4*(-4) = -10.0
         for w in [&w_f32, &w_f16, &w_bf16] {
             let y_mv = backend.matvec(&x1, w).unwrap();
             let y_lin = backend.linear(&x1, w, None).unwrap();
@@ -1519,7 +1768,6 @@ mod tests {
         }
 
         let x2 = CpuTensor::from_vec(vec![2, 3], vec![2.0, 1.0, -4.0, 0.5, -1.0, 2.0]).unwrap();
-        // token1: row0 = 0.5 + 2.0 + 1.0 = 3.5; row1 = 1.5 + 0 + 8.0 = 9.5
         for w in [&w_f32, &w_f16, &w_bf16] {
             let y_mm = backend.matmul(&x2, w).unwrap();
             let y_lin = backend.linear(&x2, w, None).unwrap();
@@ -1535,7 +1783,6 @@ mod tests {
         let w = backend
             .upload_dense_weight(DType::F32, vec![2], f32_bytes(&[2.0, 0.5]))
             .unwrap();
-        // [3.0, 4.0]: mean_sq = 12.5, inv_rms = 1/sqrt(12.5 + 1e-6)
         let x = CpuTensor::from_vec(vec![1, 2, 2], vec![3.0, 4.0, 0.0, 2.0]).unwrap();
         let y = backend.rms_norm(&x, &w, 1e-6).unwrap();
         let inv0 = 1.0f32 / (12.5f32 + 1e-6).sqrt();
@@ -1553,9 +1800,7 @@ mod tests {
         let x = CpuTensor::from_vec(vec![2, 1, 4], vec![1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0])
             .unwrap();
         let y = backend.rope_split_half(&x, 10_000.0, 0).unwrap();
-        // Position 0: angle = 0 -> identity
         assert_close(&y.as_slice()[0..4], &[1.0, 2.0, 3.0, 4.0], 1e-6);
-        // Position 1: inv_freq = [1.0, 1/100]
         let (c0, s0) = (1.0f32.cos(), 1.0f32.sin());
         let (c1, s1) = (0.01f32.cos(), 0.01f32.sin());
         let expected_p1 = [
@@ -1570,24 +1815,13 @@ mod tests {
     #[test]
     fn causal_gqa_respects_masking_and_head_grouping() {
         let backend = CpuReferenceBackend::new();
-        // seq=2, q_heads=2, kv_heads=1, head_dim=2
-        let q = CpuTensor::from_vec(
-            vec![2, 2, 2],
-            vec![
-                1.0, 0.0, // t=0, qh=0
-                0.0, 1.0, // t=0, qh=1
-                1.0, 0.0, // t=1, qh=0
-                0.0, 1.0, // t=1, qh=1
-            ],
-        )
-        .unwrap();
+        let q = CpuTensor::from_vec(vec![2, 2, 2], vec![1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0])
+            .unwrap();
         let k = CpuTensor::from_vec(vec![2, 1, 2], vec![1.0, 0.0, 0.0, 2.0]).unwrap();
         let v = CpuTensor::from_vec(vec![2, 1, 2], vec![10.0, 20.0, 30.0, 40.0]).unwrap();
         let scale = (2.0f32).powf(-0.5);
         let out = backend.causal_gqa(&q, &k, &v, scale).unwrap();
-        // At t=0, causal mask forces 100% weight on s=0 for both query heads!
         assert_close(&out.as_slice()[0..4], &[10.0, 20.0, 10.0, 20.0], 1e-6);
-        // At t=1, qh=0 has dots [1, 0]; qh=1 has dots [0, 2]
         let w0_0 = (1.0 * scale).exp();
         let w0_1 = 1.0f32;
         let p0_0 = w0_0 / (w0_0 + w0_1);
@@ -1639,7 +1873,6 @@ mod tests {
         use engine_backend::{KvCache, KvCacheError, SequenceId};
 
         let backend = CpuReferenceBackend::new();
-        // 2 layers, q_heads=4, kv_heads=2, head_dim=2, seq=3
         let spec = KvCacheSpec::f32(2, 2, 2, 8);
         let cfg = KvCacheConfig::for_sequence(SequenceId(7), 1024)
             .with_initial_capacity(2)
@@ -1669,14 +1902,12 @@ mod tests {
             .causal_gqa(&q_full, &k_full, &v_full, scale)
             .unwrap();
 
-        // Prefill first 2 tokens across both layers.
         let q_pre = CpuTensor::from_vec(vec![2, 4, 2], q_full.as_slice()[..16].to_vec()).unwrap();
         let k_pre = CpuTensor::from_vec(vec![2, 2, 2], k_full.as_slice()[..8].to_vec()).unwrap();
         let v_pre = CpuTensor::from_vec(vec![2, 2, 2], v_full.as_slice()[..8].to_vec()).unwrap();
         let out_pre_l0 = backend
             .cached_causal_gqa(&mut cache, 0, &q_pre, &k_pre, &v_pre, 0, scale)
             .unwrap();
-        // Committing with only layer 0 updated must fail cleanly.
         assert!(matches!(
             backend.commit_kv_cache(&mut cache, 2),
             Err(BackendError::KvCache(KvCacheError::InconsistentState {
@@ -1685,7 +1916,6 @@ mod tests {
                 expected_len: 2
             }))
         ));
-        // Updating layer 1 completes the step.
         let _out_pre_l1 = backend
             .cached_causal_gqa(&mut cache, 1, &q_pre, &k_pre, &v_pre, 0, scale)
             .unwrap();
@@ -1693,12 +1923,10 @@ mod tests {
         assert_eq!(cache.seq_len(), 2);
         assert_eq!(out_pre_l0.as_slice(), &expected.as_slice()[..16]);
 
-        // Decode 3rd token (triggers bounded growth from 2 -> 4 tokens).
         let q_dec = CpuTensor::from_vec(vec![1, 4, 2], q_full.as_slice()[16..].to_vec()).unwrap();
         let k_dec = CpuTensor::from_vec(vec![1, 2, 2], k_full.as_slice()[8..].to_vec()).unwrap();
         let v_dec = CpuTensor::from_vec(vec![1, 2, 2], v_full.as_slice()[8..].to_vec()).unwrap();
 
-        // Wrong start_pos rejected.
         assert!(matches!(
             backend.cached_causal_gqa(&mut cache, 0, &q_dec, &k_dec, &v_dec, 1, scale),
             Err(BackendError::KvCache(KvCacheError::InvalidPosition {
@@ -1706,7 +1934,6 @@ mod tests {
                 actual_pos: 1
             }))
         ));
-        // Out-of-bounds layer rejected.
         assert!(matches!(
             backend.cached_causal_gqa(&mut cache, 2, &q_dec, &k_dec, &v_dec, 2, scale),
             Err(BackendError::KvCache(KvCacheError::InvalidLayer {
@@ -1718,13 +1945,11 @@ mod tests {
         let out_dec_l0 = backend
             .cached_causal_gqa(&mut cache, 0, &q_dec, &k_dec, &v_dec, 2, scale)
             .unwrap();
-        // Simulate mid-step failure and rollback: layer 0 must revert to 2.
         backend.rollback_kv_cache(&mut cache);
         assert_eq!(cache.seq_len(), 2);
         assert_eq!(cache.layer_lens(), vec![2, 2]);
         assert_eq!(out_dec_l0.as_slice(), &expected.as_slice()[16..]);
 
-        // Re-run step 2 across both layers and commit.
         let out_dec_l0 = backend
             .cached_causal_gqa(&mut cache, 0, &q_dec, &k_dec, &v_dec, 2, scale)
             .unwrap();
@@ -1736,7 +1961,6 @@ mod tests {
         assert_eq!(cache.capacity_tokens(), 4);
         assert_eq!(out_dec_l0.as_slice(), &expected.as_slice()[16..]);
 
-        // Reset clears committed length while keeping allocated capacity.
         cache.reset_for_sequence(SequenceId(99));
         assert_eq!(cache.sequence_id(), SequenceId(99));
         assert_eq!(cache.seq_len(), 0);
@@ -1759,18 +1983,8 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             state ^ (state >> 29)
         };
-        // Mix of positive/negative normals, subnormals, and signed zeros for finite f16 scales.
         const FINITE_F16_SCALES: &[u16] = &[
-            0x3000, // 0.125
-            0xb000, // -0.125
-            0x2800, // 0.03125
-            0xa800, // -0.03125
-            0x2400, // 0.015625
-            0x0015, // positive subnormal
-            0x8007, // negative subnormal
-            0x0000, // +0.0
-            0x8000, // -0.0
-            0x3400, // 0.25
+            0x3000, 0xb000, 0x2800, 0xa800, 0x2400, 0x0015, 0x8007, 0x0000, 0x8000, 0x3400,
         ];
         for blk in 0..num_blocks {
             let slice = &mut out[blk * spec.bytes..(blk + 1) * spec.bytes];
@@ -1805,7 +2019,7 @@ mod tests {
         let backend = CpuReferenceBackend::new();
         for (idx, encoding) in BlockEncoding::ALL.into_iter().enumerate() {
             let rows = 5usize;
-            let cols = encoding.block_elements() * 2; // 2 blocks per row (64 or 512)
+            let cols = encoding.block_elements() * 2;
             let packed = deterministic_packed_blocks(encoding, rows * 2, 100 + idx as u64);
             let expected_f32_bytes = decode_packed_to_f32_bytes(encoding, &packed);
 
@@ -1826,7 +2040,6 @@ mod tests {
             assert_eq!(backend.weight_shape(&q_weight), &[rows, cols]);
             assert_eq!(backend.weight_byte_len(&q_weight), packed.len());
 
-            // Tied handle shares the exact same packed storage.
             let tied_alias = q_weight.clone();
             assert!(q_weight.ptr_eq(&tied_alias));
 
@@ -1834,7 +2047,6 @@ mod tests {
                 .upload_dense_weight(DType::F32, vec![rows, cols], expected_f32_bytes)
                 .unwrap();
 
-            // 1. Quantized embedding lookup matches decoded FP32 bit-for-bit.
             let tokens = [4u32, 0, 2, 4];
             let q_emb = backend.embedding_lookup(&q_weight, &tokens).unwrap();
             let r_emb = backend.embedding_lookup(&ref_weight, &tokens).unwrap();
@@ -1852,7 +2064,6 @@ mod tests {
                 );
             }
 
-            // 2. Quantized matvec (m == 1) and linear(m == 1) match decoded FP32 bit-for-bit.
             let x1_vals: Vec<f32> = (0..cols)
                 .map(|c| ((c as i32 % 19) - 9) as f32 * 0.125)
                 .collect();
@@ -1875,7 +2086,6 @@ mod tests {
                 );
             }
 
-            // 3. Quantized matmul (m == 3) and linear(m == 3) match decoded FP32 bit-for-bit.
             let m = 3usize;
             let xm_vals: Vec<f32> = (0..m * cols)
                 .map(|j| (((j * 7) % 23) as i32 - 11) as f32 * 0.0625)
@@ -1905,17 +2115,14 @@ mod tests {
     fn quantized_weight_validation_and_unsupported_op_rejections() {
         let backend = CpuReferenceBackend::new();
 
-        // Misaligned inner dimension rejected.
         assert!(matches!(
             backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![2, 33], vec![0; 36]),
             Err(BackendError::ShapeMismatch { .. })
         ));
-        // Wrong packed byte length rejected.
         assert!(matches!(
             backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![2, 32], vec![0; 35]),
             Err(BackendError::ShapeMismatch { .. })
         ));
-        // Rank-0 and zero-dim rejected.
         assert!(matches!(
             backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![], vec![]),
             Err(BackendError::ShapeMismatch { .. })
@@ -1924,15 +2131,13 @@ mod tests {
             backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![0, 32], vec![]),
             Err(BackendError::ShapeMismatch { .. })
         ));
-        // Non-finite f16 scale rejected at upload.
         let mut bad_scale = vec![0u8; 18];
-        bad_scale[0..2].copy_from_slice(&0x7e00u16.to_le_bytes()); // NaN
+        bad_scale[0..2].copy_from_slice(&0x7e00u16.to_le_bytes());
         assert!(matches!(
             backend.upload_quantized_weight(BlockEncoding::Q4_0, vec![1, 32], bad_scale),
             Err(BackendError::InvalidArgument { .. })
         ));
 
-        // Quantized 1D weight rejected by rms_norm and linear bias.
         let q1d = backend
             .upload_quantized_weight(
                 BlockEncoding::Q8_0,
@@ -1962,5 +2167,35 @@ mod tests {
                 encoding: WeightEncoding::Block(BlockEncoding::Q8_0),
             })
         ));
+    }
+
+    #[test]
+    fn dispatcher_reports_modes_and_matches_scalar_reference() {
+        let scalar = CpuBackend::scalar();
+        let opt = CpuBackend::new();
+        assert_eq!(scalar.execution_mode(), CpuExecutionMode::ScalarReference);
+        assert_eq!(scalar.active_tier(), SimdTier::Scalar);
+        assert_eq!(opt.execution_mode(), CpuExecutionMode::Auto);
+
+        let s_rep = scalar.kernel_report();
+        assert_eq!(s_rep.dense_matvec_kernel(DType::F16), "scalar-ref");
+        assert_eq!(s_rep.quant_matvec_kernel(BlockEncoding::Q4_K), "scalar-ref");
+        assert_eq!(s_rep.transformed_weight_bytes, 0);
+
+        let o_rep = opt.kernel_report();
+        assert_eq!(o_rep.transformed_weight_bytes, 0);
+        // Verify scalar fallback override works explicitly.
+        let forced_scalar_opt = CpuBackend::with_config(
+            CpuBackendConfig::default()
+                .with_mode(CpuExecutionMode::Optimized)
+                .with_tier_override(SimdTier::Scalar),
+        );
+        assert_eq!(forced_scalar_opt.active_tier(), SimdTier::Scalar);
+        assert_eq!(
+            forced_scalar_opt
+                .kernel_report()
+                .dense_matmul_kernel(DType::F16),
+            "scalar-apack-blocked"
+        );
     }
 }

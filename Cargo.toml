@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "weights", "tensor", "backend", "backend-cpu", "backend-vk",
+    "weights", "tensor", "backend", "cpu-kernels", "backend-cpu", "backend-vk",
     "models", "tokenizer", "kvcache", "scheduler", "sampler", "server",
     "conformance", "engine-format", "cli",
 ]
@@ -16,6 +16,7 @@ publish = false
 aho-corasick = "1"
 engine-backend = { path = "backend" }
 engine-backend-cpu = { path = "backend-cpu" }
+engine-cpu-kernels = { path = "cpu-kernels" }
 engine-format = { path = "engine-format" }
 engine-kvcache = { path = "kvcache" }
 engine-models = { path = "models" }
@@ -38,3 +39,8 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

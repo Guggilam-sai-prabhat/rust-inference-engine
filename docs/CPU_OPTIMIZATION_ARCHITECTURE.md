@@ -1,7 +1,7 @@
 # CPU Optimization Architecture & Runtime 5B–5E Implementation Plan
 
-**Status:** Architecture baseline established by Runtime Milestone 5A profiling  
-**Scope:** Independent Rust CPU backend (`engine-backend-cpu`), hardware-neutral `engine-backend` boundary, and `engine-sampler`  
+**Status:** Runtime 5A baseline and Runtime 5B single-threaded SIMD/cache-blocked kernel optimization complete; Runtime 5C multithreading next  
+**Scope:** Independent Rust CPU backend (`engine-backend-cpu`), approved isolated leaf SIMD crate (`engine-cpu-kernels`), hardware-neutral `engine-backend` boundary, and `engine-sampler`  
 **Non-Goals (preserved unchanged):** RIF 1.1 wire format (`engine-format`), Vulkan execution (`backend-vk`), concurrent serving (`scheduler` / `server`), new quantization formats.
 
 ---
@@ -99,20 +99,20 @@ The workspace currently enforces `#![forbid(unsafe_code)]` across every crate, p
 | **3. Safe SIMD crates (`wide`, `pulp`, `fearless_simd`)** | **Yes** | `wide`: No (compile-time only). `pulp`: Yes (internally uses `unsafe` `#[target_feature]` dispatch) | Limited: `wide` lacks `F16C` and quantized `u8×i8` dot intrinsics; `pulp` exposes raw intrinsics inside safe dispatch tokens | Encapsulated in external crate | **Not preferred as core dependency**: Adds external supply-chain dependency and still cannot express fused `Q4_K`/`Q6_K`/`Q5_0` `VPSHUFB`+`VPMADDUBSW`+`F16C` kernels cleanly without reaching into `std::arch`. |
 | **4. Isolated `std::arch` intrinsics (`x86_64` / `aarch64`)** | **Yes** (100% stdlib, zero extra crates) | **Yes** (via `CpuCapabilities::detect()` + `#[target_feature(enable = "...")]`) | **Full**: `F16C`, `AVX2`, `FMA`, `VPSHUFB`, `VPMADDUBSW`, `VPMADDWD`, `AVX-512 VNNI`, `NEON`, `SDOT` | **Yes**, strictly localized to audited leaf SIMD functions | **Recommended for Runtime 5D–5E** with a strict, auditable safety boundary. |
 
-### 3.1 Proposed Safety Boundary Architecture (for Runtime 5D Approval)
+### 3.1 Approved Safety Boundary Architecture (`engine-cpu-kernels`, Implemented in Runtime 5B)
 
-To adopt `std::arch` intrinsics without weakening workspace-wide memory safety:
+Approved and implemented in Runtime Milestone 5B to enable runtime-dispatched `std::arch` SIMD intrinsics without weakening workspace-wide memory safety:
 
-1. **Preserve `#![forbid(unsafe_code)]` everywhere outside leaf SIMD kernels**:
-   - `engine-tensor`, `engine-format`, `engine-weights`, `engine-kvcache`, `engine-backend`, `engine-models`, `engine-tokenizer`, `engine-sampler`, `engine-cli`, `engine-conformance`, AND all orchestration, KV cache, memory budgeting, thread-pool API, and scalar reference code remain strictly `#![forbid(unsafe_code)]`.
-2. **Isolate intrinsics in a dedicated leaf crate `cpu-kernels` (or `backend-cpu/src/simd/`)**:
-   - Prefer a dedicated internal leaf crate (`cpu-kernels/`, no external dependencies, `#![deny(unsafe_code)]` at crate root with `#[allow(unsafe_code)]` ONLY on audited `#[target_feature]` functions) so `engine-backend-cpu` itself can retain `#![forbid(unsafe_code)]` or restrict `unsafe` to a single audited module!
-3. **Mandatory safety invariants for every `unsafe` kernel function**:
-   - **Feature token gating**: Every SIMD entry point requires a zero-sized capability proof token (`Avx2FmaF16cToken`) constructible *only* from `CpuCapabilities::detect()` after verifying all required `is_x86_feature_detected!` / `is_aarch64_feature_detected!` flags.
-   - **Pre-validated bounds**: Caller checks all slice lengths (`w.len() == rows * row_bytes`, `x.len() == k`, `out.len() == rows`, `k % block_elements == 0`) in safe Rust *before* invoking the SIMD kernel.
-   - **Unaligned loads by default**: Always use `_mm256_loadu_ps` / `_mm256_loadu_si256` (zero penalty on modern x86_64 when aligned, eliminates UB from unaligned packed weight offsets like 18-byte `Q4_0` or 22-byte `Q5_0` blocks).
-   - **Zero `transmute` or lifetime fabrication**: Operate strictly via `.as_ptr()` / `.as_mut_ptr()` within bounds-checked loop ranges, with mandatory `// SAFETY:` comments enforced by workspace `clippy::undocumented_unsafe_blocks = "deny"` and `unsafe_op_in_unsafe_fn = "deny"`.
-   - **Mandatory differential oracle**: Every SIMD kernel is tested against the `#![forbid(unsafe_code)]` scalar reference across deterministic edge cases (subnormals, negative scales, boundary lengths) and randomized fuzz inputs in CI.
+1. **Preserve `#![forbid(unsafe_code)]` across all 14 existing workspace crates**:
+   - `engine-backend-cpu`, `engine-tensor`, `engine-format`, `engine-weights`, `engine-kvcache`, `engine-backend`, `engine-models`, `engine-tokenizer`, `engine-sampler`, `engine-cli`, `engine-conformance`, `engine-backend-vk`, `engine-scheduler`, and `engine-server` all retain `#![forbid(unsafe_code)]`.
+2. **Isolate intrinsics in the dedicated zero-dependency leaf crate `cpu-kernels/` (`engine-cpu-kernels`)**:
+   - Enforces `#![deny(unsafe_code)]` at crate root, inherits workspace lints `unsafe_op_in_unsafe_fn = "deny"` and `clippy::undocumented_unsafe_blocks = "deny"`, and permits `#[allow(unsafe_code)]` exclusively on audited `#[target_feature]` leaf functions (`x86_64` `avx2,fma,f16c` / `avx2,fma` and `aarch64` `neon`) and their single-line dispatch calls.
+3. **Mandatory safety invariants enforced on every leaf SIMD kernel**:
+   - **Capability proof token gating**: Every SIMD entry point is a safe Rust function requiring a zero-sized capability proof token (`Avx2FmaF16cToken`, `Avx2FmaToken`, `NeonToken`) constructible *only* via `std::arch::is_*_feature_detected!`.
+   - **Pre-validated bounds**: Safe wrappers assert exact slice lengths (`w.len() == n * row_bytes`, `x.len() == m * k`, `out.len() == m * n`, `k % block_elements == 0`) before entering any `unsafe` block.
+   - **Unaligned loads by default**: Always use `_mm256_loadu_ps` / `_mm256_loadu_si256` / `_mm_loadu_si128` / `vld1q_f32` (eliminating UB on unaligned packed block strides such as 22-byte `Q5_0` or 144-byte `Q4_K` blocks).
+   - **Zero `transmute` or lifetime fabrication**: All memory accesses use bounds-checked `.as_ptr()` / `.as_mut_ptr()` offsets with mandatory `// SAFETY:` documentation.
+   - **Mandatory differential oracle**: Verified against the `#![forbid(unsafe_code)]` `CpuReferenceBackend` scalar oracle across all 10 block encodings, all 3 dense dtypes, vector/tile boundaries, Llama & Dhir models, and all 5 qualified SmolLM2 checkpoints (`max_abs <= 6.96e-5`, `cos = 1.000000000`, `16/16` greedy match).
 
 ---
 
@@ -281,59 +281,51 @@ To ensure correctness never regresses during optimization:
 
 ---
 
-## 10. Prioritized Implementation Plan (Runtime 5B–5E)
+## 10. Prioritized Implementation Plan & Progress (Runtime 5B–5E)
 
 ```mermaid
 flowchart LR
-    M5A["5A: Profiling & Arch<br/>(Complete)"] --> M5B["5B: Safe Structural Opts<br/>(Cache Blocking, Reuse, Sampler, LTO)"]
-    M5B --> M5C["5C: Worker Thread Pool<br/>(Physical-Core Parallelism)"]
-    M5C --> M5D["5D: Audited SIMD Kernels<br/>(AVX2+FMA+F16C, Tier-1 Quants)"]
-    M5D --> M5E["5E: FastIntDot, Head-Major KV<br/>& All-Encoding Qualification"]
+    M5A["5A: Profiling & Arch<br/>(Complete)"] --> M5B["5B: 1T Dispatch, Dense &<br/>Tier-1 Quant SIMD (Complete)"]
+    M5B --> M5C["5C: Worker Thread Pool,<br/>Sampler & Buffer Pool"]
+    M5C --> M5D["5D: SIMD Attention, Elementwise<br/>& Head-Major KV Cache"]
+    M5D --> M5E["5E: Optional FastIntDotSimd &<br/>Tier-2/3 Encoding Qualification"]
 ```
 
-### Runtime 5B — Safe Structural Optimizations (Zero `unsafe`, `#![forbid(unsafe_code)]`)
-- **Scope**:
-  1. Workspace `[profile.release]` (`lto = "thin"`, `codegen-units = 1`).
-  2. Blocked `MC × KC × NC` `matmul` with packed activation panel `A_pack` for **both dense (`F32`/`F16`/`BF16`) and quantized (`Q4_0`–`Q6_K`)** prefill (fixes 34× F16 weight re-streaming and `K=2048/8192` L1d conflict aliasing).
-  3. 4-row unrolled scalar `matvec` with 4 independent accumulators (breaks 4-cycle FADD stall chain even in portable scalar code!).
-  4. Zero-copy `reshape` (`Arc<[f32]>`), reusable `CpuBufferPool` scratch workspace, and cached RoPE `inv_freq` + `(cos, sin)` tables.
-  5. `O(V)` stochastic `Sampler::sample` (`select_nth_unstable_by` + zero-`HashSet` repetition penalty).
-- **Expected Impact (1T, no SIMD yet)**:
-  - `SmolLM2-135M F16` prefill: `4.6 tok/s → ~15–25 tok/s` (`3×–5×`).
-  - `SmolLM2-1.7B Q4_K_M` prefill: `0.51 tok/s → ~1.5–2.5 tok/s` (`3×–5×`).
-  - Steady-state decode heap allocations: `628–784/tok → 0/tok`.
-  - Stochastic sampling latency: `6.2–9.4 ms/tok → < 0.15 ms/tok`.
-- **Exit Criteria**: Bit-for-bit (`0.0`) or `<= 1e-5` logit parity vs 5A scalar reference across all 5 models; 100% workspace tests pass under `#![forbid(unsafe_code)]`.
+### Runtime 5B — Single-Threaded Dispatch, Dense & Tier-1 Quantized SIMD (**Complete**)
+- **Delivered**:
+  1. Approved isolated leaf crate `cpu-kernels/` (`engine-cpu-kernels`, `AVX2 + FMA + F16C`, `AVX2 + FMA`, `AArch64 NEON`), preserving `#![forbid(unsafe_code)]` across all 14 existing crates.
+  2. Encoding- and operation-aware `CpuKernelDispatcher` + `CpuBackend` (`Auto`, `ScalarReference`, `Optimized`, explicit tier override, `CpuKernelReport`) with permanent `CpuReferenceBackend` scalar oracle.
+  3. Dense `F32` / `F16` / `BF16` `NR = 4` `matvec` and conflict-free `A_pack` (`MC = 64, KC = 256, NC = 64`, `kc_stride = 264`, `MR = 6, NR = 2`) blocked `matmul` — eliminating 34× F16 weight re-streaming.
+  4. Prioritized quantized `ExactFp32Simd` kernels (`Q8_0`, `Q5_0`, `Q4_K`, `Q6_K`) with fused `NR = 4` `matvec`, branchless `Q5_0` bit unpacking, `Q4_K` algebraic scale/min factoring, `Q6_K` 256-bit plane unpacking, and conflict-free `A_pack` `matmul` across all 10 encodings (with `0 B` transformed weights and `35.1 KiB` peak temp buffer).
+  5. Workspace thin LTO (`lto = "thin"`, `codegen-units = 1`), zero-copy `Arc<[f32]>` `reshape`, and cached RoPE `inv_freq`.
+- **Measured Single-Threaded Impact (i5-10300H, see [Runtime 5B Report](../validation/runtime-5b/report.md))**:
+  - `SmolLM2-135M F16`: prefill `4.63 → 144.97 tok/s` (**31.3×**), decode `3.75 → 31.06 tok/s` (**8.3×**, **+26% faster than `llama.cpp` 1T**, `8.36 GB/s` = 90% of 1T DRAM roof).
+  - `SmolLM2-135M Q8_0`: prefill `15.29 → 150.12 tok/s` (**9.8×**), decode `5.37 → 42.23 tok/s` (**7.9×**).
+  - `SmolLM2-135M Q4_K_M`: prefill `10.75 → 145.92 tok/s` (**13.6×**, **+37% faster than `llama.cpp` 1T**), decode `4.75 → 29.91 tok/s` (**6.3×**).
+  - `SmolLM2-135M Q6_K`: prefill `12.32 → 151.83 tok/s` (**12.3×**, **+6% faster than `llama.cpp` 1T**), decode `4.39 → 41.59 tok/s` (**9.5×**).
+  - `SmolLM2-1.7B Q4_K_M`: prefill `0.51 → 10.01 tok/s` (**19.8×**, TTFT `67.3s → 3.40s`), decode `0.33 → 2.73 tok/s` (**8.3×**).
+  - Real-model numerical accuracy: `max_abs <= 6.96e-5`, `cos = 1.000000000`, `16/16` exact greedy match across all 5 models, `< 0.1%` RSS delta.
 
-### Runtime 5C — Reusable Worker Thread Pool & Parallel Execution (`#![forbid(unsafe_code)]`)
-- **Scope**:
-  1. Implement `CpuThreadPool` (persistent workers, caller-as-worker-0, padded `AtomicU64` spin-park barrier, separate `decode_threads` = physical cores vs `prefill_threads`).
-  2. Parallelize `matvec`, `matmul`, `vocab_output_projection`, and `cached_causal_gqa` with cache-line-aligned partitions and minimum-work thresholds.
-  3. Benchmark 1T, 2T, 4T, 8T scaling on all 5 qualified models and verify **bit-identical** output between `1T` and `NT`.
+### Runtime 5C — Reusable Worker Thread Pool, `O(V)` Sampler & Activation Buffer Pool (Next)
+- **Scope (informed by post-5B bottleneck profile)**:
+  1. Implement `CpuThreadPool` (`#![forbid(unsafe_code)]`, persistent workers, caller-as-worker-0, padded `AtomicU64` spin-park barrier, physical-core default `decode_threads = 4` vs configurable `prefill_threads`).
+  2. Parallelize `matvec`, `matmul`, `vocab_output_projection`, and `cached_causal_gqa` along independent output rows/heads/tiles (guaranteeing **bit-identical** `1T` vs `NT` results).
+  3. Implement `O(V)` `Sampler::sample` (`select_nth_unstable_by` + zero-`HashSet` repetition penalty — eliminates the `3.79 ms/tok` stochastic sampling bottleneck now taking ~11% of 135M decode).
+  4. Implement bounded reusable `CpuBufferPool` to eliminate the remaining ~604 heap allocations/tok before multithreaded contention.
 - **Expected Impact (4T on i5-10300H)**:
-  - Prefill: `~2.8×–3.5×` speedup over 5B 1T.
-  - Decode: `~2.2×–3.2×` speedup over 5B 1T (still compute-bound prior to SIMD, so scales nearly linearly with 4 physical cores!).
+  - Prefill: `~2.6×–3.4×` over 5B 1T (`~380–480 tok/s` on 135M; `~28–34 tok/s` on 1.7B).
+  - Decode: `~2.5×–3.3×` on compute-bound quantized decode (`~75–95 tok/s` on 135M Q4_K_M/Q6_K/Q8_0; `~8.5–10 tok/s` on 1.7B Q4_K_M; `~45–48 tok/s` on 135M F16 = DRAM ceiling).
 
-### Runtime 5D — Audited SIMD Kernels (`ExactFp32Simd`: AVX2 + FMA + F16C & AArch64 NEON)
+### Runtime 5D — SIMD Attention, Elementwise Kernels & Head-Major KV Cache
 - **Scope**:
-  1. Establish audited leaf `cpu-kernels` safety boundary (`Avx2FmaF16cToken`, `#[target_feature]`, zero external crates, `#![forbid(unsafe_code)]` preserved in all other crates).
-  2. Implement `AVX2 + FMA + F16C` fused `ExactFp32Simd` kernels for **Tier-1 formats**: `F16`, `BF16`, `F32`, `Q4_K`, `Q8_0`, `Q6_K`, `Q5_0` (both `NR = 4` `matvec` and `MR × NR` `matmul` micro-kernels).
-  3. Implement `AVX2 + FMA` vectorized `rms_norm`, `rope_split_half`, `swiglu` (fast poly `exp`), `add`, and `cached_causal_gqa` (`QK^T` dot + `PV` axpy + vectorized softmax).
-  4. Implement portable `AArch64 NEON` equivalents for core dense & Tier-1 quantized kernels (CI-verified or cross-checked).
-- **Expected Impact (on i5-10300H)**:
-  - **1T Decode**: `SmolLM2-135M Q8_0 / Q4_K_M / Q6_K` from `4.4–5.4 tok/s → ~25–38 tok/s`; `1.7B Q4_K_M` from `0.33 tok/s → ~4.0–5.5 tok/s` (`~12×–16×` over 5A!).
-  - **4T Decode**: `SmolLM2-135M Q4_K_M` → `~65–85 tok/s`, `1.7B Q4_K_M` → `~9–11.5 tok/s` (**70%–85% of the 13.9 GB/s DRAM roof!**).
-  - **4T Prefill**: `SmolLM2-135M` → `~180–300 tok/s`, `1.7B Q4_K_M` → `~25–40 tok/s` (`~50×–80×` over 5A!).
+  1. Address the post-5B `ctx = 128` attention bottleneck (`18.0%–18.7%` of prefill, `9.0%–9.5%` of decode) with head-major private `CpuKvCache` `[kv_heads, capacity, head_dim]`, AVX2 `QK^T` dot + `PV` axpy, vectorized softmax, and Flash-style tiled online softmax for long contexts (`ctx = 512..4096`).
+  2. Add AVX2 `swiglu` (currently `4.1%–4.5%` of 135M prefill), `rms_norm`, `rope_split_half` `(cos, sin)` caching, and `add`.
 
-### Runtime 5E — `FastIntDotSimd`, Tier-2/3 Encodings, Head-Major KV & Long-Context Qualification
+### Runtime 5E — Optional `FastIntDotSimd` & All-Encoding Qualification
 - **Scope**:
-  1. Complete SIMD kernels for Tier-2/3 encodings (`Q4_0`, `Q4_1`, `Q5_1`, `Q5_K`, `Q2_K`, `Q3_K`) so all 10 RIF 1.1 encodings are SIMD-accelerated.
-  2. Implement optional `FastIntDotSimd` (`Q8_0` / `Q8_K` activation quantization + `VPMADDUBSW`/`VPMADDWD` on AVX2, `VPDPBUSD` on AVX-512 VNNI, `SDOT` on AArch64).
-  3. Switch `CpuKvCache` private layout to head-major `[kv_heads, capacity, head_dim]` + Flash-style tiled online softmax for long-context prefill (`ctx = 512..4096`).
-  4. Full Runtime 5 qualification report comparing `ScalarReference`, `ExactFp32Simd`, `FastIntDotSimd`, and upstream `llama.cpp` across all 5 models and context lengths `32`, `128`, `512`, `2048`.
-- **Expected Impact**:
-  - **4T Decode**: Parity with `llama.cpp` (`~80–95 tok/s` on `135M Q4_K_M`, `~11.5–12.5 tok/s` on `1.7B Q4_K_M` = **85%–92% of empirical DRAM bandwidth ceiling**, with **~75–948 MiB lower RSS** than `llama.cpp`!).
-  - **4T Prefill**: Within `~1.0×–1.3×` of `llama.cpp` across all five models.
+  1. Complete SIMD `matvec` kernels for Tier-2/3 encodings (`Q4_0`, `Q4_1`, `Q5_1`, `Q5_K`, `Q2_K`, `Q3_K`) so all 10 RIF 1.1 encodings are SIMD-accelerated for both `matvec` and `matmul`.
+  2. Implement opt-in `FastIntDotSimd` (`Q8_0` / `Q8_K` activation quantization + `VPMADDUBSW`/`VPMADDWD` on AVX2, `VPDPBUSD` on AVX-512 VNNI, `SDOT` on AArch64) behind an explicit `--cpu-mode int-dot` flag, closing the final compute gap on 4-bit/5-bit decode while keeping `ExactFp32Simd` and `ScalarReference` permanently available.
+  3. Full Runtime 5 qualification report across `ScalarReference`, `ExactFp32Simd`, `FastIntDotSimd`, and upstream `llama.cpp` across all 5 models and context lengths `32`, `128`, `512`, `2048`.
 
 ---
 

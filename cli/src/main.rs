@@ -1,7 +1,7 @@
 //! Native CLI for RIF 1.1 inspection, validation, conversion, and text generation.
 #![forbid(unsafe_code)]
 
-use engine_backend_cpu::{CpuReferenceBackend, CpuReferenceConfig};
+use engine_backend_cpu::{CpuBackend, CpuBackendConfig, CpuExecutionMode, CpuReferenceConfig};
 use engine_format::{checkpoint, RifReader, CHAT_TEMPLATES, GENERATION_DEFAULTS, TOKENIZER};
 use engine_models::{
     generate_streaming, DecoderModel, GenerationConfig, GenerationExecutionMode, PromptInput,
@@ -22,6 +22,7 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
        engine generate --model <RIF> --prompt <TEXT> [--system <TEXT>] [--chat]
                        [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]
                        [--max-weight-bytes <N>] [--max-kv-cache-bytes <N>] [--uncached]
+                       [--cpu-mode <auto|scalar|optimized>]
                        [--temperature <F>] [--top-k <N>] [--top-p <F>]
                        [--repetition-penalty <F>] [--seed <U64>] [--stop <TEXT>]...
                        [--ignore-eos] [--show-special-tokens] [--no-stream]
@@ -37,6 +38,7 @@ struct GenerateOptions {
     max_weight_bytes: u64,
     max_kv_cache_bytes: u64,
     uncached: bool,
+    cpu_mode: CpuExecutionMode,
     temperature: f32,
     top_k: Option<usize>,
     top_p: f32,
@@ -61,6 +63,7 @@ impl Default for GenerateOptions {
             max_weight_bytes: cpu_defaults.max_weight_bytes,
             max_kv_cache_bytes: cpu_defaults.max_kv_cache_bytes,
             uncached: false,
+            cpu_mode: CpuExecutionMode::Auto,
             temperature: 0.0,
             top_k: None,
             top_p: 1.0,
@@ -105,6 +108,7 @@ fn parse() -> Result<Option<Arguments>, String> {
     let mut max_ctx_set = false;
     let mut max_weight_set = false;
     let mut max_kv_cache_set = false;
+    let mut cpu_mode_set = false;
     let mut temp_set = false;
     let mut top_k_set = false;
     let mut top_p_set = false;
@@ -167,6 +171,7 @@ fn parse() -> Result<Option<Arguments>, String> {
                 | "--max-context"
                 | "--max-weight-bytes"
                 | "--max-kv-cache-bytes"
+                | "--cpu-mode"
                 | "--temperature"
                 | "--top-k"
                 | "--top-p"
@@ -242,6 +247,11 @@ fn parse() -> Result<Option<Arguments>, String> {
                     .filter(|&n| n > 0)
                     .ok_or("--max-kv-cache-bytes requires a positive byte count (u64)")?;
                 max_kv_cache_set = true;
+            }
+            "--cpu-mode" if !cpu_mode_set => {
+                gen.cpu_mode = CpuExecutionMode::parse_str(utf8()?)
+                    .ok_or("--cpu-mode requires one of: auto, scalar, optimized")?;
+                cpu_mode_set = true;
             }
             "--temperature" if !temp_set => {
                 let t = utf8()?
@@ -496,13 +506,15 @@ fn run_generate(
     let tok_prep_s = t_tok.elapsed().as_secs_f64();
 
     let t_weights = Instant::now();
-    let backend = CpuReferenceBackend::with_config(CpuReferenceConfig {
+    let backend = CpuBackend::with_config(CpuBackendConfig {
         max_weight_bytes: gen.max_weight_bytes,
         max_context_len: gen
             .max_context
             .unwrap_or(CpuReferenceConfig::default().max_context_len)
             .max(CpuReferenceConfig::default().max_context_len),
         max_kv_cache_bytes: gen.max_kv_cache_bytes,
+        execution_mode: gen.cpu_mode,
+        tier_override: None,
     });
     let model = DecoderModel::load_from_reader(reader, backend)?;
     let weight_prep_s = t_weights.elapsed().as_secs_f64();
@@ -584,6 +596,18 @@ fn run_generate(
         GenerationExecutionMode::UncachedReference => "uncached",
     };
     let mut stderr = io::stderr().lock();
+    let krep = model.backend().kernel_report();
+    writeln!(
+        stderr,
+        "[engine] cpu: arch={} mode={} tier={} best_hw_tier={} features=[{}] transformed_weight_bytes={} peak_temp_buffer_bytes={}",
+        krep.capabilities.arch,
+        krep.execution_mode,
+        krep.active_tier,
+        krep.capabilities.best_hardware_tier,
+        krep.capabilities.runtime_feature_names().join(","),
+        krep.transformed_weight_bytes,
+        krep.peak_temp_buffer_bytes,
+    )?;
     writeln!(
         stderr,
         "[engine] mode={mode_label} profile={:?} tokenizer={:?} prompt_tokens={} generated_tokens={} max_context={} stop={:?}",

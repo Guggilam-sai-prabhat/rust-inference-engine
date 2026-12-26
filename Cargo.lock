@@ -94,6 +94,7 @@ name = "engine-backend-cpu"
 version = "0.1.0"
 dependencies = [
  "engine-backend",
+ "engine-cpu-kernels",
  "engine-kvcache",
  "engine-tensor",
 ]
@@ -133,6 +134,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "engine-cpu-kernels"
+version = "0.1.0"
 
 [[package]]
 name = "engine-format"

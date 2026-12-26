@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 engine-backend.workspace = true
+engine-cpu-kernels.workspace = true
 engine-kvcache.workspace = true
 engine-tensor.workspace = true
 

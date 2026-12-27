@@ -115,6 +115,8 @@ pub enum BackendError {
     TokenOutOfBounds { token_id: u32, vocab_size: usize },
     #[error("backend resource limit exceeded: {0}")]
     ResourceLimit(String),
+    #[error("{op}: execution error: {message}")]
+    Execution { op: &'static str, message: String },
     #[error(transparent)]
     KvCache(#[from] KvCacheError),
 }

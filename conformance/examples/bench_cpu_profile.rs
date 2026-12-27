@@ -1,23 +1,30 @@
-//! Runtime Milestones 5A & 5B reproducible CPU profiling & benchmark harness.
+//! Runtime Milestones 5A, 5B & 5C reproducible CPU profiling & benchmark harness.
 //!
 //! Subcommands:
 //!   bench_cpu_profile hardware [--cpu-mode <auto|scalar|optimized>] [--json]
-//!   bench_cpu_profile micro [--cpu-mode <auto|scalar|optimized>] [--json]
+//!   bench_cpu_profile micro [--cpu-mode <auto|scalar|optimized>] [--threads <auto|N>] [--json]
+//!   bench_cpu_profile threading [--json]
 //!   bench_cpu_profile e2e --model <RIF> [--prompt <TEXT> | --prompt-len <N>]
 //!                         [--gen-tokens <N>] [--max-context <N>]
 //!                         [--cpu-mode <auto|scalar|optimized>]
+//!                         [--threads <auto|N>] [--threads-prefill <N>] [--threads-decode <N>]
 //!                         [--profile <off|operator|block-decode>]
 //!                         [--sampling <greedy|stochastic>]
 //!                         [--snapshot-dir <DIR>] [--json]
+//!   bench_cpu_profile verify --model <RIF> [--prompt <TEXT> | --prompt-len <N>]
+//!                            [--gen-tokens <N>] [--max-context <N>]
+//!                            [--threads <auto|N>] [--snapshot-dir <DIR>] [--json]
 //!   bench_cpu_profile overhead --model <RIF> [--prompt-len <N>] [--gen-tokens <N>]
 //!                              [--cpu-mode <auto|scalar|optimized>]
-//!                              [--iters <N>] [--snapshot-dir <DIR>] [--json]
+//!                              [--threads <auto|N>] [--iters <N>]
+//!                              [--snapshot-dir <DIR>] [--json]
 #![forbid(unsafe_code)]
 
 use engine_backend::{Backend, BlockEncoding, KvCache, KvCacheConfig};
 use engine_backend_cpu::{
     CpuBackend, CpuBackendConfig, CpuCapabilities, CpuExecutionMode, CpuKernelReport,
-    CpuProfileSnapshot, CpuProfiler, CpuTensor, ProfileOp, ProfilingMode,
+    CpuProfileSnapshot, CpuProfiler, CpuTensor, CpuThreadPool, ProfileOp, ProfilingMode,
+    ThreadCount,
 };
 use engine_format::{Limits, RifReader};
 use engine_models::DecoderModel;
@@ -41,6 +48,9 @@ const BENCH_SEED_TEXT: &str = "Gravity is a fundamental force of nature that gov
 struct HardwareReport {
     arch: String,
     logical_threads: usize,
+    physical_cores: usize,
+    physical_cores_exact: bool,
+    recommended_default_threads: usize,
     best_hardware_tier: String,
     compiled_baseline_tier: String,
     active_tier: String,
@@ -85,6 +95,14 @@ struct OpMicro {
 struct KernelSelectionJson {
     execution_mode: String,
     arch: String,
+    logical_threads: usize,
+    physical_cores: usize,
+    physical_cores_exact: bool,
+    configured_threads: String,
+    worker_count: usize,
+    background_threads: usize,
+    decode_threads: usize,
+    prefill_threads: usize,
     best_hardware_tier: String,
     compiled_baseline_tier: String,
     active_tier: String,
@@ -96,6 +114,11 @@ struct KernelSelectionJson {
     quant_matmul: BTreeMap<String, String>,
     transformed_weight_bytes: u64,
     peak_temp_buffer_bytes: u64,
+    peak_worker_scratch_bytes: u64,
+    buffer_pool_retained_bytes: u64,
+    buffer_pool_peak_bytes: u64,
+    parallel_dispatches: u64,
+    serial_executions: u64,
 }
 
 impl From<&CpuKernelReport> for KernelSelectionJson {
@@ -103,6 +126,14 @@ impl From<&CpuKernelReport> for KernelSelectionJson {
         Self {
             execution_mode: r.execution_mode.as_str().into(),
             arch: r.capabilities.arch.as_str().into(),
+            logical_threads: r.capabilities.logical_threads,
+            physical_cores: r.capabilities.physical_cores,
+            physical_cores_exact: r.capabilities.physical_cores_exact,
+            configured_threads: r.configured_threads.to_string(),
+            worker_count: r.worker_count,
+            background_threads: r.background_threads,
+            decode_threads: r.decode_threads,
+            prefill_threads: r.prefill_threads,
             best_hardware_tier: r.capabilities.best_hardware_tier.as_str().into(),
             compiled_baseline_tier: r.capabilities.compiled_baseline_tier.as_str().into(),
             active_tier: r.active_tier.as_str().into(),
@@ -140,8 +171,46 @@ impl From<&CpuKernelReport> for KernelSelectionJson {
                 .collect(),
             transformed_weight_bytes: r.transformed_weight_bytes,
             peak_temp_buffer_bytes: r.peak_temp_buffer_bytes,
+            peak_worker_scratch_bytes: r.peak_worker_scratch_bytes,
+            buffer_pool_retained_bytes: r.buffer_pool_retained_bytes,
+            buffer_pool_peak_bytes: r.buffer_pool_peak_bytes,
+            parallel_dispatches: r.parallel_dispatches,
+            serial_executions: r.serial_executions,
         }
     }
+}
+
+#[derive(Serialize)]
+struct DispatchOverheadRow {
+    threads: usize,
+    iters: usize,
+    us_per_dispatch: f64,
+}
+
+#[derive(Serialize)]
+struct ParallelOpScalingRow {
+    op: String,
+    shape: String,
+    encoding: String,
+    threads: usize,
+    us_per_call: f64,
+    speedup_vs_1t: f64,
+    efficiency_pct: f64,
+    gflops_or_melem_s: f64,
+    effective_gb_s: f64,
+    peak_worker_scratch_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct ThreadingReport {
+    arch: String,
+    logical_threads: usize,
+    physical_cores: usize,
+    physical_cores_exact: bool,
+    recommended_default_threads: usize,
+    active_tier: String,
+    dispatch_overhead: Vec<DispatchOverheadRow>,
+    operator_scaling: Vec<ParallelOpScalingRow>,
 }
 
 #[derive(Serialize)]
@@ -227,11 +296,25 @@ struct E2eReport {
     decode_effective_weight_gb_s: f64,
     transformed_weight_bytes: u64,
     peak_temp_buffer_bytes: u64,
+    peak_worker_scratch_bytes: u64,
+    buffer_pool_peak_bytes: u64,
+    worker_count: usize,
+    decode_threads: usize,
+    prefill_threads: usize,
+    parallel_dispatches: u64,
+    serial_executions: u64,
+    prefill_sync_overhead_ms: f64,
+    decode_sync_overhead_ms: f64,
     sample_total_ms: f64,
     sample_calls: usize,
     detokenize_total_ms: f64,
     detokenize_calls: usize,
     total_gen_s: f64,
+    warmup_runs: usize,
+    reps: usize,
+    total_inference_wall_s: f64,
+    rep_prefill_tok_per_s: Vec<f64>,
+    rep_decode_tok_per_s: Vec<f64>,
     kv_seq_len: usize,
     kv_capacity_tokens: usize,
     kv_utilized_bytes: u64,
@@ -244,6 +327,7 @@ struct E2eReport {
 struct VerifyReport {
     model_path: String,
     active_tier: String,
+    threads: usize,
     prompt_len: usize,
     gen_tokens: usize,
     prefill_max_abs_err: f64,
@@ -253,9 +337,15 @@ struct VerifyReport {
     prefill_top5_set_match: bool,
     decode_step1_max_abs_err: f64,
     decode_step1_cosine_sim: f64,
+    bit_exact_vs_1t_prefill: bool,
+    bit_exact_vs_1t_decode1: bool,
+    max_abs_vs_1t_prefill: f64,
+    max_abs_vs_1t_decode1: f64,
     greedy_tokens_matched: usize,
     greedy_tokens_total: usize,
+    greedy_tokens_matched_vs_1t: usize,
     scalar_token_ids: Vec<u32>,
+    opt_1t_token_ids: Vec<u32>,
     optimized_token_ids: Vec<u32>,
 }
 
@@ -555,6 +645,9 @@ fn run_hardware(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let report = HardwareReport {
         arch: caps.arch.as_str().into(),
         logical_threads: caps.logical_threads,
+        physical_cores: caps.physical_cores,
+        physical_cores_exact: caps.physical_cores_exact,
+        recommended_default_threads: caps.recommended_default_threads(),
         best_hardware_tier: caps.best_hardware_tier.as_str().into(),
         compiled_baseline_tier: caps.compiled_baseline_tier.as_str().into(),
         active_tier: caps.active_tier.as_str().into(),
@@ -614,7 +707,11 @@ fn run_hardware(json: bool) -> Result<(), Box<dyn std::error::Error>> {
 // Subcommand 2: Operator microbenchmarks
 // ============================================================================
 
-fn run_micro(cpu_mode: CpuExecutionMode, json: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn run_micro(
+    cpu_mode: CpuExecutionMode,
+    threads: ThreadCount,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut block_decode = Vec::new();
     let mut buf = [0.0f32; 256];
     for enc in BlockEncoding::ALL {
@@ -645,7 +742,11 @@ fn run_micro(cpu_mode: CpuExecutionMode, json: bool) -> Result<(), Box<dyn std::
         });
     }
 
-    let backend = CpuBackend::with_config(CpuBackendConfig::default().with_mode(cpu_mode));
+    let backend = CpuBackend::try_with_config(
+        CpuBackendConfig::default()
+            .with_mode(cpu_mode)
+            .with_thread_count(threads),
+    )?;
     let mut operators = Vec::new();
 
     // 1. Matvec & Matmul on representative SmolLM2-135M (FFN [1536, 576] / down [576, 1536]) & 1.7B ([2048, 2048])
@@ -932,11 +1033,15 @@ fn run_micro(cpu_mode: CpuExecutionMode, json: bool) -> Result<(), Box<dyn std::
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "=== CPU Kernel Selection: mode={} active_tier={} (best_hw={}) peak_temp={} B ===",
+            "=== CPU Kernel Selection: mode={} active_tier={} (best_hw={}) workers={} (phys={}/log={}) peak_temp={} B worker_scratch={} B ===",
             report.kernel_selection.execution_mode,
             report.kernel_selection.active_tier,
             report.kernel_selection.best_hardware_tier,
-            report.kernel_selection.peak_temp_buffer_bytes
+            report.kernel_selection.worker_count,
+            report.kernel_selection.physical_cores,
+            report.kernel_selection.logical_threads,
+            report.kernel_selection.peak_temp_buffer_bytes,
+            report.kernel_selection.peak_worker_scratch_bytes,
         );
         println!("=== Pure Block Decoding Microbenchmark (4M elements, 1T scalar) ===");
         println!(
@@ -964,6 +1069,231 @@ fn run_micro(cpu_mode: CpuExecutionMode, json: bool) -> Result<(), Box<dyn std::
             println!(
                 "{:<20} {:<32} {:<6} {:>10.1} {:>12.2} {:>10.2}",
                 o.op, o.shape, o.encoding, o.us_per_call, o.gflops_or_melem_s, o.effective_gb_s
+            );
+        }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// Subcommand 2b: Thread-pool scheduling overhead & parallel matrix scaling
+// ============================================================================
+
+fn run_threading(json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let caps = CpuCapabilities::detect();
+    let thread_counts = [1usize, 2, 4, 8];
+    let mut dispatch_overhead = Vec::new();
+    for &t in &thread_counts {
+        let pool = CpuThreadPool::try_new(t)?;
+        let iters = 2000usize;
+        let us = pool.benchmark_dispatch_noop(t, iters)?;
+        dispatch_overhead.push(DispatchOverheadRow {
+            threads: t,
+            iters,
+            us_per_dispatch: us,
+        });
+    }
+
+    let n = 1536usize;
+    let k = 1536usize;
+    let x1 = CpuTensor::from_vec(
+        vec![1, k],
+        (0..k).map(|i| ((i % 29) as f32 - 14.0) * 0.05).collect(),
+    )?;
+    let x32 = CpuTensor::from_vec(
+        vec![32, k],
+        (0..32 * k)
+            .map(|i| ((i % 29) as f32 - 14.0) * 0.05)
+            .collect(),
+    )?;
+    let vocab_n = 49_152usize;
+    let vocab_k = 576usize;
+    let xv = CpuTensor::from_vec(
+        vec![1, vocab_k],
+        (0..vocab_k)
+            .map(|i| ((i % 29) as f32 - 14.0) * 0.05)
+            .collect(),
+    )?;
+
+    let f16_raw = make_dense(DType::F16, n * k);
+    let q8_raw = make_packed(BlockEncoding::Q8_0, (n * k) / 32);
+    let q5_raw = make_packed(BlockEncoding::Q5_0, (n * k) / 32);
+    let q4k_raw = make_packed(BlockEncoding::Q4_K, (n * k) / 256);
+    let q6k_raw = make_packed(BlockEncoding::Q6_K, (n * k) / 256);
+    let vf16_raw = make_dense(DType::F16, vocab_n * vocab_k);
+    let vq8_raw = make_packed(BlockEncoding::Q8_0, (vocab_n * vocab_k) / 32);
+
+    let mut baselines: BTreeMap<(String, String), f64> = BTreeMap::new();
+    let mut operator_scaling = Vec::new();
+    let mut active_tier = String::new();
+
+    for &t in &thread_counts {
+        let backend = CpuBackend::with_threads(t)?;
+        active_tier = backend.active_tier().as_str().to_string();
+
+        let w_f16 = backend.upload_dense_weight(DType::F16, vec![n, k], f16_raw.clone())?;
+        let w_q8 =
+            backend.upload_quantized_weight(BlockEncoding::Q8_0, vec![n, k], q8_raw.clone())?;
+        let w_q5 =
+            backend.upload_quantized_weight(BlockEncoding::Q5_0, vec![n, k], q5_raw.clone())?;
+        let w_q4k =
+            backend.upload_quantized_weight(BlockEncoding::Q4_K, vec![n, k], q4k_raw.clone())?;
+        let w_q6k =
+            backend.upload_quantized_weight(BlockEncoding::Q6_K, vec![n, k], q6k_raw.clone())?;
+        let w_vf16 =
+            backend.upload_dense_weight(DType::F16, vec![vocab_n, vocab_k], vf16_raw.clone())?;
+        let w_vq8 = backend.upload_quantized_weight(
+            BlockEncoding::Q8_0,
+            vec![vocab_n, vocab_k],
+            vq8_raw.clone(),
+        )?;
+
+        let mut push_row = |op: &str,
+                            shape: &str,
+                            enc: &str,
+                            us: f64,
+                            flops: f64,
+                            w_bytes: f64,
+                            scratch_b: u64| {
+            let key = (op.to_string(), enc.to_string());
+            let base = *baselines.entry(key).or_insert(us);
+            let speedup = base / us.max(1e-9);
+            let eff = (speedup / (t as f64)) * 100.0;
+            operator_scaling.push(ParallelOpScalingRow {
+                op: op.into(),
+                shape: shape.into(),
+                encoding: enc.into(),
+                threads: t,
+                us_per_call: us,
+                speedup_vs_1t: speedup,
+                efficiency_pct: eff,
+                gflops_or_melem_s: flops / (us * 1e3),
+                effective_gb_s: w_bytes / (us * 1e3),
+                peak_worker_scratch_bytes: scratch_b,
+            });
+        };
+
+        let mv_cases = [
+            ("dense_matvec", "F16", &w_f16, f16_raw.len() as f64),
+            ("quantized_matvec", "Q8_0", &w_q8, q8_raw.len() as f64),
+            ("quantized_matvec", "Q5_0", &w_q5, q5_raw.len() as f64),
+            ("quantized_matvec", "Q4_K", &w_q4k, q4k_raw.len() as f64),
+            ("quantized_matvec", "Q6_K", &w_q6k, q6k_raw.len() as f64),
+        ];
+        for (op, enc, w, wb) in mv_cases {
+            backend.reset_temp_buffer_peak();
+            black_box(backend.matvec(&x1, w)?);
+            let iters = 30;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                black_box(backend.matvec(&x1, w)?);
+            }
+            let us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+            push_row(
+                op,
+                &format!("1x{k} * {n}x{k}"),
+                enc,
+                us,
+                2.0 * n as f64 * k as f64,
+                wb,
+                backend.peak_worker_scratch_bytes(),
+            );
+        }
+
+        let mm_cases = [
+            ("dense_matmul", "F16", &w_f16, f16_raw.len() as f64),
+            ("quantized_matmul", "Q8_0", &w_q8, q8_raw.len() as f64),
+            ("quantized_matmul", "Q4_K", &w_q4k, q4k_raw.len() as f64),
+            ("quantized_matmul", "Q6_K", &w_q6k, q6k_raw.len() as f64),
+        ];
+        for (op, enc, w, wb) in mm_cases {
+            backend.reset_temp_buffer_peak();
+            black_box(backend.matmul(&x32, w)?);
+            let iters = 6;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                black_box(backend.matmul(&x32, w)?);
+            }
+            let us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+            push_row(
+                op,
+                &format!("32x{k} * {n}x{k}"),
+                enc,
+                us,
+                2.0 * 32.0 * n as f64 * k as f64,
+                wb,
+                backend.peak_worker_scratch_bytes(),
+            );
+        }
+
+        let vocab_cases = [
+            ("vocab_proj", "F16", &w_vf16, vf16_raw.len() as f64),
+            ("vocab_proj", "Q8_0", &w_vq8, vq8_raw.len() as f64),
+        ];
+        for (op, enc, w, wb) in vocab_cases {
+            backend.reset_temp_buffer_peak();
+            black_box(backend.matvec(&xv, w)?);
+            let iters = 8;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                black_box(backend.matvec(&xv, w)?);
+            }
+            let us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+            push_row(
+                op,
+                &format!("1x{vocab_k} * {vocab_n}x{vocab_k}"),
+                enc,
+                us,
+                2.0 * vocab_n as f64 * vocab_k as f64,
+                wb,
+                backend.peak_worker_scratch_bytes(),
+            );
+        }
+    }
+
+    let report = ThreadingReport {
+        arch: caps.arch.as_str().into(),
+        logical_threads: caps.logical_threads,
+        physical_cores: caps.physical_cores,
+        physical_cores_exact: caps.physical_cores_exact,
+        recommended_default_threads: caps.recommended_default_threads(),
+        active_tier,
+        dispatch_overhead,
+        operator_scaling,
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "=== Thread-Pool Scheduling Overhead (phys={} log={} default={} tier={}) ===",
+            report.physical_cores,
+            report.logical_threads,
+            report.recommended_default_threads,
+            report.active_tier
+        );
+        for d in &report.dispatch_overhead {
+            println!(
+                "  threads={}: {:.2} us/dispatch ({} iters)",
+                d.threads, d.us_per_dispatch, d.iters
+            );
+        }
+        println!();
+        println!(
+            "{:<18} {:<6} {:>4} {:>10} {:>8} {:>8} {:>10} {:>10}",
+            "Op", "Enc", "Thr", "us/call", "Speedup", "Eff %", "GFLOP/s", "Scratch KiB"
+        );
+        for r in &report.operator_scaling {
+            println!(
+                "{:<18} {:<6} {:>4} {:>10.1} {:>7.2}x {:>7.1}% {:>10.2} {:>10.1}",
+                r.op,
+                r.encoding,
+                r.threads,
+                r.us_per_call,
+                r.speedup_vs_1t,
+                r.efficiency_pct,
+                r.gflops_or_melem_s,
+                r.peak_worker_scratch_bytes as f64 / 1024.0
             );
         }
     }
@@ -1100,8 +1430,14 @@ fn run_e2e(
     gen_tokens: usize,
     max_context: Option<usize>,
     cpu_mode: CpuExecutionMode,
+    threads: ThreadCount,
+    prefill_threads: Option<usize>,
+    decode_threads: Option<usize>,
     profile_mode: String,
     sampling_mode: String,
+    warmup_runs: usize,
+    reps: usize,
+    load_only: bool,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let t_load = Instant::now();
@@ -1119,10 +1455,18 @@ fn run_e2e(
         ))),
         other => return Err(format!("unknown --profile {other:?}").into()),
     };
-    let cfg_cpu = CpuBackendConfig::default().with_mode(cpu_mode);
+    let mut cfg_cpu = CpuBackendConfig::default()
+        .with_mode(cpu_mode)
+        .with_thread_count(threads);
+    if let Some(pt) = prefill_threads {
+        cfg_cpu = cfg_cpu.with_prefill_threads(pt);
+    }
+    if let Some(dt) = decode_threads {
+        cfg_cpu = cfg_cpu.with_decode_threads(dt);
+    }
     let backend = match &profiler {
-        Some(p) => CpuBackend::with_profiler(cfg_cpu, p.clone()),
-        None => CpuBackend::with_config(cfg_cpu),
+        Some(p) => CpuBackend::try_with_profiler(cfg_cpu, p.clone())?,
+        None => CpuBackend::try_with_config(cfg_cpu)?,
     };
     let model = DecoderModel::load_from_reader(reader, backend)?;
     if let Some(p) = &profiler {
@@ -1152,89 +1496,170 @@ fn run_e2e(
         },
         other => return Err(format!("unknown --sampling {other:?}").into()),
     };
-    let mut sampler = Sampler::new(sampling_cfg)?;
-    let mut stream_decoder = tokenizer.stream_decoder(true);
-    let mut stop_filter = StopSequenceFilter::new(Vec::new());
 
-    let mut sequence = prompt_ids.clone();
+    if load_only {
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "load_s": load_s,
+                    "prepare_s": prepare_s,
+                    "prompt_tokenize_ms": prompt_tokenize_ms,
+                }))?
+            );
+        } else {
+            println!("load_s={load_s:.4} prepare_s={prepare_s:.4}");
+        }
+        return Ok(());
+    }
+
+    let reps = reps.max(1);
+    let t_all_inf = Instant::now();
+
+    // Optional untimed warmup runs to bring CPU frequency, OS page cache,
+    // thread-pool workers, and scratch buffers into steady state.
+    for _ in 0..warmup_runs {
+        cache.reset();
+        let mut warm_sampler = Sampler::new(sampling_cfg.clone())?;
+        let mut warm_seq = prompt_ids.clone();
+        let mut logits = model.prefill(&prompt_ids, &mut cache)?;
+        let mut next_tok = warm_sampler.sample(&logits, &warm_seq)?;
+        warm_seq.push(next_tok);
+        for _ in 1..gen_tokens {
+            logits = model.decode_token(next_tok, &mut cache)?;
+            next_tok = warm_sampler.sample(&logits, &warm_seq)?;
+            warm_seq.push(next_tok);
+        }
+    }
+
+    let mut prefill_samples = Vec::with_capacity(reps);
+    let mut ttft_samples = Vec::with_capacity(reps);
+    let mut decode_samples = Vec::with_capacity(reps);
+    let mut total_gen_samples = Vec::with_capacity(reps);
+    let mut sample_ms_samples = Vec::with_capacity(reps);
+    let mut detok_ms_samples = Vec::with_capacity(reps);
+    let mut rep_prefill_tok_per_s = Vec::with_capacity(reps);
+    let mut rep_decode_tok_per_s = Vec::with_capacity(reps);
+
     let mut generated_ids = Vec::with_capacity(gen_tokens);
     let mut generated_text = String::new();
-    let mut sample_ns = 0u64;
     let mut sample_calls = 0usize;
-    let mut detok_ns = 0u64;
     let mut detok_calls = 0usize;
-
-    let t_gen = Instant::now();
-
-    // --- Phase 1: Prompt Prefill ---
-    if let Some(p) = &profiler {
-        p.reset();
-    }
-    let t_prefill = Instant::now();
-    let mut logits = model.prefill(&prompt_ids, &mut cache)?;
-    let prefill_s = t_prefill.elapsed().as_secs_f64();
-    let prefill_profile = profiler
-        .as_ref()
-        .map(|p| snapshot_to_json(&p.snapshot(), prefill_s * 1000.0));
-
-    let t_s = Instant::now();
-    let mut next_tok = sampler.sample(&logits, &sequence)?;
-    sample_ns += t_s.elapsed().as_nanos() as u64;
-    sample_calls += 1;
-    let ttft_s = t_gen.elapsed().as_secs_f64();
-
-    if gen_tokens > 0 {
-        sequence.push(next_tok);
-        generated_ids.push(next_tok);
-        let t_d = Instant::now();
-        let chunk = stream_decoder.push(next_tok)?;
-        if !chunk.is_empty() {
-            let (safe, _) = stop_filter.push(&chunk);
-            generated_text.push_str(&safe);
-        }
-        detok_ns += t_d.elapsed().as_nanos() as u64;
-        detok_calls += 1;
-    }
-
-    // --- Phase 2: Incremental Decode ---
-    if let Some(p) = &profiler {
-        p.reset();
-    }
-    let mut decode_s = 0.0f64;
     let mut decode_steps = 0usize;
-    for _ in 1..gen_tokens {
-        let t_dec = Instant::now();
-        logits = model.decode_token(next_tok, &mut cache)?;
-        decode_s += t_dec.elapsed().as_secs_f64();
-        decode_steps += 1;
+    let mut prefill_profile = None;
+    let mut decode_profile = None;
+
+    for _ in 0..reps {
+        cache.reset();
+        let mut sampler = Sampler::new(sampling_cfg.clone())?;
+        let mut stream_decoder = tokenizer.stream_decoder(true);
+        let mut stop_filter = StopSequenceFilter::new(Vec::new());
+
+        let mut sequence = prompt_ids.clone();
+        generated_ids.clear();
+        generated_text.clear();
+        let mut sample_ns = 0u64;
+        sample_calls = 0;
+        let mut detok_ns = 0u64;
+        detok_calls = 0;
+
+        let t_gen = Instant::now();
+
+        // --- Phase 1: Prompt Prefill ---
+        if let Some(p) = &profiler {
+            p.reset();
+        }
+        let t_prefill = Instant::now();
+        let mut logits = model.prefill(&prompt_ids, &mut cache)?;
+        let rep_prefill_s = t_prefill.elapsed().as_secs_f64();
+        prefill_profile = profiler
+            .as_ref()
+            .map(|p| snapshot_to_json(&p.snapshot(), rep_prefill_s * 1000.0));
 
         let t_s = Instant::now();
-        next_tok = sampler.sample(&logits, &sequence)?;
+        let mut next_tok = sampler.sample(&logits, &sequence)?;
         sample_ns += t_s.elapsed().as_nanos() as u64;
         sample_calls += 1;
+        let rep_ttft_s = t_gen.elapsed().as_secs_f64();
 
-        sequence.push(next_tok);
-        generated_ids.push(next_tok);
-        let t_d = Instant::now();
-        let chunk = stream_decoder.push(next_tok)?;
-        if !chunk.is_empty() {
-            let (safe, _) = stop_filter.push(&chunk);
+        if gen_tokens > 0 {
+            sequence.push(next_tok);
+            generated_ids.push(next_tok);
+            let t_d = Instant::now();
+            let chunk = stream_decoder.push(next_tok)?;
+            if !chunk.is_empty() {
+                let (safe, _) = stop_filter.push(&chunk);
+                generated_text.push_str(&safe);
+            }
+            detok_ns += t_d.elapsed().as_nanos() as u64;
+            detok_calls += 1;
+        }
+
+        // --- Phase 2: Incremental Decode ---
+        if let Some(p) = &profiler {
+            p.reset();
+        }
+        let mut rep_decode_s = 0.0f64;
+        decode_steps = 0;
+        for _ in 1..gen_tokens {
+            let t_dec = Instant::now();
+            logits = model.decode_token(next_tok, &mut cache)?;
+            rep_decode_s += t_dec.elapsed().as_secs_f64();
+            decode_steps += 1;
+
+            let t_s = Instant::now();
+            next_tok = sampler.sample(&logits, &sequence)?;
+            sample_ns += t_s.elapsed().as_nanos() as u64;
+            sample_calls += 1;
+
+            sequence.push(next_tok);
+            generated_ids.push(next_tok);
+            let t_d = Instant::now();
+            let chunk = stream_decoder.push(next_tok)?;
+            if !chunk.is_empty() {
+                let (safe, _) = stop_filter.push(&chunk);
+                generated_text.push_str(&safe);
+            }
+            detok_ns += t_d.elapsed().as_nanos() as u64;
+            detok_calls += 1;
+        }
+        let tail = stream_decoder.finish();
+        if !tail.is_empty() {
+            let (safe, _) = stop_filter.push(&tail);
             generated_text.push_str(&safe);
         }
-        detok_ns += t_d.elapsed().as_nanos() as u64;
-        detok_calls += 1;
-    }
-    let tail = stream_decoder.finish();
-    if !tail.is_empty() {
-        let (safe, _) = stop_filter.push(&tail);
-        generated_text.push_str(&safe);
-    }
-    generated_text.push_str(&stop_filter.finish());
-    let total_gen_s = t_gen.elapsed().as_secs_f64();
+        generated_text.push_str(&stop_filter.finish());
+        let rep_total_gen_s = t_gen.elapsed().as_secs_f64();
 
-    let decode_profile = profiler
-        .as_ref()
-        .map(|p| snapshot_to_json(&p.snapshot(), decode_s * 1000.0));
+        decode_profile = profiler
+            .as_ref()
+            .map(|p| snapshot_to_json(&p.snapshot(), rep_decode_s * 1000.0));
+
+        prefill_samples.push(rep_prefill_s);
+        ttft_samples.push(rep_ttft_s);
+        decode_samples.push(rep_decode_s);
+        total_gen_samples.push(rep_total_gen_s);
+        sample_ms_samples.push(sample_ns as f64 / 1e6);
+        detok_ms_samples.push(detok_ns as f64 / 1e6);
+        rep_prefill_tok_per_s.push(if rep_prefill_s > 0.0 {
+            prompt_ids.len() as f64 / rep_prefill_s
+        } else {
+            0.0
+        });
+        rep_decode_tok_per_s.push(if rep_decode_s > 0.0 && decode_steps > 0 {
+            decode_steps as f64 / rep_decode_s
+        } else {
+            0.0
+        });
+    }
+    let total_inference_wall_s = t_all_inf.elapsed().as_secs_f64();
+
+    let prefill_s = median(&mut prefill_samples);
+    let ttft_s = median(&mut ttft_samples);
+    let decode_s = median(&mut decode_samples);
+    let total_gen_s = median(&mut total_gen_samples);
+    let sample_total_ms = median(&mut sample_ms_samples);
+    let detokenize_total_ms = median(&mut detok_ms_samples);
 
     let kv = cache.memory_stats();
     let cfg = model.config();
@@ -1248,6 +1673,14 @@ fn run_e2e(
     // Effective unique weight bandwidth during single-token decode (bytes/tok * tok/s).
     let decode_effective_weight_gb_s =
         (model.unique_weight_bytes() as f64 * decode_tok_per_s) / 1e9;
+    let prefill_sync_overhead_ms = prefill_profile
+        .as_ref()
+        .and_then(|p| p.ops.iter().find(|o| o.op == "thread_pool_sync"))
+        .map_or(0.0, |o| o.inclusive_ms);
+    let decode_sync_overhead_ms = decode_profile
+        .as_ref()
+        .and_then(|p| p.ops.iter().find(|o| o.op == "thread_pool_sync"))
+        .map_or(0.0, |o| o.inclusive_ms);
     let report = E2eReport {
         model_path: model_path.display().to_string(),
         cpu_mode: krep.execution_mode.as_str().into(),
@@ -1298,11 +1731,25 @@ fn run_e2e(
         decode_effective_weight_gb_s,
         transformed_weight_bytes: krep.transformed_weight_bytes,
         peak_temp_buffer_bytes: krep.peak_temp_buffer_bytes,
-        sample_total_ms: sample_ns as f64 / 1e6,
+        peak_worker_scratch_bytes: krep.peak_worker_scratch_bytes,
+        buffer_pool_peak_bytes: krep.buffer_pool_peak_bytes,
+        worker_count: krep.worker_count,
+        decode_threads: krep.decode_threads,
+        prefill_threads: krep.prefill_threads,
+        parallel_dispatches: krep.parallel_dispatches,
+        serial_executions: krep.serial_executions,
+        prefill_sync_overhead_ms,
+        decode_sync_overhead_ms,
+        sample_total_ms,
         sample_calls,
-        detokenize_total_ms: detok_ns as f64 / 1e6,
+        detokenize_total_ms,
         detokenize_calls: detok_calls,
         total_gen_s,
+        warmup_runs,
+        reps,
+        total_inference_wall_s,
+        rep_prefill_tok_per_s,
+        rep_decode_tok_per_s,
         kv_seq_len: kv.seq_len,
         kv_capacity_tokens: kv.capacity_tokens,
         kv_utilized_bytes: kv.utilized_bytes,
@@ -1401,6 +1848,7 @@ fn logit_metrics(a: &[f32], b: &[f32]) -> (f64, f64, f64, bool, bool) {
     (max_abs, sum_abs / (a.len().max(1) as f64), cos, top1, top5)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_verify(
     model_path: PathBuf,
     snapshot_dir: Option<PathBuf>,
@@ -1408,6 +1856,7 @@ fn run_verify(
     prompt_len: usize,
     gen_tokens: usize,
     max_context: Option<usize>,
+    threads: ThreadCount,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut r_scalar =
@@ -1416,9 +1865,19 @@ fn run_verify(
     let (prompt_ids, _) = build_prompt_ids(&tokenizer, prompt_text.as_deref(), prompt_len)?;
     let scalar_model = DecoderModel::load_from_reader(r_scalar, CpuBackend::scalar())?;
 
+    let r_opt_1t =
+        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
+    let opt_1t_model = DecoderModel::load_from_reader(r_opt_1t, CpuBackend::with_threads(1)?)?;
+
     let r_opt =
         RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
-    let opt_model = DecoderModel::load_from_reader(r_opt, CpuBackend::new())?;
+    let opt_backend = CpuBackend::try_with_config(
+        CpuBackendConfig::default()
+            .with_mode(CpuExecutionMode::Optimized)
+            .with_thread_count(threads),
+    )?;
+    let actual_threads = opt_backend.worker_count();
+    let opt_model = DecoderModel::load_from_reader(r_opt, opt_backend)?;
     let active_tier = opt_model.backend().active_tier().as_str().to_string();
 
     let eff_ctx = max_context
@@ -1429,44 +1888,71 @@ fn run_verify(
         Some(eff_ctx),
         KvCacheConfig::default().with_initial_capacity(total_needed),
     )?;
+    let mut c_1t = opt_1t_model.create_kv_cache(
+        Some(eff_ctx),
+        KvCacheConfig::default().with_initial_capacity(total_needed),
+    )?;
     let mut c_opt = opt_model.create_kv_cache(
         Some(eff_ctx),
         KvCacheConfig::default().with_initial_capacity(total_needed),
     )?;
 
     let mut l_s = scalar_model.prefill(&prompt_ids, &mut c_scalar)?;
+    let mut l_1t = opt_1t_model.prefill(&prompt_ids, &mut c_1t)?;
     let mut l_o = opt_model.prefill(&prompt_ids, &mut c_opt)?;
     let (pre_max, pre_mean, pre_cos, pre_top1, pre_top5) = logit_metrics(&l_o, &l_s);
+    let bit_exact_pre = l_o
+        .iter()
+        .zip(l_1t.iter())
+        .all(|(a, b)| a.to_bits() == b.to_bits());
+    let (max_1t_pre, _, _, _, _) = logit_metrics(&l_o, &l_1t);
 
     let mut sampler = Sampler::new(SamplingConfig::greedy())?;
     let mut seq_s = prompt_ids.clone();
+    let mut seq_1t = prompt_ids.clone();
     let mut seq_o = prompt_ids.clone();
     let mut toks_s = Vec::with_capacity(gen_tokens);
+    let mut toks_1t = Vec::with_capacity(gen_tokens);
     let mut toks_o = Vec::with_capacity(gen_tokens);
     let mut dec1_max = 0.0f64;
     let mut dec1_cos = 1.0f64;
+    let mut bit_exact_dec1 = true;
+    let mut max_1t_dec1 = 0.0f64;
 
     if gen_tokens > 0 {
         let mut ts = sampler.sample(&l_s, &seq_s)?;
+        let mut t1 = sampler.sample(&l_1t, &seq_1t)?;
         let mut to = sampler.sample(&l_o, &seq_o)?;
         toks_s.push(ts);
+        toks_1t.push(t1);
         toks_o.push(to);
         seq_s.push(ts);
+        seq_1t.push(t1);
         seq_o.push(to);
 
         for step in 1..gen_tokens {
             l_s = scalar_model.decode_token(ts, &mut c_scalar)?;
+            l_1t = opt_1t_model.decode_token(t1, &mut c_1t)?;
             l_o = opt_model.decode_token(to, &mut c_opt)?;
             if step == 1 {
                 let (m, _, c, _, _) = logit_metrics(&l_o, &l_s);
                 dec1_max = m;
                 dec1_cos = c;
+                bit_exact_dec1 = l_o
+                    .iter()
+                    .zip(l_1t.iter())
+                    .all(|(a, b)| a.to_bits() == b.to_bits());
+                let (m1, _, _, _, _) = logit_metrics(&l_o, &l_1t);
+                max_1t_dec1 = m1;
             }
             ts = sampler.sample(&l_s, &seq_s)?;
+            t1 = sampler.sample(&l_1t, &seq_1t)?;
             to = sampler.sample(&l_o, &seq_o)?;
             toks_s.push(ts);
+            toks_1t.push(t1);
             toks_o.push(to);
             seq_s.push(ts);
+            seq_1t.push(t1);
             seq_o.push(to);
         }
     }
@@ -1476,9 +1962,15 @@ fn run_verify(
         .zip(toks_o.iter())
         .filter(|(a, b)| a == b)
         .count();
+    let matched_1t = toks_1t
+        .iter()
+        .zip(toks_o.iter())
+        .filter(|(a, b)| a == b)
+        .count();
     let report = VerifyReport {
         model_path: model_path.display().to_string(),
         active_tier,
+        threads: actual_threads,
         prompt_len: prompt_ids.len(),
         gen_tokens: toks_o.len(),
         prefill_max_abs_err: pre_max,
@@ -1488,9 +1980,15 @@ fn run_verify(
         prefill_top5_set_match: pre_top5,
         decode_step1_max_abs_err: dec1_max,
         decode_step1_cosine_sim: dec1_cos,
+        bit_exact_vs_1t_prefill: bit_exact_pre,
+        bit_exact_vs_1t_decode1: bit_exact_dec1,
+        max_abs_vs_1t_prefill: max_1t_pre,
+        max_abs_vs_1t_decode1: max_1t_dec1,
         greedy_tokens_matched: matched,
         greedy_tokens_total: toks_o.len(),
+        greedy_tokens_matched_vs_1t: matched_1t,
         scalar_token_ids: toks_s,
+        opt_1t_token_ids: toks_1t,
         optimized_token_ids: toks_o,
     };
 
@@ -1498,22 +1996,27 @@ fn run_verify(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "=== Verify Optimized ({}) vs Scalar: {} ===",
-            report.active_tier, report.model_path
+            "=== Verify Optimized ({}, {}T) vs 1T & Scalar: {} ===",
+            report.active_tier, report.threads, report.model_path
         );
         println!(
-            "prefill: max_abs={:.3e} mean_abs={:.3e} cos={:.9} top1={} top5={}",
+            "prefill vs scalar: max_abs={:.3e} mean_abs={:.3e} cos={:.9} top1={} top5={} | vs 1T: bit_exact={} max_abs={:.3e}",
             report.prefill_max_abs_err,
             report.prefill_mean_abs_err,
             report.prefill_cosine_sim,
             report.prefill_top1_match,
-            report.prefill_top5_set_match
+            report.prefill_top5_set_match,
+            report.bit_exact_vs_1t_prefill,
+            report.max_abs_vs_1t_prefill
         );
         println!(
-            "decode1: max_abs={:.3e} cos={:.9} greedy_match={}/{}",
+            "decode1 vs scalar: max_abs={:.3e} cos={:.9} greedy_match={}/{} | vs 1T: bit_exact={} greedy_match={}/{}",
             report.decode_step1_max_abs_err,
             report.decode_step1_cosine_sim,
             report.greedy_tokens_matched,
+            report.greedy_tokens_total,
+            report.bit_exact_vs_1t_decode1,
+            report.greedy_tokens_matched_vs_1t,
             report.greedy_tokens_total
         );
     }
@@ -1530,12 +2033,14 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_overhead(
     model_path: PathBuf,
     snapshot_dir: Option<PathBuf>,
     prompt_len: usize,
     gen_tokens: usize,
     cpu_mode: CpuExecutionMode,
+    threads: ThreadCount,
     iters: usize,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1557,10 +2062,12 @@ fn run_overhead(
             ))),
             _ => unreachable!(),
         };
-        let cfg_cpu = CpuBackendConfig::default().with_mode(cpu_mode);
+        let cfg_cpu = CpuBackendConfig::default()
+            .with_mode(cpu_mode)
+            .with_thread_count(threads);
         let backend = match &profiler {
-            Some(p) => CpuBackend::with_profiler(cfg_cpu, p.clone()),
-            None => CpuBackend::with_config(cfg_cpu),
+            Some(p) => CpuBackend::try_with_profiler(cfg_cpu, p.clone())?,
+            None => CpuBackend::try_with_config(cfg_cpu)?,
         };
         let model = DecoderModel::load_from_reader(reader, backend)?;
         if let Some(p) = &profiler {
@@ -1692,9 +2199,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut gen_tokens = 16usize;
     let mut max_context: Option<usize> = None;
     let mut cpu_mode = CpuExecutionMode::Auto;
+    let mut threads = ThreadCount::Auto;
+    let mut prefill_threads: Option<usize> = None;
+    let mut decode_threads: Option<usize> = None;
     let mut profile_mode = String::from("operator");
     let mut sampling_mode = String::from("greedy");
     let mut iters = 3usize;
+    let mut warmup_runs = 0usize;
+    let mut reps = 1usize;
+    let mut load_only = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -1704,6 +2217,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 i += 1;
                 cpu_mode = CpuExecutionMode::parse_str(&args[i])
                     .ok_or_else(|| format!("unknown --cpu-mode {:?}", args[i]))?;
+            }
+            "--threads" => {
+                i += 1;
+                threads = ThreadCount::parse_str(&args[i])
+                    .ok_or_else(|| format!("invalid --threads {:?}", args[i]))?;
+            }
+            "--threads-prefill" => {
+                i += 1;
+                prefill_threads = Some(args[i].parse()?);
+            }
+            "--threads-decode" => {
+                i += 1;
+                decode_threads = Some(args[i].parse()?);
             }
             "--model" => {
                 i += 1;
@@ -1741,6 +2267,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 i += 1;
                 iters = args[i].parse()?;
             }
+            "--warmup" => {
+                i += 1;
+                warmup_runs = args[i].parse()?;
+            }
+            "--reps" => {
+                i += 1;
+                reps = args[i].parse()?;
+            }
+            "--load-only" => load_only = true,
             other => return Err(format!("unexpected option {other:?}").into()),
         }
         i += 1;
@@ -1748,7 +2283,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match subcmd {
         "hardware" => run_hardware(json),
-        "micro" => run_micro(cpu_mode, json),
+        "micro" => run_micro(cpu_mode, threads, json),
+        "threading" => run_threading(json),
         "e2e" => run_e2e(
             model_path.ok_or("missing --model")?,
             snapshot_dir,
@@ -1757,8 +2293,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             gen_tokens,
             max_context,
             cpu_mode,
+            threads,
+            prefill_threads,
+            decode_threads,
             profile_mode,
             sampling_mode,
+            warmup_runs,
+            reps,
+            load_only,
             json,
         ),
         "overhead" => run_overhead(
@@ -1767,6 +2309,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             prompt_len,
             gen_tokens,
             cpu_mode,
+            threads,
             iters,
             json,
         ),
@@ -1777,6 +2320,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             prompt_len,
             gen_tokens,
             max_context,
+            threads,
             json,
         ),
         other => Err(format!("unknown subcommand {other:?}").into()),

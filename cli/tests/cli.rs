@@ -280,6 +280,54 @@ fn cli_distinguishes_usage_from_artifact_failures() {
             ][..],
             "positive byte count",
         ),
+        (
+            &[
+                "generate",
+                "--model",
+                "x",
+                "--prompt",
+                "hi",
+                "--threads",
+                "0",
+            ][..],
+            "--threads requires",
+        ),
+        (
+            &[
+                "generate",
+                "--model",
+                "x",
+                "--prompt",
+                "hi",
+                "--threads",
+                "not-a-number",
+            ][..],
+            "--threads requires",
+        ),
+        (
+            &[
+                "generate",
+                "--model",
+                "x",
+                "--prompt",
+                "hi",
+                "--threads-prefill",
+                "0",
+            ][..],
+            "--threads-prefill requires",
+        ),
+        (
+            &[
+                "generate",
+                "--model",
+                "x",
+                "--prompt",
+                "hi",
+                "--threads-decode",
+                "0",
+            ][..],
+            "--threads-decode requires",
+        ),
     ] {
         let result = cli(args);
         assert_eq!(result.status.code(), Some(2), "args={args:?}");
@@ -628,4 +676,77 @@ fn cli_generate_executes_quantized_rif_cached_and_uncached_identically() {
     assert!(stderr.contains("Q8_0:3"), "{stderr}");
     assert!(stderr.contains("F32:3"), "{stderr}");
     assert!(stderr.contains("tied=true"), "{stderr}");
+
+    // Verify explicit thread selection (`--threads 4`, `--threads 1`, `--cpu-mode scalar`).
+    let opt_4t = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--max-new-tokens",
+        "6",
+        "--ignore-eos",
+        "--cpu-mode",
+        "optimized",
+        "--threads",
+        "4",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert!(
+        opt_4t.status.success(),
+        "opt 4T failed: {}",
+        String::from_utf8_lossy(&opt_4t.stderr)
+    );
+    let opt_1t = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--max-new-tokens",
+        "6",
+        "--ignore-eos",
+        "--cpu-mode",
+        "optimized",
+        "--threads",
+        "1",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert!(opt_1t.status.success());
+    let scalar_ref = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--max-new-tokens",
+        "6",
+        "--ignore-eos",
+        "--cpu-mode",
+        "scalar",
+        "--threads",
+        "4",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert!(scalar_ref.status.success());
+
+    assert_eq!(opt_4t.stdout, opt_1t.stdout);
+    assert_eq!(opt_4t.stdout, scalar_ref.stdout);
+
+    let err_4t = String::from_utf8(opt_4t.stderr).unwrap();
+    assert!(err_4t.contains("mode=optimized"), "{err_4t}");
+    assert!(err_4t.contains("workers=4 bg_threads=3"), "{err_4t}");
+    assert!(err_4t.contains("physical_cores="), "{err_4t}");
+    assert!(err_4t.contains("peak_worker_scratch_bytes="), "{err_4t}");
+
+    let err_1t = String::from_utf8(opt_1t.stderr).unwrap();
+    assert!(err_1t.contains("workers=1 bg_threads=0"), "{err_1t}");
+
+    let err_sc = String::from_utf8(scalar_ref.stderr).unwrap();
+    assert!(err_sc.contains("mode=scalar"), "{err_sc}");
+    assert!(err_sc.contains("workers=1 bg_threads=0"), "{err_sc}");
 }

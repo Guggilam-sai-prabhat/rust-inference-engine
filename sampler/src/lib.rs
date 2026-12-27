@@ -38,8 +38,6 @@
 //!    (falling back to the last retained token on floating-point rounding).
 #![forbid(unsafe_code)]
 
-use std::collections::HashSet;
-
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum SamplingError {
     #[error("invalid sampling configuration: {0}")]
@@ -177,13 +175,22 @@ impl DeterministicRng {
 pub struct Sampler {
     config: SamplingConfig,
     rng: DeterministicRng,
+    /// Reusable candidate scratch buffer to avoid per-token heap churn on large vocabularies.
+    candidates: Vec<(u32, f64)>,
+    /// Reusable sorted unique history token buffer (`O(|history|)` repetition penalty).
+    unique_history: Vec<u32>,
 }
 
 impl Sampler {
     pub fn new(config: SamplingConfig) -> Result<Self> {
         config.validate()?;
         let rng = DeterministicRng::from_seed(config.seed);
-        Ok(Self { config, rng })
+        Ok(Self {
+            config,
+            rng,
+            candidates: Vec::new(),
+            unique_history: Vec::new(),
+        })
     }
 
     pub fn config(&self) -> &SamplingConfig {
@@ -200,44 +207,55 @@ impl Sampler {
             return Err(SamplingError::VocabOverflow(logits.len()));
         }
 
-        // Validate no NaN values up front.
+        // Validate no NaN values up front (reporting earliest NaN token ID).
         for (idx, &val) in logits.iter().enumerate() {
             if val.is_nan() {
                 return Err(SamplingError::NaNLogit { token_id: idx });
             }
         }
 
-        // Apply repetition penalty into a working f64 buffer (or slice on the fly).
+        // Collect sorted unique in-range history tokens once in O(|history| log |history|)
+        // instead of allocating a HashSet and probing it V times.
         let apply_penalty = (self.config.repetition_penalty - 1.0).abs() > f32::EPSILON;
-        let seen: HashSet<u32> = if apply_penalty && !history_tokens.is_empty() {
-            history_tokens.iter().copied().collect()
-        } else {
-            HashSet::new()
-        };
+        self.unique_history.clear();
+        if apply_penalty && !history_tokens.is_empty() {
+            let vocab_len = logits.len();
+            self.unique_history.extend(
+                history_tokens
+                    .iter()
+                    .copied()
+                    .filter(|&tok| (tok as usize) < vocab_len),
+            );
+            self.unique_history.sort_unstable();
+            self.unique_history.dedup();
+        }
         let penalty = f64::from(self.config.repetition_penalty);
-
-        let adjusted = |token_id: usize, raw: f32| -> f64 {
-            let v = f64::from(raw);
-            if !seen.is_empty() && seen.contains(&(token_id as u32)) {
-                if v > 0.0 {
-                    v / penalty
-                } else {
-                    v * penalty
-                }
-            } else {
-                v
-            }
-        };
 
         // Step 3: Greedy fast path (deterministic argmax, lowest token ID breaks ties).
         if self.config.is_greedy() {
             let mut best_id: Option<u32> = None;
             let mut best_val = f64::NEG_INFINITY;
-            for (idx, &raw) in logits.iter().enumerate() {
-                let v = adjusted(idx, raw);
-                if best_id.is_none() || v > best_val {
-                    best_val = v;
-                    best_id = Some(idx as u32);
+            if self.unique_history.is_empty() {
+                for (idx, &raw) in logits.iter().enumerate() {
+                    let v = f64::from(raw);
+                    if best_id.is_none() || v > best_val {
+                        best_val = v;
+                        best_id = Some(idx as u32);
+                    }
+                }
+            } else {
+                let mut h_idx = 0usize;
+                let h_len = self.unique_history.len();
+                for (idx, &raw) in logits.iter().enumerate() {
+                    let mut v = f64::from(raw);
+                    if h_idx < h_len && self.unique_history[h_idx] as usize == idx {
+                        h_idx += 1;
+                        v = if v > 0.0 { v / penalty } else { v * penalty };
+                    }
+                    if best_id.is_none() || v > best_val {
+                        best_val = v;
+                        best_id = Some(idx as u32);
+                    }
                 }
             }
             if !best_val.is_finite() {
@@ -246,30 +264,48 @@ impl Sampler {
             return Ok(best_id.expect("logits is non-empty"));
         }
 
-        // Step 4: Temperature scaling.
+        // Step 4: Temperature scaling into reusable candidate buffer.
         let temp = f64::from(self.config.temperature);
-        let mut candidates: Vec<(u32, f64)> = logits
-            .iter()
-            .enumerate()
-            .map(|(idx, &raw)| (idx as u32, adjusted(idx, raw) / temp))
-            .collect();
+        self.candidates.clear();
+        self.candidates.reserve(logits.len());
+        for (idx, &raw) in logits.iter().enumerate() {
+            self.candidates.push((idx as u32, f64::from(raw) / temp));
+        }
+        for &tok in &self.unique_history {
+            let idx = tok as usize;
+            let raw = f64::from(logits[idx]);
+            let adj = if raw > 0.0 {
+                raw / penalty
+            } else {
+                raw * penalty
+            };
+            self.candidates[idx].1 = adj / temp;
+        }
 
-        // Step 5: Sort descending by scaled logit, ascending by token ID for deterministic ties.
-        candidates.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
+        // Step 5: Order candidates descending by scaled logit, ascending by token ID.
+        // When `top_k < V`, `select_nth_unstable_by` isolates the exact top-k set in
+        // O(V) time under the strict total order `(scaled_logit DESC, token_id ASC)`,
+        // then sorts only those `k` elements — bit-for-bit identical to a full sort.
+        let cmp = |a: &(u32, f64), b: &(u32, f64)| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0));
         if let Some(k) = self.config.top_k {
-            if k < candidates.len() {
-                candidates.truncate(k);
+            if k < self.candidates.len() {
+                self.candidates.select_nth_unstable_by(k - 1, cmp);
+                self.candidates.truncate(k);
+                self.candidates.sort_unstable_by(cmp);
+            } else {
+                self.candidates.sort_unstable_by(cmp);
             }
+        } else {
+            self.candidates.sort_unstable_by(cmp);
         }
 
         // Step 6: Numerically stable softmax in f64.
-        let max_logit = candidates[0].1;
+        let max_logit = self.candidates[0].1;
         if !max_logit.is_finite() {
             return Err(SamplingError::NonFiniteLogits);
         }
         let mut sum_exp = 0.0f64;
-        for (_, score) in &mut candidates {
+        for (_, score) in &mut self.candidates {
             let w = if score.is_finite() {
                 (*score - max_logit).exp()
             } else {
@@ -281,7 +317,7 @@ impl Sampler {
         if !sum_exp.is_finite() || sum_exp <= 0.0 {
             return Err(SamplingError::NonFiniteLogits);
         }
-        for (_, prob) in &mut candidates {
+        for (_, prob) in &mut self.candidates {
             *prob /= sum_exp;
         }
 
@@ -290,17 +326,17 @@ impl Sampler {
             let threshold = f64::from(self.config.top_p);
             let mut cumulative = 0.0f64;
             let mut keep = 0usize;
-            for &(_, p) in &candidates {
+            for &(_, p) in &self.candidates {
                 cumulative += p;
                 keep += 1;
                 if cumulative >= threshold {
                     break;
                 }
             }
-            candidates.truncate(keep.max(1));
-            let renorm: f64 = candidates.iter().map(|&(_, p)| p).sum();
+            self.candidates.truncate(keep.max(1));
+            let renorm: f64 = self.candidates.iter().map(|&(_, p)| p).sum();
             if renorm > 0.0 {
-                for (_, p) in &mut candidates {
+                for (_, p) in &mut self.candidates {
                     *p /= renorm;
                 }
             }
@@ -309,13 +345,13 @@ impl Sampler {
         // Step 8: Categorical draw.
         let u = self.rng.next_f64();
         let mut cumulative = 0.0f64;
-        for &(token_id, prob) in &candidates {
+        for &(token_id, prob) in &self.candidates {
             cumulative += prob;
             if u < cumulative {
                 return Ok(token_id);
             }
         }
-        Ok(candidates.last().expect("at least one candidate").0)
+        Ok(self.candidates.last().expect("at least one candidate").0)
     }
 }
 
@@ -651,5 +687,98 @@ mod tests {
         assert_eq!(c, "Done ");
         assert!(m.is_none());
         assert_eq!(filter2.finish(), "EN");
+    }
+
+    #[test]
+    fn fast_top_k_and_sorted_penalty_match_full_sort_reference_bit_for_bit() {
+        use std::collections::HashSet;
+
+        // Independent naive O(V log V) + HashSet oracle matching the documented contract.
+        fn reference_sample(
+            cfg: &SamplingConfig,
+            rng: &mut DeterministicRng,
+            logits: &[f32],
+            history: &[u32],
+        ) -> u32 {
+            let seen: HashSet<u32> = history.iter().copied().collect();
+            let penalty = f64::from(cfg.repetition_penalty);
+            let temp = f64::from(cfg.temperature);
+            let mut cands: Vec<(u32, f64)> = logits
+                .iter()
+                .enumerate()
+                .map(|(i, &raw)| {
+                    let mut v = f64::from(raw);
+                    if (cfg.repetition_penalty - 1.0).abs() > f32::EPSILON
+                        && seen.contains(&(i as u32))
+                    {
+                        v = if v > 0.0 { v / penalty } else { v * penalty };
+                    }
+                    (i as u32, v / temp)
+                })
+                .collect();
+            cands.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            if let Some(k) = cfg.top_k {
+                cands.truncate(k);
+            }
+            let max_l = cands[0].1;
+            let mut sum_e = 0.0f64;
+            for (_, s) in &mut cands {
+                let w = if s.is_finite() {
+                    (*s - max_l).exp()
+                } else {
+                    0.0
+                };
+                *s = w;
+                sum_e += w;
+            }
+            for (_, p) in &mut cands {
+                *p /= sum_e;
+            }
+            if cfg.top_p < 1.0 {
+                let mut cum = 0.0f64;
+                let mut keep = 0usize;
+                for &(_, p) in &cands {
+                    cum += p;
+                    keep += 1;
+                    if cum >= f64::from(cfg.top_p) {
+                        break;
+                    }
+                }
+                cands.truncate(keep.max(1));
+                let renorm: f64 = cands.iter().map(|&(_, p)| p).sum();
+                for (_, p) in &mut cands {
+                    *p /= renorm;
+                }
+            }
+            let u = rng.next_f64();
+            let mut cum = 0.0f64;
+            for &(id, p) in &cands {
+                cum += p;
+                if u < cum {
+                    return id;
+                }
+            }
+            cands.last().unwrap().0
+        }
+
+        // Include deliberate exact ties, negative values, and out-of-range history IDs.
+        let logits: Vec<f32> = (0..2048)
+            .map(|i| (((i * 37) % 101) as f32 - 50.0) * 0.1)
+            .collect();
+        let history = vec![5u32, 17, 5, 2047, 999_999, 0, 1024, 17];
+        let cfg = SamplingConfig {
+            temperature: 0.7,
+            top_k: Some(40),
+            top_p: 0.9,
+            repetition_penalty: 1.15,
+            seed: 12345,
+        };
+        let mut fast = Sampler::new(cfg.clone()).unwrap();
+        let mut ref_rng = DeterministicRng::from_seed(cfg.seed);
+        for _ in 0..40 {
+            let a = fast.sample(&logits, &history).unwrap();
+            let b = reference_sample(&cfg, &mut ref_rng, &logits, &history);
+            assert_eq!(a, b);
+        }
     }
 }

@@ -1,24 +1,29 @@
-//! Independent CPU backend (`#![forbid(unsafe_code)]`) supporting both the
+//! Independent CPU backend (`#![forbid(unsafe_code)]`) supporting the
 //! bit-exact scalar reference implementation (`CpuReferenceBackend` /
-//! `CpuExecutionMode::ScalarReference`) and runtime-dispatched single-threaded
-//! optimized SIMD kernels (`CpuBackend` / `CpuExecutionMode::Auto` /
-//! `CpuExecutionMode::Optimized`) over canonical dense (`F32`/`F16`/`BF16`) and
-//! RIF 1.1 block-quantized (`Q4_0`..`Q6_K`) weights.
+//! `CpuExecutionMode::ScalarReference`), single-threaded optimized SIMD
+//! execution (`--threads 1`), and native multithreaded CPU execution via a
+//! persistent reusable worker pool (`CpuThreadPool`) over canonical dense
+//! (`F32`/`F16`/`BF16`) and RIF 1.1 block-quantized (`Q4_0`..`Q6_K`) weights.
 #![forbid(unsafe_code)]
 
+pub mod buffer_pool;
 pub mod dispatch;
 pub mod features;
 mod kvcache;
 pub mod profiler;
 mod quant;
+pub mod thread_pool;
 
-pub use dispatch::{CpuExecutionMode, CpuKernelReport};
+pub use buffer_pool::BufferPoolStats;
+pub use dispatch::{CpuExecutionMode, CpuKernelReport, ParallelWorkload};
 pub use features::{Aarch64Features, CpuArch, CpuCapabilities, SimdTier, X86Features};
 pub use kvcache::CpuKvCache;
 pub use profiler::{
     CpuProfileSnapshot, CpuProfiler, EncodingOpStats, OpTimingStats, ProfileOp, ProfilingMode,
 };
+pub use thread_pool::{CpuThreadPool, ThreadCount, ThreadPoolStats, MAX_CPU_THREADS};
 
+use buffer_pool::{CpuBufferPool, PooledBuffer};
 use dispatch::CpuKernelDispatcher;
 use engine_backend::{
     Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCache, KvCacheConfig,
@@ -67,6 +72,12 @@ pub struct CpuBackendConfig {
     pub execution_mode: CpuExecutionMode,
     /// Optional explicit SIMD tier override (resolved with scalar fallback if unsupported).
     pub tier_override: Option<SimdTier>,
+    /// Thread-count policy (`Auto` = physical-core-aware default; `Fixed(n)` = explicit count).
+    pub threads: ThreadCount,
+    /// Optional explicit thread cap for incremental single-token decode and vocab head.
+    pub decode_threads: Option<usize>,
+    /// Optional explicit thread cap for multi-token prompt prefill.
+    pub prefill_threads: Option<usize>,
 }
 
 impl Default for CpuBackendConfig {
@@ -78,6 +89,9 @@ impl Default for CpuBackendConfig {
             max_kv_cache_bytes: base.max_kv_cache_bytes,
             execution_mode: CpuExecutionMode::Auto,
             tier_override: None,
+            threads: ThreadCount::Auto,
+            decode_threads: None,
+            prefill_threads: None,
         }
     }
 }
@@ -90,6 +104,9 @@ impl From<CpuReferenceConfig> for CpuBackendConfig {
             max_kv_cache_bytes: cfg.max_kv_cache_bytes,
             execution_mode: CpuExecutionMode::ScalarReference,
             tier_override: Some(SimdTier::Scalar),
+            threads: ThreadCount::Fixed(1),
+            decode_threads: Some(1),
+            prefill_threads: Some(1),
         }
     }
 }
@@ -104,19 +121,49 @@ impl CpuBackendConfig {
         self.tier_override = Some(tier);
         self
     }
+
+    pub const fn with_thread_count(mut self, threads: ThreadCount) -> Self {
+        self.threads = threads;
+        self
+    }
+
+    pub const fn with_threads(mut self, count: usize) -> Self {
+        self.threads = ThreadCount::Fixed(count);
+        self
+    }
+
+    pub const fn single_threaded(mut self) -> Self {
+        self.threads = ThreadCount::Fixed(1);
+        self.decode_threads = Some(1);
+        self.prefill_threads = Some(1);
+        self
+    }
+
+    pub const fn with_decode_threads(mut self, count: usize) -> Self {
+        self.decode_threads = Some(count);
+        self
+    }
+
+    pub const fn with_prefill_threads(mut self, count: usize) -> Self {
+        self.prefill_threads = Some(count);
+        self
+    }
 }
 
 type RopeFreqCache = Arc<Mutex<HashMap<(u32, usize), Arc<[f32]>>>>;
 
-/// Runtime-dispatching single-threaded CPU backend supporting both
+/// Runtime-dispatching CPU backend supporting both multithreaded/single-threaded
 /// `ExactFp32Simd` optimized kernels (`AVX2 + FMA + F16C` / `AVX2 + FMA` /
-/// `NEON`) and the bit-exact `ScalarReference` implementation.
+/// `NEON`) and the bit-exact single-threaded `ScalarReference` implementation.
 #[derive(Debug, Clone)]
 pub struct CpuBackend {
     config: CpuBackendConfig,
     dispatcher: CpuKernelDispatcher,
+    thread_pool: Arc<CpuThreadPool>,
+    decode_threads: usize,
+    prefill_threads: usize,
+    buffer_pool: Arc<CpuBufferPool>,
     profiler: Option<Arc<CpuProfiler>>,
-    scratch_a_pack: Arc<Mutex<Vec<f32>>>,
     peak_temp_buffer_bytes: Arc<AtomicU64>,
     rope_inv_freq_cache: RopeFreqCache,
 }
@@ -129,38 +176,136 @@ impl Default for CpuBackend {
 
 impl CpuBackend {
     /// Create a CPU backend with `CpuExecutionMode::Auto` (runtime-dispatched
-    /// SIMD with automatic scalar fallback).
+    /// SIMD and physical-core-aware multithreading with automatic scalar fallback).
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Create a CPU backend explicitly locked to `CpuExecutionMode::ScalarReference`.
+    /// Create a CPU backend explicitly locked to single-threaded
+    /// `CpuExecutionMode::ScalarReference`.
     pub fn scalar() -> Self {
-        Self::with_config(CpuBackendConfig::default().with_mode(CpuExecutionMode::ScalarReference))
+        Self::with_config(
+            CpuBackendConfig::default()
+                .with_mode(CpuExecutionMode::ScalarReference)
+                .single_threaded(),
+        )
     }
 
-    /// Create a CPU backend explicitly requesting `CpuExecutionMode::Optimized`.
+    /// Create a CPU backend explicitly requesting `CpuExecutionMode::Optimized`
+    /// with physical-core-aware automatic threading.
     pub fn optimized() -> Self {
         Self::with_config(CpuBackendConfig::default().with_mode(CpuExecutionMode::Optimized))
     }
 
+    /// Create a CPU backend explicitly locked to `CpuExecutionMode::Optimized`
+    /// with a fixed total worker count (`1` = single-threaded optimized reference).
+    pub fn with_threads(threads: usize) -> Result<Self> {
+        Self::try_with_config(
+            CpuBackendConfig::default()
+                .with_mode(CpuExecutionMode::Optimized)
+                .with_threads(threads),
+        )
+    }
+
+    /// Fallibly construct a [`CpuBackend`], validating thread counts and
+    /// propagating any OS thread-pool initialization error cleanly.
+    pub fn try_with_config(config: CpuBackendConfig) -> Result<Self> {
+        Self::build_inner(config, None, true)
+    }
+
+    /// Fallibly construct a [`CpuBackend`] with operator profiling attached.
+    pub fn try_with_profiler(config: CpuBackendConfig, profiler: Arc<CpuProfiler>) -> Result<Self> {
+        Self::build_inner(config, Some(profiler), true)
+    }
+
     pub fn with_config(config: CpuBackendConfig) -> Self {
-        let dispatcher = CpuKernelDispatcher::new(config.execution_mode, config.tier_override);
-        Self {
-            config,
-            dispatcher,
-            profiler: None,
-            scratch_a_pack: Arc::new(Mutex::new(Vec::new())),
-            peak_temp_buffer_bytes: Arc::new(AtomicU64::new(0)),
-            rope_inv_freq_cache: Arc::new(Mutex::new(HashMap::new())),
-        }
+        Self::build_inner(config, None, false)
+            .expect("infallible CpuBackend construction clamps invalid thread counts")
     }
 
     /// Create a CPU backend with optional operator profiling instrumentation.
     pub fn with_profiler(config: CpuBackendConfig, profiler: Arc<CpuProfiler>) -> Self {
-        let mut backend = Self::with_config(config);
-        backend.profiler = Some(profiler);
-        backend
+        Self::build_inner(config, Some(profiler), false)
+            .expect("infallible CpuBackend construction clamps invalid thread counts")
+    }
+
+    fn build_inner(
+        config: CpuBackendConfig,
+        profiler: Option<Arc<CpuProfiler>>,
+        strict: bool,
+    ) -> Result<Self> {
+        let dispatcher = CpuKernelDispatcher::new(config.execution_mode, config.tier_override);
+        let auto_default = dispatcher.capabilities().recommended_default_threads();
+
+        let (decode_threads, prefill_threads, pool_workers) = if config.execution_mode
+            == CpuExecutionMode::ScalarReference
+        {
+            // ScalarReference always stays strictly single-threaded bit-exact reference.
+            (1, 1, 1)
+        } else {
+            let base = match config.threads {
+                ThreadCount::Auto => auto_default,
+                ThreadCount::Fixed(n) => {
+                    if strict && (n == 0 || n > MAX_CPU_THREADS) {
+                        return Err(BackendError::InvalidArgument {
+                            op: "CpuBackend::try_with_config",
+                            message: format!("threads must be in 1..={MAX_CPU_THREADS}, got {n}"),
+                        });
+                    }
+                    n.clamp(1, MAX_CPU_THREADS)
+                }
+            };
+            let dec = match config.decode_threads {
+                Some(n) => {
+                    if strict && (n == 0 || n > MAX_CPU_THREADS) {
+                        return Err(BackendError::InvalidArgument {
+                            op: "CpuBackend::try_with_config",
+                            message: format!(
+                                "decode_threads must be in 1..={MAX_CPU_THREADS}, got {n}"
+                            ),
+                        });
+                    }
+                    n.clamp(1, MAX_CPU_THREADS)
+                }
+                None => base,
+            };
+            let pre = match config.prefill_threads {
+                Some(n) => {
+                    if strict && (n == 0 || n > MAX_CPU_THREADS) {
+                        return Err(BackendError::InvalidArgument {
+                            op: "CpuBackend::try_with_config",
+                            message: format!(
+                                "prefill_threads must be in 1..={MAX_CPU_THREADS}, got {n}"
+                            ),
+                        });
+                    }
+                    n.clamp(1, MAX_CPU_THREADS)
+                }
+                None => base,
+            };
+            (dec, pre, base.max(dec).max(pre))
+        };
+
+        let thread_pool = match CpuThreadPool::try_new(pool_workers) {
+            Ok(pool) => Arc::new(pool),
+            Err(err) if strict => return Err(err),
+            Err(_) => Arc::new(
+                CpuThreadPool::try_new(1).expect("single-threaded pool spawns zero OS threads"),
+            ),
+        };
+        let actual_workers = thread_pool.worker_count();
+
+        Ok(Self {
+            config,
+            dispatcher,
+            thread_pool,
+            decode_threads: decode_threads.min(actual_workers),
+            prefill_threads: prefill_threads.min(actual_workers),
+            buffer_pool: CpuBufferPool::new(),
+            profiler,
+            peak_temp_buffer_bytes: Arc::new(AtomicU64::new(0)),
+            rope_inv_freq_cache: Arc::new(Mutex::new(HashMap::new())),
+        })
     }
 
     pub fn config(&self) -> CpuBackendConfig {
@@ -175,6 +320,31 @@ impl CpuBackend {
         self.dispatcher.active_tier()
     }
 
+    /// Total worker count in this backend's reusable thread pool (including caller).
+    pub fn worker_count(&self) -> usize {
+        self.thread_pool.worker_count()
+    }
+
+    pub fn decode_threads(&self) -> usize {
+        self.decode_threads
+    }
+
+    pub fn prefill_threads(&self) -> usize {
+        self.prefill_threads
+    }
+
+    pub fn thread_pool(&self) -> &CpuThreadPool {
+        &self.thread_pool
+    }
+
+    pub fn thread_pool_stats(&self) -> ThreadPoolStats {
+        self.thread_pool.stats()
+    }
+
+    pub fn buffer_pool_stats(&self) -> BufferPoolStats {
+        self.buffer_pool.stats()
+    }
+
     pub fn profiler(&self) -> Option<&Arc<CpuProfiler>> {
         self.profiler.as_ref()
     }
@@ -185,30 +355,58 @@ impl CpuBackend {
         self.dispatcher.capabilities()
     }
 
-    /// Report active CPU features, selected per-encoding/per-operation kernel
-    /// implementations, transformed-weight memory (0 bytes), and peak temporary
-    /// scratch buffer bytes.
+    /// Report active CPU features, worker pool configuration, selected
+    /// per-encoding/per-operation kernel implementations, transformed-weight
+    /// memory (0 bytes), per-worker scratch memory, and activation buffer pool stats.
     pub fn kernel_report(&self) -> CpuKernelReport {
-        self.dispatcher.report(self.peak_temp_buffer_bytes())
+        self.dispatcher.report(
+            self.config.threads,
+            self.decode_threads,
+            self.prefill_threads,
+            self.peak_temp_buffer_bytes(),
+            self.thread_pool.stats(),
+            self.buffer_pool.stats(),
+        )
     }
 
-    /// Peak temporary scratch buffer memory (e.g. `A_pack`) allocated by this backend.
+    /// Peak per-worker activation packing buffer memory (`A_pack`, bounded `<= 66 KiB`).
     pub fn peak_temp_buffer_bytes(&self) -> u64 {
-        self.peak_temp_buffer_bytes.load(Ordering::Relaxed)
+        self.peak_temp_buffer_bytes
+            .load(Ordering::Relaxed)
+            .max(self.thread_pool.peak_a_pack_bytes_per_worker())
     }
 
-    /// Reset the tracked temporary-buffer high-water mark to current capacity.
+    /// Aggregate peak scratch memory across all pool workers (`a_pack` + private
+    /// output and attention scratch).
+    pub fn peak_worker_scratch_bytes(&self) -> u64 {
+        self.thread_pool.peak_worker_scratch_bytes()
+    }
+
+    /// Reset the tracked temporary-buffer and worker-scratch high-water marks.
     pub fn reset_temp_buffer_peak(&self) {
-        let cur = self
-            .scratch_a_pack
-            .lock()
-            .map_or(0, |v| (v.capacity() * std::mem::size_of::<f32>()) as u64);
+        self.thread_pool.reset_scratch_peak();
+        let cur = self.thread_pool.peak_a_pack_bytes_per_worker();
         self.peak_temp_buffer_bytes.store(cur, Ordering::Relaxed);
     }
 
     fn record_temp_buffer_bytes(&self, bytes: u64) {
         self.peak_temp_buffer_bytes
             .fetch_max(bytes, Ordering::Relaxed);
+    }
+
+    fn alloc_zeroed(&self, len: usize) -> (Vec<f32>, bool) {
+        self.buffer_pool.checkout_zeroed(len)
+    }
+
+    fn alloc_empty(&self, cap: usize) -> (Vec<f32>, bool) {
+        self.buffer_pool.checkout_empty(cap)
+    }
+
+    fn wrap_tensor(&self, shape: Vec<usize>, data: Vec<f32>) -> CpuTensor {
+        CpuTensor {
+            shape,
+            data: self.buffer_pool.wrap(data),
+        }
     }
 
     fn get_or_compute_rope_inv_freq(&self, theta: f32, head_dim: usize) -> Arc<[f32]> {
@@ -343,12 +541,19 @@ impl CpuWeight {
 
 /// Contiguous row-major FP32 activation tensor on the CPU.
 ///
-/// Backed by `Arc<[f32]>` so `Backend::reshape` executes in `O(1)` with zero
-/// data copy and zero heap allocation.
-#[derive(Debug, Clone, PartialEq)]
+/// Backed by `Arc<PooledBuffer>` so `Backend::reshape` executes in `O(1)` with
+/// zero data copy and zero heap allocation, and steady-state activation buffers
+/// return cleanly to [`CpuBufferPool`] on drop.
+#[derive(Debug, Clone)]
 pub struct CpuTensor {
     shape: Vec<usize>,
-    data: Arc<[f32]>,
+    data: Arc<PooledBuffer>,
+}
+
+impl PartialEq for CpuTensor {
+    fn eq(&self, other: &Self) -> bool {
+        self.shape == other.shape && self.as_slice() == other.as_slice()
+    }
 }
 
 impl CpuTensor {
@@ -365,8 +570,16 @@ impl CpuTensor {
         }
         Ok(Self {
             shape,
-            data: Arc::from(data),
+            data: PooledBuffer::unpooled(data),
         })
+    }
+
+    pub(crate) fn from_pooled(shape: Vec<usize>, data: Arc<PooledBuffer>) -> Self {
+        Self { shape, data }
+    }
+
+    pub(crate) fn data_arc(&self) -> Arc<PooledBuffer> {
+        Arc::clone(&self.data)
     }
 
     pub fn shape(&self) -> &[usize] {
@@ -374,7 +587,7 @@ impl CpuTensor {
     }
 
     pub fn as_slice(&self) -> &[f32] {
-        &self.data
+        self.data.as_slice()
     }
 }
 
@@ -441,7 +654,26 @@ impl Backend for CpuBackend {
         start_pos: usize,
         scale: f32,
     ) -> Result<Self::Tensor> {
-        cache.append_and_attend(layer, q, k, v, start_pos, scale, self.profiler.as_deref())
+        let q_seq = q.shape().first().copied().unwrap_or(1);
+        let max_workers = if self.dispatcher.mode() == CpuExecutionMode::ScalarReference {
+            1
+        } else if q_seq <= 1 {
+            self.decode_threads
+        } else {
+            self.prefill_threads
+        };
+        cache.append_and_attend(
+            layer,
+            q,
+            k,
+            v,
+            start_pos,
+            scale,
+            &self.thread_pool,
+            max_workers,
+            &self.buffer_pool,
+            self.profiler.as_deref(),
+        )
     }
 
     fn commit_kv_cache(&self, cache: &mut Self::KvCache, new_seq_len: usize) -> Result<()> {
@@ -608,7 +840,7 @@ impl Backend for CpuBackend {
             }
         })?;
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut out = vec![0.0f32; total];
+        let (mut out, alloc_fresh) = self.alloc_zeroed(total);
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         let mut decode_ns = 0u64;
         let mut blocks_decoded = 0u64;
@@ -674,7 +906,7 @@ impl Backend for CpuBackend {
         }
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let alloc_bytes = (total * 4) as u64;
+            let alloc_bytes = if alloc_fresh { (total * 4) as u64 } else { 0 };
             if blocks_decoded > 0 {
                 p.record_substage(
                     ProfileOp::QuantizedBlockDecode,
@@ -689,7 +921,7 @@ impl Backend for CpuBackend {
                 inclusive_ns,
                 decode_ns,
                 alloc_ns,
-                1,
+                u64::from(alloc_fresh),
                 alloc_bytes,
                 total as u64,
                 bytes_read,
@@ -705,10 +937,7 @@ impl Backend for CpuBackend {
                 0,
             );
         }
-        Ok(CpuTensor {
-            shape: vec![token_ids.len(), hidden_size],
-            data: Arc::from(out),
-        })
+        Ok(self.wrap_tensor(vec![token_ids.len(), hidden_size], out))
     }
 
     fn rms_norm(
@@ -753,7 +982,7 @@ impl Backend for CpuBackend {
             });
         };
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut out = vec![0.0f32; input.data.len()];
+        let (mut out, alloc_fresh) = self.alloc_zeroed(input.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         let w_bytes = &weight.inner.data;
         for (src_row, dst_row) in input
@@ -807,22 +1036,20 @@ impl Backend for CpuBackend {
         }
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let alloc_bytes = (out.len() * 4) as u64;
+            let elem_bytes = (out.len() * 4) as u64;
+            let alloc_bytes = if alloc_fresh { elem_bytes } else { 0 };
             p.record_op(
                 ProfileOp::RmsNorm,
                 inclusive_ns,
                 0,
                 alloc_ns,
-                1,
+                u64::from(alloc_fresh),
                 alloc_bytes,
                 out.len() as u64,
-                alloc_bytes + w_bytes.len() as u64,
+                elem_bytes + w_bytes.len() as u64,
             );
         }
-        Ok(CpuTensor {
-            shape: input.shape.clone(),
-            data: Arc::from(out),
-        })
+        Ok(self.wrap_tensor(input.shape.clone(), out))
     }
 
     fn matvec(&self, input: &Self::Tensor, weight: &Self::Weight) -> Result<Self::Tensor> {
@@ -854,25 +1081,22 @@ impl Backend for CpuBackend {
         }
         let (n, k) = (*n, *k);
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut out = vec![0.0f32; n];
+        let (mut out, alloc_fresh) = self.alloc_zeroed(n);
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        let x = &input.data;
         let w_data = &weight.inner.data;
-        let mut q_metrics = quant::QuantKernelMetrics::default();
         let is_quant = weight.is_quantized();
-        match weight.encoding() {
-            WeightEncoding::Dense(dtype) => {
-                self.dispatcher
-                    .dense_matvec(dtype, w_data, x, &mut out, k)?;
-            }
-            WeightEncoding::Block(block_enc) => {
-                let time_blocks =
-                    profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
-                q_metrics =
-                    self.dispatcher
-                        .quant_matvec(block_enc, w_data, x, &mut out, k, time_blocks)?;
-            }
-        }
+        let time_blocks =
+            profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
+        let (q_metrics, _used_workers, sync_ns) = self.dispatcher.matvec_parallel(
+            &self.thread_pool,
+            self.decode_threads,
+            weight,
+            input,
+            &mut out,
+            k,
+            profiler.is_some(),
+            time_blocks,
+        )?;
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let is_vocab = p.is_output_weight(weight);
@@ -899,13 +1123,16 @@ impl Backend for CpuBackend {
                     w_bytes,
                 );
             }
+            if sync_ns > 0 {
+                p.record_substage(ProfileOp::ThreadPoolSync, 1, sync_ns, n as u64, 0);
+            }
             p.record_op(
                 op,
                 inclusive_ns,
                 q_metrics.decode_ns,
                 alloc_ns,
-                1,
-                (n * 4) as u64,
+                u64::from(alloc_fresh),
+                if alloc_fresh { (n * 4) as u64 } else { 0 },
                 macs,
                 w_bytes,
             );
@@ -920,10 +1147,7 @@ impl Backend for CpuBackend {
                 macs,
             );
         }
-        Ok(CpuTensor {
-            shape: vec![1, n],
-            data: Arc::from(out),
-        })
+        Ok(self.wrap_tensor(vec![1, n], out))
     }
 
     fn matmul(&self, input: &Self::Tensor, weight: &Self::Weight) -> Result<Self::Tensor> {
@@ -955,50 +1179,28 @@ impl Backend for CpuBackend {
                 message: "output size overflow".into(),
             })?;
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut out = vec![0.0f32; total];
+        let (mut out, alloc_fresh) = self.alloc_zeroed(total);
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         let w_data = &weight.inner.data;
-        let mut q_metrics = quant::QuantKernelMetrics::default();
         let is_quant = weight.is_quantized();
         let blocked_dense = self.dispatcher.uses_blocked_dense_matmul();
+        let time_blocks =
+            profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
 
-        let mut scratch_guard = self
-            .scratch_a_pack
-            .lock()
-            .expect("cpu scratch buffer mutex poisoned");
-
-        match weight.encoding() {
-            WeightEncoding::Dense(dtype) => {
-                self.dispatcher.dense_matmul(
-                    dtype,
-                    w_data,
-                    &input.data,
-                    &mut out,
-                    m,
-                    n,
-                    k,
-                    &mut scratch_guard,
-                )?;
-            }
-            WeightEncoding::Block(block_enc) => {
-                let time_blocks =
-                    profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
-                q_metrics = self.dispatcher.quant_matmul(
-                    block_enc,
-                    w_data,
-                    &input.data,
-                    &mut out,
-                    m,
-                    n,
-                    k,
-                    &mut scratch_guard,
-                    profiler.is_some(),
-                    time_blocks,
-                )?;
-            }
-        }
-        let temp_bytes = (scratch_guard.capacity() * std::mem::size_of::<f32>()) as u64;
-        drop(scratch_guard);
+        let (q_metrics, _used_workers, sync_ns) = self.dispatcher.matmul_parallel(
+            &self.thread_pool,
+            self.prefill_threads,
+            weight,
+            input,
+            &mut out,
+            m,
+            n,
+            k,
+            profiler.is_some(),
+            profiler.is_some(),
+            time_blocks,
+        )?;
+        let temp_bytes = self.thread_pool.peak_a_pack_bytes_per_worker();
         self.record_temp_buffer_bytes(temp_bytes);
 
         if let Some(p) = profiler {
@@ -1034,9 +1236,13 @@ impl Backend for CpuBackend {
                     w_bytes,
                 );
             }
+            if sync_ns > 0 {
+                p.record_substage(ProfileOp::ThreadPoolSync, 1, sync_ns, total as u64, 0);
+            }
             let total_alloc_ns = alloc_ns + q_metrics.scratch_alloc_ns;
-            let total_alloc_count = 1 + q_metrics.scratch_alloc_count;
-            let total_alloc_bytes = (total * 4) as u64 + q_metrics.scratch_alloc_bytes;
+            let total_alloc_count = u64::from(alloc_fresh) + q_metrics.scratch_alloc_count;
+            let total_alloc_bytes =
+                if alloc_fresh { (total * 4) as u64 } else { 0 } + q_metrics.scratch_alloc_bytes;
             p.record_op(
                 op,
                 inclusive_ns,
@@ -1058,10 +1264,7 @@ impl Backend for CpuBackend {
                 macs,
             );
         }
-        Ok(CpuTensor {
-            shape: vec![m, n],
-            data: Arc::from(out),
-        })
+        Ok(self.wrap_tensor(vec![m, n], out))
     }
 
     fn linear(
@@ -1110,7 +1313,7 @@ impl Backend for CpuBackend {
                     *y += b;
                 }
             }
-            out.data = Arc::from(out_vec);
+            out.data = self.buffer_pool.wrap(out_vec);
             if let Some(p) = profiler {
                 let ns = t_bias.map_or(0, |t| t.elapsed().as_nanos() as u64);
                 p.record_op(
@@ -1189,9 +1392,18 @@ impl Backend for CpuBackend {
         let half = head_dim / 2;
         let inv_freq = self.get_or_compute_rope_inv_freq(theta, head_dim);
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut cos = vec![0.0f32; half];
-        let mut sin = vec![0.0f32; half];
-        let mut out = vec![0.0f32; input.data.len()];
+        let mut cos_stack = [0.0f32; 128];
+        let mut sin_stack = [0.0f32; 128];
+        let mut cos_heap = Vec::new();
+        let mut sin_heap = Vec::new();
+        let (cos, sin): (&mut [f32], &mut [f32]) = if half <= cos_stack.len() {
+            (&mut cos_stack[..half], &mut sin_stack[..half])
+        } else {
+            cos_heap.resize(half, 0.0f32);
+            sin_heap.resize(half, 0.0f32);
+            (cos_heap.as_mut_slice(), sin_heap.as_mut_slice())
+        };
+        let (mut out, alloc_fresh) = self.alloc_zeroed(input.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         let token_stride = num_heads * head_dim;
         for t in 0..seq_len {
@@ -1217,22 +1429,22 @@ impl Backend for CpuBackend {
         }
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let alloc_bytes = ((2 * half + out.len()) * 4) as u64;
+            let heap_extra = if half > 128 { 2 } else { 0 };
+            let alloc_count = u64::from(alloc_fresh) + heap_extra;
+            let alloc_bytes = (if alloc_fresh { out.len() * 4 } else { 0 }
+                + if half > 128 { 2 * half * 4 } else { 0 }) as u64;
             p.record_op(
                 ProfileOp::RopeSplitHalf,
                 inclusive_ns,
                 0,
                 alloc_ns,
-                3,
+                alloc_count,
                 alloc_bytes,
                 out.len() as u64,
                 (out.len() * 4) as u64,
             );
         }
-        Ok(CpuTensor {
-            shape: input.shape.clone(),
-            data: Arc::from(out),
-        })
+        Ok(self.wrap_tensor(input.shape.clone(), out))
     }
 
     fn causal_gqa(
@@ -1308,66 +1520,175 @@ impl Backend for CpuBackend {
         let q_stride = q_heads * head_dim;
         let kv_stride = kv_heads * head_dim;
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut out = vec![0.0f32; q.data.len()];
-        let mut scores = vec![0.0f32; seq_len];
+        let (mut out, alloc_fresh) = self.alloc_zeroed(q.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
 
-        for qh in 0..q_heads {
-            let kvh = qh / group_size;
-            for t in 0..seq_len {
-                let q_vec =
-                    &q.data[t * q_stride + qh * head_dim..t * q_stride + (qh + 1) * head_dim];
-                let mut max_score = f32::NEG_INFINITY;
-                for (s, score) in scores.iter_mut().enumerate().take(t + 1) {
-                    let k_base = s * kv_stride + kvh * head_dim;
-                    let k_vec = &k.data[k_base..k_base + head_dim];
-                    let mut dot = 0.0f32;
-                    for (&qv, &kv) in q_vec.iter().zip(k_vec.iter()) {
-                        dot += qv * kv;
+        let avg_attend = seq_len.div_ceil(2);
+        let attn_macs = q_heads
+            .saturating_mul(seq_len)
+            .saturating_mul(avg_attend)
+            .saturating_mul(head_dim);
+        let max_workers = if self.dispatcher.mode() == CpuExecutionMode::ScalarReference {
+            1
+        } else if seq_len <= 1 {
+            self.decode_threads
+        } else {
+            self.prefill_threads
+        }
+        .min(self.thread_pool.worker_count());
+
+        let mut extra_alloc_count = u64::from(alloc_fresh);
+        let mut extra_alloc_bytes = if alloc_fresh {
+            (q.data.len() * 4) as u64
+        } else {
+            0
+        };
+
+        if max_workers >= 2 && attn_macs >= 24_576 && q_heads * seq_len >= 2 {
+            let total_tasks = q_heads * seq_len;
+            let plan_workers = max_workers.min(total_tasks);
+            let bounds = kvcache::build_causal_task_bounds(q_heads, seq_len, 0, plan_workers);
+            let bounds_bg = bounds.clone();
+            let q_arc = q.data_arc();
+            let k_arc = k.data_arc();
+            let v_arc = v.data_arc();
+            let q_sl = q.as_slice();
+            let k_sl = k.as_slice();
+            let v_sl = v.as_slice();
+
+            let (_, sync_ns) = self.thread_pool.execute_split(
+                plan_workers,
+                profiler.is_some(),
+                out.as_mut_slice(),
+                |out, actual_w, scratch| {
+                    let (task0, task1) = if actual_w == 1 {
+                        (0, total_tasks)
+                    } else {
+                        (bounds[0], bounds[1])
+                    };
+                    if scratch.scores_buf.len() < seq_len {
+                        scratch.scores_buf.resize(seq_len, 0.0f32);
                     }
-                    let scaled = dot * scale;
-                    *score = scaled;
-                    if scaled > max_score {
-                        max_score = scaled;
+                    let scores = &mut scratch.scores_buf[..seq_len];
+                    for task_idx in task0..task1 {
+                        let qh = task_idx / seq_len;
+                        let t = task_idx % seq_len;
+                        let kvh = qh / group_size;
+                        let q_base = t * q_stride + qh * head_dim;
+                        kvcache::attend_single_vector(
+                            &q_sl[q_base..q_base + head_dim],
+                            k_sl,
+                            v_sl,
+                            kv_stride,
+                            kvh * head_dim,
+                            t + 1,
+                            head_dim,
+                            scale,
+                            &mut scores[..t + 1],
+                            &mut out[q_base..q_base + head_dim],
+                        );
                     }
+                    Ok(())
+                },
+                move |wid, _actual_w, scratch| {
+                    let task0 = bounds_bg[wid];
+                    let task1 = bounds_bg[wid + 1];
+                    let count = task1 - task0;
+                    if count == 0 {
+                        return Ok(());
+                    }
+                    if scratch.scores_buf.len() < seq_len {
+                        scratch.scores_buf.resize(seq_len, 0.0f32);
+                    }
+                    scratch.out_buf.clear();
+                    scratch.out_buf.resize(count * head_dim, 0.0f32);
+                    let scores = &mut scratch.scores_buf[..seq_len];
+                    let q_ref = q_arc.as_slice();
+                    let k_ref = k_arc.as_slice();
+                    let v_ref = v_arc.as_slice();
+                    for (local_idx, task_idx) in (task0..task1).enumerate() {
+                        let qh = task_idx / seq_len;
+                        let t = task_idx % seq_len;
+                        let kvh = qh / group_size;
+                        let q_base = t * q_stride + qh * head_dim;
+                        let dst_base = local_idx * head_dim;
+                        kvcache::attend_single_vector(
+                            &q_ref[q_base..q_base + head_dim],
+                            k_ref,
+                            v_ref,
+                            kv_stride,
+                            kvh * head_dim,
+                            t + 1,
+                            head_dim,
+                            scale,
+                            &mut scores[..t + 1],
+                            &mut scratch.out_buf[dst_base..dst_base + head_dim],
+                        );
+                    }
+                    Ok(())
+                },
+                |out, wid, _actual_w, scratch| {
+                    let task0 = bounds[wid];
+                    let task1 = bounds[wid + 1];
+                    for (local_idx, task_idx) in (task0..task1).enumerate() {
+                        let qh = task_idx / seq_len;
+                        let t = task_idx % seq_len;
+                        let q_base = t * q_stride + qh * head_dim;
+                        let src_base = local_idx * head_dim;
+                        out[q_base..q_base + head_dim]
+                            .copy_from_slice(&scratch.out_buf[src_base..src_base + head_dim]);
+                    }
+                    Ok(())
+                },
+            )?;
+            if let Some(p) = profiler {
+                if sync_ns > 0 {
+                    p.record_substage(
+                        ProfileOp::ThreadPoolSync,
+                        1,
+                        sync_ns,
+                        q.data.len() as u64,
+                        0,
+                    );
                 }
-                let mut sum_exp = 0.0f32;
-                for score in scores.iter_mut().take(t + 1) {
-                    let w = (*score - max_score).exp();
-                    *score = w;
-                    sum_exp += w;
-                }
-                let inv_sum = 1.0f32 / sum_exp;
-                let out_vec =
-                    &mut out[t * q_stride + qh * head_dim..t * q_stride + (qh + 1) * head_dim];
-                for (s, &weight) in scores.iter().enumerate().take(t + 1) {
-                    let prob = weight * inv_sum;
-                    let v_base = s * kv_stride + kvh * head_dim;
-                    let v_vec = &v.data[v_base..v_base + head_dim];
-                    for (dst, &vv) in out_vec.iter_mut().zip(v_vec.iter()) {
-                        *dst += prob * vv;
-                    }
+            }
+        } else {
+            let mut scores = vec![0.0f32; seq_len];
+            extra_alloc_count += 1;
+            extra_alloc_bytes += (seq_len * 4) as u64;
+            for qh in 0..q_heads {
+                let kvh = qh / group_size;
+                for t in 0..seq_len {
+                    let q_base = t * q_stride + qh * head_dim;
+                    kvcache::attend_single_vector(
+                        &q.data[q_base..q_base + head_dim],
+                        &k.data,
+                        &v.data,
+                        kv_stride,
+                        kvh * head_dim,
+                        t + 1,
+                        head_dim,
+                        scale,
+                        &mut scores[..t + 1],
+                        &mut out[q_base..q_base + head_dim],
+                    );
                 }
             }
         }
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let alloc_bytes = ((q.data.len() + seq_len) * 4) as u64;
             p.record_op(
                 ProfileOp::CausalGqa,
                 inclusive_ns,
                 0,
                 alloc_ns,
-                2,
-                alloc_bytes,
+                extra_alloc_count,
+                extra_alloc_bytes,
                 q.data.len() as u64,
-                alloc_bytes,
+                ((q.data.len() + seq_len) * 4) as u64,
             );
         }
-        Ok(CpuTensor {
-            shape: q.shape.clone(),
-            data: Arc::from(out),
-        })
+        Ok(self.wrap_tensor(q.shape.clone(), out))
     }
 
     fn add(&self, a: &Self::Tensor, b: &Self::Tensor) -> Result<Self::Tensor> {
@@ -1380,27 +1701,24 @@ impl Backend for CpuBackend {
             });
         }
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut data = Vec::with_capacity(a.data.len());
+        let (mut data, alloc_fresh) = self.alloc_empty(a.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         data.extend(a.data.iter().zip(b.data.iter()).map(|(&x, &y)| x + y));
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let alloc_bytes = (data.len() * 4) as u64;
+            let elem_bytes = (data.len() * 4) as u64;
             p.record_op(
                 ProfileOp::ResidualAdd,
                 inclusive_ns,
                 0,
                 alloc_ns,
-                1,
-                alloc_bytes,
+                u64::from(alloc_fresh),
+                if alloc_fresh { elem_bytes } else { 0 },
                 data.len() as u64,
-                alloc_bytes * 3,
+                elem_bytes * 3,
             );
         }
-        Ok(CpuTensor {
-            shape: a.shape.clone(),
-            data: Arc::from(data),
-        })
+        Ok(self.wrap_tensor(a.shape.clone(), data))
     }
 
     fn swiglu(&self, gate: &Self::Tensor, up: &Self::Tensor) -> Result<Self::Tensor> {
@@ -1413,7 +1731,7 @@ impl Backend for CpuBackend {
             });
         }
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut data = Vec::with_capacity(gate.data.len());
+        let (mut data, alloc_fresh) = self.alloc_empty(gate.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         data.extend(gate.data.iter().zip(up.data.iter()).map(|(&g, &u)| {
             let silu = g / (1.0f32 + (-g).exp());
@@ -1421,22 +1739,19 @@ impl Backend for CpuBackend {
         }));
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let alloc_bytes = (data.len() * 4) as u64;
+            let elem_bytes = (data.len() * 4) as u64;
             p.record_op(
                 ProfileOp::Swiglu,
                 inclusive_ns,
                 0,
                 alloc_ns,
-                1,
-                alloc_bytes,
+                u64::from(alloc_fresh),
+                if alloc_fresh { elem_bytes } else { 0 },
                 data.len() as u64,
-                alloc_bytes * 3,
+                elem_bytes * 3,
             );
         }
-        Ok(CpuTensor {
-            shape: gate.shape.clone(),
-            data: Arc::from(data),
-        })
+        Ok(self.wrap_tensor(gate.shape.clone(), data))
     }
 
     fn slice_last_row(&self, input: &Self::Tensor) -> Result<Self::Tensor> {
@@ -1455,7 +1770,8 @@ impl Backend for CpuBackend {
             });
         }
         let start = (*rows - 1) * (*cols);
-        let data = input.data[start..start + *cols].to_vec();
+        let (mut data, alloc_fresh) = self.alloc_empty(*cols);
+        data.extend_from_slice(&input.data[start..start + *cols]);
         if let Some(p) = profiler {
             let ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let bytes = (data.len() * 4) as u64;
@@ -1464,16 +1780,13 @@ impl Backend for CpuBackend {
                 ns,
                 0,
                 ns,
-                1,
-                bytes,
+                u64::from(alloc_fresh),
+                if alloc_fresh { bytes } else { 0 },
                 data.len() as u64,
                 bytes,
             );
         }
-        Ok(CpuTensor {
-            shape: vec![1, *cols],
-            data: Arc::from(data),
-        })
+        Ok(self.wrap_tensor(vec![1, *cols], data))
     }
 }
 

@@ -1924,8 +1924,17 @@ pub(crate) unsafe fn matvec_q4_k_avx2(w_bytes: &[u8], x: &[f32], out: &mut [f32]
     let mask_0f = _mm256_set1_epi8(0x0f);
 
     // Precompute the 32-element activation sub-block sums once for the entire matvec
-    // (`k / 32` floats — e.g. 64 floats = 256 B for K=2048). Reused across all N rows!
-    let mut x_sums_all = vec![0.0f32; num_blocks * 8];
+    // (`k / 32` floats — e.g. 64 floats = 256 B for K=2048). Uses a zero-allocation
+    // stack buffer for all standard hidden/FFN sizes (`k <= 8192`), avoiding heap
+    // allocator contention across parallel workers.
+    let mut stack_sums = [0.0f32; 256];
+    let mut heap_sums = Vec::new();
+    let x_sums_all: &mut [f32] = if num_blocks * 8 <= stack_sums.len() {
+        &mut stack_sums[..num_blocks * 8]
+    } else {
+        heap_sums.resize(num_blocks * 8, 0.0f32);
+        heap_sums.as_mut_slice()
+    };
     for blk in 0..num_blocks {
         for g in 0..8 {
             let base = blk * 256 + g * 32;

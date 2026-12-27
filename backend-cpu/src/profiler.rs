@@ -80,10 +80,12 @@ pub enum ProfileOp {
     LinearBiasAdd,
     /// Aggregate heap allocation & zero-initialization inside all operators.
     TensorAllocScratch,
+    /// Thread-pool dispatch, barrier synchronization, and output collection sub-stage.
+    ThreadPoolSync,
 }
 
 impl ProfileOp {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::EmbeddingLookup,
         Self::DenseMatvec,
         Self::DenseMatmul,
@@ -109,6 +111,7 @@ impl ProfileOp {
         Self::TensorToF32Vec,
         Self::LinearBiasAdd,
         Self::TensorAllocScratch,
+        Self::ThreadPoolSync,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -138,6 +141,7 @@ impl ProfileOp {
             Self::TensorToF32Vec => "tensor_to_f32_vec",
             Self::LinearBiasAdd => "linear_bias_add",
             Self::TensorAllocScratch => "tensor_alloc_scratch",
+            Self::ThreadPoolSync => "thread_pool_sync",
         }
     }
 }

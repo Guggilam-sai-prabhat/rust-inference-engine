@@ -1,12 +1,9 @@
-//! Portable runtime CPU feature detection with safe scalar fallback.
+//! Portable runtime CPU feature and topology detection with safe scalar fallback.
 //!
-//! Runtime Milestone 5A establishes the detection and dispatch-tier selection
-//! contract while keeping all execution on the verified scalar reference
-//! kernels (`SimdTier::Scalar`). Subsequent milestones (5B–5E) will bind SIMD
-//! and multithreaded kernel implementations to the detected tiers.
-//!
-//! Uses only safe `std::arch::is_*_feature_detected!` runtime queries and
-//! compile-time `cfg!(target_feature = ...)` checks, preserving
+//! Uses only safe `std::arch::is_*_feature_detected!` runtime queries,
+//! compile-time `cfg!(target_feature = ...)` checks, and safe OS topology reads
+//! (Linux sysfs / `/proc/cpuinfo` with conservative SMT-aware fallback on
+//! platforms without a safe topology file interface), preserving
 //! `#![forbid(unsafe_code)]`.
 
 use std::fmt;
@@ -266,6 +263,12 @@ impl Aarch64Features {
 pub struct CpuCapabilities {
     pub arch: CpuArch,
     pub logical_threads: usize,
+    /// Detected (or conservatively estimated) physical CPU core count (`>= 1`).
+    pub physical_cores: usize,
+    /// `true` when `physical_cores` was read directly from OS hardware topology
+    /// (e.g. Linux sysfs / `/proc/cpuinfo`); `false` when conservatively
+    /// estimated from `logical_threads` under `#![forbid(unsafe_code)]`.
+    pub physical_cores_exact: bool,
     pub x86_runtime: X86Features,
     pub x86_compiled: X86Features,
     pub aarch64_runtime: Aarch64Features,
@@ -275,7 +278,6 @@ pub struct CpuCapabilities {
     /// Highest SIMD tier compiled into the binary baseline (`cfg!(target_feature)`).
     pub compiled_baseline_tier: SimdTier,
     /// Active execution tier used by the current backend instance.
-    /// In Runtime 5A, this is always `SimdTier::Scalar` (reference mode).
     pub active_tier: SimdTier,
 }
 
@@ -293,6 +295,7 @@ impl CpuCapabilities {
         let logical_threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
+        let (physical_cores, physical_cores_exact) = detect_physical_cores(arch, logical_threads);
         let x86_runtime = X86Features::detect_runtime();
         let x86_compiled = X86Features::detect_compiled();
         let aarch64_runtime = Aarch64Features::detect_runtime();
@@ -304,14 +307,34 @@ impl CpuCapabilities {
         Self {
             arch,
             logical_threads,
+            physical_cores,
+            physical_cores_exact,
             x86_runtime,
             x86_compiled,
             aarch64_runtime,
             aarch64_compiled,
             best_hardware_tier,
             compiled_baseline_tier,
-            // Runtime 5A does not enable SIMD kernels yet; scalar reference remains active.
             active_tier: SimdTier::Scalar,
+        }
+    }
+
+    /// Physical-core-aware default thread count for CPU inference.
+    ///
+    /// Defaults to physical cores (clamped to `1..=logical_threads`) to avoid
+    /// SMT cache thrashing and memory-channel contention during bandwidth-bound
+    /// token decoding while capturing full physical-core compute scaling.
+    pub const fn recommended_default_threads(&self) -> usize {
+        if self.physical_cores == 0 {
+            1
+        } else if self.physical_cores > self.logical_threads {
+            if self.logical_threads == 0 {
+                1
+            } else {
+                self.logical_threads
+            }
+        } else {
+            self.physical_cores
         }
     }
 
@@ -422,6 +445,136 @@ pub const fn select_tier(arch: CpuArch, x86: X86Features, aarch64: Aarch64Featur
     }
 }
 
+/// Detect physical core count safely under `#![forbid(unsafe_code)]`.
+///
+/// Returns `(physical_cores, exact)`. On Linux, reads sysfs CPU topology
+/// (`physical_package_id`, `core_id`) with `/proc/cpuinfo` fallback for an
+/// exact physical core count. On platforms without a safe topology file
+/// interface (such as Windows without FFI), estimates physical cores on
+/// SMT-capable `x86_64` hosts as `logical_threads / 2` when
+/// `logical_threads >= 4 && logical_threads % 2 == 0` so auto-threading
+/// avoids SMT oversubscription.
+pub fn detect_physical_cores(arch: CpuArch, logical_threads: usize) -> (usize, bool) {
+    let logical = logical_threads.max(1);
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(exact) = detect_linux_sysfs_physical_cores() {
+            return (exact.clamp(1, logical), true);
+        }
+        if let Some(exact) = detect_linux_proc_cpuinfo_physical_cores() {
+            return (exact.clamp(1, logical), true);
+        }
+    }
+
+    (estimate_physical_cores(arch, logical), false)
+}
+
+/// Pure conservative physical-core estimator used when exact OS topology is
+/// unavailable without `unsafe` FFI.
+pub const fn estimate_physical_cores(arch: CpuArch, logical_threads: usize) -> usize {
+    if logical_threads <= 1 {
+        return 1;
+    }
+    match arch {
+        CpuArch::X86_64 => {
+            if logical_threads >= 4 && logical_threads % 2 == 0 {
+                logical_threads / 2
+            } else {
+                logical_threads
+            }
+        }
+        CpuArch::Aarch64 | CpuArch::Other(_) => logical_threads,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn detect_linux_sysfs_physical_cores() -> Option<usize> {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
+
+    let cpu_root = Path::new("/sys/devices/system/cpu");
+    let entries = fs::read_dir(cpu_root).ok()?;
+    let mut cores = BTreeSet::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let Some(suffix) = name_str.strip_prefix("cpu") else {
+            continue;
+        };
+        if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let path = entry.path();
+        // Skip offline CPUs if an `online` attribute exists and reads "0".
+        if let Ok(online) = fs::read_to_string(path.join("online")) {
+            if online.trim() == "0" {
+                continue;
+            }
+        }
+        let topo = path.join("topology");
+        let Ok(core_id) = fs::read_to_string(topo.join("core_id")) else {
+            continue;
+        };
+        let pkg_id = fs::read_to_string(topo.join("physical_package_id"))
+            .unwrap_or_else(|_| "0".to_string());
+        if let (Ok(pkg), Ok(core)) = (pkg_id.trim().parse::<u32>(), core_id.trim().parse::<u32>()) {
+            cores.insert((pkg, core));
+        }
+    }
+    (!cores.is_empty()).then_some(cores.len())
+}
+
+#[cfg(target_os = "linux")]
+fn detect_linux_proc_cpuinfo_physical_cores() -> Option<usize> {
+    let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    parse_proc_cpuinfo_physical_cores(&text)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_proc_cpuinfo_physical_cores(text: &str) -> Option<usize> {
+    use std::collections::BTreeSet;
+
+    let mut pairs = BTreeSet::new();
+    let mut cur_pkg: Option<u32> = None;
+    let mut cur_core: Option<u32> = None;
+    let mut fallback_cpu_cores: Option<usize> = None;
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if let (Some(pkg), Some(core)) = (cur_pkg.take(), cur_core.take()) {
+                pairs.insert((pkg, core));
+            }
+            continue;
+        }
+        let Some((key, val)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        match key {
+            "physical id" => cur_pkg = val.parse::<u32>().ok(),
+            "core id" => cur_core = val.parse::<u32>().ok(),
+            "cpu cores" if fallback_cpu_cores.is_none() => {
+                fallback_cpu_cores = val.parse::<usize>().ok().filter(|&n| n > 0);
+            }
+            _ => {}
+        }
+    }
+    if let (Some(pkg), Some(core)) = (cur_pkg, cur_core) {
+        pairs.insert((pkg, core));
+    }
+    if !pairs.is_empty() {
+        Some(pairs.len())
+    } else {
+        fallback_cpu_cores
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +583,11 @@ mod tests {
     fn runtime_detection_always_supports_scalar_and_positive_threads() {
         let caps = CpuCapabilities::detect();
         assert!(caps.logical_threads >= 1);
+        assert!(caps.physical_cores >= 1 && caps.physical_cores <= caps.logical_threads);
+        assert!(
+            caps.recommended_default_threads() >= 1
+                && caps.recommended_default_threads() <= caps.logical_threads
+        );
         assert!(caps.supports_tier(SimdTier::Scalar));
         assert!(caps.supports_tier(caps.best_hardware_tier));
         assert_eq!(caps.active_tier, SimdTier::Scalar);
@@ -437,6 +595,39 @@ mod tests {
             caps.resolve_tier(SimdTier::Scalar, false),
             Some(SimdTier::Scalar)
         );
+    }
+
+    #[test]
+    fn physical_core_estimator_and_proc_cpuinfo_parser_handle_smt() {
+        assert_eq!(estimate_physical_cores(CpuArch::X86_64, 1), 1);
+        assert_eq!(estimate_physical_cores(CpuArch::X86_64, 2), 2);
+        assert_eq!(estimate_physical_cores(CpuArch::X86_64, 4), 2);
+        assert_eq!(estimate_physical_cores(CpuArch::X86_64, 8), 4);
+        assert_eq!(estimate_physical_cores(CpuArch::X86_64, 16), 8);
+        assert_eq!(estimate_physical_cores(CpuArch::Aarch64, 8), 8);
+
+        let sample = "\
+processor\t: 0
+physical id\t: 0
+core id\t\t: 0
+cpu cores\t: 4
+
+processor\t: 1
+physical id\t: 0
+core id\t\t: 1
+cpu cores\t: 4
+
+processor\t: 2
+physical id\t: 0
+core id\t\t: 0
+cpu cores\t: 4
+
+processor\t: 3
+physical id\t: 0
+core id\t\t: 1
+cpu cores\t: 4
+";
+        assert_eq!(parse_proc_cpuinfo_physical_cores(sample), Some(2));
     }
 
     #[test]

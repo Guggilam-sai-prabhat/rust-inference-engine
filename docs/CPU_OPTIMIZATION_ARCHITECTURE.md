@@ -1,6 +1,6 @@
 # CPU Optimization Architecture & Runtime 5B–5E Implementation Plan
 
-**Status:** Runtime 5A baseline and Runtime 5B single-threaded SIMD/cache-blocked kernel optimization complete; Runtime 5C multithreading next  
+**Status:** Runtime 5A baseline, Runtime 5B single-threaded SIMD kernels, and Runtime 5C native multithreaded CPU inference complete; Runtime 5D SIMD attention & elementwise next  
 **Scope:** Independent Rust CPU backend (`engine-backend-cpu`), approved isolated leaf SIMD crate (`engine-cpu-kernels`), hardware-neutral `engine-backend` boundary, and `engine-sampler`  
 **Non-Goals (preserved unchanged):** RIF 1.1 wire format (`engine-format`), Vulkan execution (`backend-vk`), concurrent serving (`scheduler` / `server`), new quantization formats.
 
@@ -286,7 +286,7 @@ To ensure correctness never regresses during optimization:
 ```mermaid
 flowchart LR
     M5A["5A: Profiling & Arch<br/>(Complete)"] --> M5B["5B: 1T Dispatch, Dense &<br/>Tier-1 Quant SIMD (Complete)"]
-    M5B --> M5C["5C: Worker Thread Pool,<br/>Sampler & Buffer Pool"]
+    M5B --> M5C["5C: Worker Thread Pool,<br/>Sampler & Buffer Pool (Complete)"]
     M5C --> M5D["5D: SIMD Attention, Elementwise<br/>& Head-Major KV Cache"]
     M5D --> M5E["5E: Optional FastIntDotSimd &<br/>Tier-2/3 Encoding Qualification"]
 ```
@@ -306,20 +306,26 @@ flowchart LR
   - `SmolLM2-1.7B Q4_K_M`: prefill `0.51 → 10.01 tok/s` (**19.8×**, TTFT `67.3s → 3.40s`), decode `0.33 → 2.73 tok/s` (**8.3×**).
   - Real-model numerical accuracy: `max_abs <= 6.96e-5`, `cos = 1.000000000`, `16/16` exact greedy match across all 5 models, `< 0.1%` RSS delta.
 
-### Runtime 5C — Reusable Worker Thread Pool, `O(V)` Sampler & Activation Buffer Pool (Next)
-- **Scope (informed by post-5B bottleneck profile)**:
-  1. Implement `CpuThreadPool` (`#![forbid(unsafe_code)]`, persistent workers, caller-as-worker-0, padded `AtomicU64` spin-park barrier, physical-core default `decode_threads = 4` vs configurable `prefill_threads`).
-  2. Parallelize `matvec`, `matmul`, `vocab_output_projection`, and `cached_causal_gqa` along independent output rows/heads/tiles (guaranteeing **bit-identical** `1T` vs `NT` results).
-  3. Implement `O(V)` `Sampler::sample` (`select_nth_unstable_by` + zero-`HashSet` repetition penalty — eliminates the `3.79 ms/tok` stochastic sampling bottleneck now taking ~11% of 135M decode).
-  4. Implement bounded reusable `CpuBufferPool` to eliminate the remaining ~604 heap allocations/tok before multithreaded contention.
-- **Expected Impact (4T on i5-10300H)**:
-  - Prefill: `~2.6×–3.4×` over 5B 1T (`~380–480 tok/s` on 135M; `~28–34 tok/s` on 1.7B).
-  - Decode: `~2.5×–3.3×` on compute-bound quantized decode (`~75–95 tok/s` on 135M Q4_K_M/Q6_K/Q8_0; `~8.5–10 tok/s` on 1.7B Q4_K_M; `~45–48 tok/s` on 135M F16 = DRAM ceiling).
+### Runtime 5C — Reusable Worker Thread Pool, `O(V)` Sampler & Activation Buffer Pool (**Complete**)
+- **Delivered**:
+  1. Persistent reusable `CpuThreadPool` (`backend-cpu/src/thread_pool.rs`, `#![forbid(unsafe_code)]`) with caller-as-worker-0, `0` background OS threads at `1T`/`scalar`, 64-byte-aligned `WorkerSlot`s, Dekker `SeqCst` spin-park (`0.59 µs` 2T / `0.82 µs` 4T / `1.75 µs` 8T bare dispatch latency, `0%` idle CPU), `catch_unwind` panic/error propagation, safe nested-parallelism degradation, and clean `Drop` join.
+  2. Physical-core-aware `ThreadCount::Auto` (`4` on 4C/8T i5-10300H; exact via Linux sysfs `/proc/cpuinfo` and safe SMT-aware estimation on Windows), plus explicit `--threads <auto|N>`, `--threads-prefill`, and `--threads-decode` CLI controls and full worker/scratch diagnostics.
+  3. Workload-aware parallel execution with dynamic atomic tile work-stealing across dense & quantized `matvec`, `matmul` (`PartitionN` with `M`-strip bounding + `PartitionM` fallback), large `vocab_output_projection`, and `cached_causal_gqa` (grouped by `kv_head` in decode, causal-weight-balanced tiles in prefill) — **bit-for-bit identical (`0.0` diff)** across `1T`, `2T`, `4T`, and `8T`.
+  4. Bounded reusable `CpuBufferPool` (`backend-cpu/src/buffer_pool.rs`, `<= 16 MiB` retained) eliminating `Arc::from(Vec)` double-allocations and reducing decode allocations by `72%`, plus bounded per-worker `WorkerScratch` (`<= 66 KiB` `a_pack`, `<= 1 MiB` `out_buf`, `<= 64 KiB` `scores_buf`) and stack-allocated `Q4_K` activation sums in `cpu-kernels`.
+  5. `O(V)` `Sampler::sample` (`select_nth_unstable_by` + sorted-deduped repetition penalty), cutting `V = 49,152` stochastic sampling from `9.43 ms` (5A) / `3.79 ms` (5B) down to **`0.22 ms/tok`** (bit-exact).
+- **Measured 4-Thread Physical-Core Impact (i5-10300H, see [Runtime 5C Report](../validation/runtime-5c/report.md))**:
+  - `SmolLM2-135M F16`: prefill `165.23 → 471.10 tok/s` (**2.85× vs 1T, +2.7% faster than `llama-completion` 4T**), decode `31.02 → 47.37 tok/s` (`12.75 GB/s` = **92% of empirical DRAM roof**).
+  - `SmolLM2-135M Q8_0`: prefill `187.69 → 428.03 tok/s` (**2.28× vs 1T, +10.8% faster than `llama-completion` 4T**), decode `48.95 → 76.50 tok/s` (`10.94 GB/s`).
+  - `SmolLM2-135M Q4_K_M`: prefill `184.23 → 438.30 tok/s` (**2.38× vs 1T, +40.0% faster than `llama-completion` 4T**), decode `37.63 → 81.39 tok/s` (`86.44 tok/s` at 8T).
+  - `SmolLM2-135M Q6_K`: prefill `209.78 → 444.33 tok/s` (**2.12× vs 1T, +24.6% faster than `llama-completion` 4T**), decode `48.24 → 89.96 tok/s` (**`12.29 GB/s`, matching `llama-completion` 4T `89.80 tok/s`**).
+  - `SmolLM2-1.7B Q4_K_M`: prefill `14.71 → 39.01 tok/s` (**2.65× vs 1T**, TTFT `2.31s → 0.87s`), decode `3.39 → 8.67 tok/s` (`9.55 tok/s` / `10.06 GB/s` at 8T).
+  - **Optimal default thread count**: Empirically confirmed at **physical core count (`4`)**, which beats `8T` on prefill for all `5 / 5` models (`+2%` to `+22%`) and on decode for all bandwidth-bound models (`F16`, `Q8_0`, `Q6_K`), with `< 1.7 MiB` RSS overhead vs `1T` (`69–949 MiB` smaller RSS than `llama.cpp`).
 
-### Runtime 5D — SIMD Attention, Elementwise Kernels & Head-Major KV Cache
-- **Scope**:
-  1. Address the post-5B `ctx = 128` attention bottleneck (`18.0%–18.7%` of prefill, `9.0%–9.5%` of decode) with head-major private `CpuKvCache` `[kv_heads, capacity, head_dim]`, AVX2 `QK^T` dot + `PV` axpy, vectorized softmax, and Flash-style tiled online softmax for long contexts (`ctx = 512..4096`).
-  2. Add AVX2 `swiglu` (currently `4.1%–4.5%` of 135M prefill), `rms_norm`, `rope_split_half` `(cos, sin)` caching, and `add`.
+### Runtime 5D — SIMD Attention, Elementwise Kernels & Head-Major KV Cache (Next)
+- **Scope (informed by post-5C 4T operator profile)**:
+  1. Vectorize and parallelize `swiglu` (now **`10.9%–11.6%` of `135M` 4T prefill**!), `rms_norm`, and `rope_split_half` (`(cos, sin)` caching), targeting the combined **`14.7%–15.7%` scalar elementwise share** of 4T prefill.
+  2. Address the remaining `ctx = 128` attention bottleneck (`15.4%–15.6%` of 4T prefill, `10.9%` of 4T decode) with head-major private `CpuKvCache` `[kv_heads, capacity, head_dim]`, AVX2 `QK^T` dot + `PV` axpy, vectorized softmax, and Flash-style tiled online softmax for long contexts (`ctx = 512..4096`).
+  3. Batch same-input projections (`Q/K/V` and `Gate/Up`) to cut per-layer thread-pool barriers (`4.3%–11.2%` sync overhead at 4T) by `~40%`.
 
 ### Runtime 5E — Optional `FastIntDotSimd` & All-Encoding Qualification
 - **Scope**:

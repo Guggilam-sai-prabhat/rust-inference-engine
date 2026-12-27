@@ -1,7 +1,10 @@
 //! Native CLI for RIF 1.1 inspection, validation, conversion, and text generation.
 #![forbid(unsafe_code)]
 
-use engine_backend_cpu::{CpuBackend, CpuBackendConfig, CpuExecutionMode, CpuReferenceConfig};
+use engine_backend_cpu::{
+    CpuBackend, CpuBackendConfig, CpuExecutionMode, CpuReferenceConfig, ThreadCount,
+    MAX_CPU_THREADS,
+};
 use engine_format::{checkpoint, RifReader, CHAT_TEMPLATES, GENERATION_DEFAULTS, TOKENIZER};
 use engine_models::{
     generate_streaming, DecoderModel, GenerationConfig, GenerationExecutionMode, PromptInput,
@@ -23,6 +26,7 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
                        [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]
                        [--max-weight-bytes <N>] [--max-kv-cache-bytes <N>] [--uncached]
                        [--cpu-mode <auto|scalar|optimized>]
+                       [--threads <auto|N>] [--threads-prefill <N>] [--threads-decode <N>]
                        [--temperature <F>] [--top-k <N>] [--top-p <F>]
                        [--repetition-penalty <F>] [--seed <U64>] [--stop <TEXT>]...
                        [--ignore-eos] [--show-special-tokens] [--no-stream]
@@ -39,6 +43,9 @@ struct GenerateOptions {
     max_kv_cache_bytes: u64,
     uncached: bool,
     cpu_mode: CpuExecutionMode,
+    threads: ThreadCount,
+    prefill_threads: Option<usize>,
+    decode_threads: Option<usize>,
     temperature: f32,
     top_k: Option<usize>,
     top_p: f32,
@@ -64,6 +71,9 @@ impl Default for GenerateOptions {
             max_kv_cache_bytes: cpu_defaults.max_kv_cache_bytes,
             uncached: false,
             cpu_mode: CpuExecutionMode::Auto,
+            threads: ThreadCount::Auto,
+            prefill_threads: None,
+            decode_threads: None,
             temperature: 0.0,
             top_k: None,
             top_p: 1.0,
@@ -109,6 +119,9 @@ fn parse() -> Result<Option<Arguments>, String> {
     let mut max_weight_set = false;
     let mut max_kv_cache_set = false;
     let mut cpu_mode_set = false;
+    let mut threads_set = false;
+    let mut prefill_threads_set = false;
+    let mut decode_threads_set = false;
     let mut temp_set = false;
     let mut top_k_set = false;
     let mut top_p_set = false;
@@ -172,6 +185,9 @@ fn parse() -> Result<Option<Arguments>, String> {
                 | "--max-weight-bytes"
                 | "--max-kv-cache-bytes"
                 | "--cpu-mode"
+                | "--threads"
+                | "--threads-prefill"
+                | "--threads-decode"
                 | "--temperature"
                 | "--top-k"
                 | "--top-p"
@@ -252,6 +268,34 @@ fn parse() -> Result<Option<Arguments>, String> {
                 gen.cpu_mode = CpuExecutionMode::parse_str(utf8()?)
                     .ok_or("--cpu-mode requires one of: auto, scalar, optimized")?;
                 cpu_mode_set = true;
+            }
+            "--threads" if !threads_set => {
+                gen.threads = ThreadCount::parse_str(utf8()?).ok_or_else(|| {
+                    format!("--threads requires 'auto' or an integer in 1..={MAX_CPU_THREADS}")
+                })?;
+                threads_set = true;
+            }
+            "--threads-prefill" if !prefill_threads_set => {
+                let n = utf8()?
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=MAX_CPU_THREADS).contains(n))
+                    .ok_or_else(|| {
+                        format!("--threads-prefill requires an integer in 1..={MAX_CPU_THREADS}")
+                    })?;
+                gen.prefill_threads = Some(n);
+                prefill_threads_set = true;
+            }
+            "--threads-decode" if !decode_threads_set => {
+                let n = utf8()?
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=MAX_CPU_THREADS).contains(n))
+                    .ok_or_else(|| {
+                        format!("--threads-decode requires an integer in 1..={MAX_CPU_THREADS}")
+                    })?;
+                gen.decode_threads = Some(n);
+                decode_threads_set = true;
             }
             "--temperature" if !temp_set => {
                 let t = utf8()?
@@ -506,7 +550,7 @@ fn run_generate(
     let tok_prep_s = t_tok.elapsed().as_secs_f64();
 
     let t_weights = Instant::now();
-    let backend = CpuBackend::with_config(CpuBackendConfig {
+    let backend = CpuBackend::try_with_config(CpuBackendConfig {
         max_weight_bytes: gen.max_weight_bytes,
         max_context_len: gen
             .max_context
@@ -515,7 +559,10 @@ fn run_generate(
         max_kv_cache_bytes: gen.max_kv_cache_bytes,
         execution_mode: gen.cpu_mode,
         tier_override: None,
-    });
+        threads: gen.threads,
+        decode_threads: gen.decode_threads,
+        prefill_threads: gen.prefill_threads,
+    })?;
     let model = DecoderModel::load_from_reader(reader, backend)?;
     let weight_prep_s = t_weights.elapsed().as_secs_f64();
     let prep_s = t_prep.elapsed().as_secs_f64();
@@ -597,16 +644,31 @@ fn run_generate(
     };
     let mut stderr = io::stderr().lock();
     let krep = model.backend().kernel_report();
+    let phys_kind = if krep.capabilities.physical_cores_exact {
+        "exact"
+    } else {
+        "est"
+    };
     writeln!(
         stderr,
-        "[engine] cpu: arch={} mode={} tier={} best_hw_tier={} features=[{}] transformed_weight_bytes={} peak_temp_buffer_bytes={}",
+        "[engine] cpu: arch={} mode={} tier={} best_hw_tier={} threads_cfg={} workers={} bg_threads={} decode_threads={} prefill_threads={} physical_cores={}({}) logical_threads={} features=[{}] transformed_weight_bytes={} peak_temp_buffer_bytes={} peak_worker_scratch_bytes={} buffer_pool_peak_bytes={}",
         krep.capabilities.arch,
         krep.execution_mode,
         krep.active_tier,
         krep.capabilities.best_hardware_tier,
+        krep.configured_threads,
+        krep.worker_count,
+        krep.background_threads,
+        krep.decode_threads,
+        krep.prefill_threads,
+        krep.capabilities.physical_cores,
+        phys_kind,
+        krep.capabilities.logical_threads,
         krep.capabilities.runtime_feature_names().join(","),
         krep.transformed_weight_bytes,
         krep.peak_temp_buffer_bytes,
+        krep.peak_worker_scratch_bytes,
+        krep.buffer_pool_peak_bytes,
     )?;
     writeln!(
         stderr,

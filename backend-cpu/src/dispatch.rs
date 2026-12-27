@@ -1,13 +1,20 @@
-//! Encoding-aware and operation-aware CPU kernel dispatch (`#![forbid(unsafe_code)]`).
+//! Encoding-aware, operation-aware, and workload-aware CPU kernel dispatch
+//! (`#![forbid(unsafe_code)]`).
 //!
 //! Uses runtime CPU feature detection (`CpuCapabilities::detect()`) together with
-//! zero-sized capability proof tokens from `engine-cpu-kernels` to select the best
-//! supported single-threaded `ExactFp32Simd` kernel at backend initialization, while
-//! preserving explicit `ScalarReference` execution and automatic scalar fallback.
+//! zero-sized capability proof tokens from `engine-cpu-kernels` and the reusable
+//! [`CpuThreadPool`] to dispatch dense and quantized `ExactFp32Simd` kernels across
+//! independent output regions while preserving explicit `ScalarReference` and
+//! single-threaded optimized reference execution.
 
+use crate::buffer_pool::BufferPoolStats;
 use crate::features::{CpuCapabilities, SimdTier};
 use crate::quant::{self, QuantKernelMetrics};
-use engine_backend::{BackendError, BlockEncoding, Result};
+use crate::thread_pool::{
+    partition_range, CpuThreadPool, ThreadCount, ThreadPoolStats, MAX_RETAINED_WORKER_OUT_FLOATS,
+};
+use crate::{CpuTensor, CpuWeight};
+use engine_backend::{BackendError, BlockEncoding, Result, WeightEncoding};
 use engine_cpu_kernels::{
     pack_activation_panel, Avx2FmaF16cToken, Avx2FmaToken, NeonToken, GEMM_KC, GEMM_MC, GEMM_NC,
 };
@@ -17,7 +24,131 @@ use engine_tensor::quant::{
 };
 use engine_tensor::{bf16_bits_to_f32, f16_bits_to_f32, DType};
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
+
+/// Minimum output-row width above which a `matvec` is classified as a large
+/// vocabulary output projection (`output.weight`) with DRAM-streaming alignment.
+pub(crate) const VOCAB_PROJ_MIN_ROWS: usize = 16_384;
+
+/// Minimum MACs (`N * K`) required before parallelizing a single-token `matvec`
+/// so thread-pool synchronization never dominates small matrices.
+const MATVEC_MIN_PARALLEL_MACS: usize = 65_536;
+
+/// Minimum MACs (`M * N * K`) required before parallelizing a prefill `matmul`.
+const MATMUL_MIN_PARALLEL_MACS: usize = 131_072;
+
+/// Workload class used by the parallel dispatcher to select task granularity
+/// and thread counts separately for decode, large vocab heads, and prefill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParallelWorkload {
+    /// Single-token incremental layer projection (`M = 1`, `N < 16_384`).
+    SingleTokenDecode,
+    /// Large vocabulary output projection (`output.weight`, `N >= 16_384`).
+    VocabProjection,
+    /// Multi-token prompt prefill projection (`M > 1`).
+    PromptPrefill,
+}
+
+/// Partition axis chosen for a parallel `matmul`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MatmulPartitionAxis {
+    Serial,
+    PartitionN,
+    PartitionM,
+}
+
+/// Select `(workload_class, active_workers, row_align)` for a `matvec` (`[1, k] * [n, k]^T`).
+pub(crate) fn plan_matvec_workers(
+    encoding: WeightEncoding,
+    n: usize,
+    k: usize,
+    max_workers: usize,
+) -> (ParallelWorkload, usize, usize) {
+    let workload = if n >= VOCAB_PROJ_MIN_ROWS {
+        ParallelWorkload::VocabProjection
+    } else {
+        ParallelWorkload::SingleTokenDecode
+    };
+    if max_workers <= 1 || n == 0 || k == 0 {
+        return (workload, 1, 1);
+    }
+
+    let macs = n.saturating_mul(k);
+    match workload {
+        ParallelWorkload::VocabProjection => {
+            let align = if n >= max_workers * 64 { 64 } else { 16 };
+            let active = max_workers.min((n / align).max(1));
+            (workload, active, align)
+        }
+        ParallelWorkload::SingleTokenDecode => {
+            if macs < MATVEC_MIN_PARALLEL_MACS || n < 16 {
+                return (workload, 1, 1);
+            }
+            // Bit-unpacked 4/5/6-bit encodings have ~2x higher compute-per-MAC
+            // than dense or Q8_0, justifying parallel dispatch at smaller shapes.
+            let min_macs_per_worker = match encoding {
+                WeightEncoding::Dense(_) | WeightEncoding::Block(BlockEncoding::Q8_0) => 49_152,
+                WeightEncoding::Block(_) => 32_768,
+            };
+            let by_macs = (macs / min_macs_per_worker).max(1);
+            let by_rows = (n / 16).max(1);
+            let active = max_workers.min(by_macs).min(by_rows);
+            let align = if n >= active * 16 { 16 } else { 4 };
+            (workload, active, align)
+        }
+        ParallelWorkload::PromptPrefill => unreachable!(),
+    }
+}
+
+/// Select `(axis, active_workers, align)` for a `matmul` (`[m, k] * [n, k]^T`).
+pub(crate) fn plan_matmul_workers(
+    m: usize,
+    n: usize,
+    k: usize,
+    max_workers: usize,
+) -> (MatmulPartitionAxis, usize, usize) {
+    if max_workers <= 1 || m == 0 || n == 0 || k == 0 {
+        return (MatmulPartitionAxis::Serial, 1, 1);
+    }
+    let macs = m.saturating_mul(n).saturating_mul(k);
+    if macs < MATMUL_MIN_PARALLEL_MACS {
+        return (MatmulPartitionAxis::Serial, 1, 1);
+    }
+    let by_macs = (macs / MATMUL_MIN_PARALLEL_MACS).max(1);
+    let desired = max_workers.min(by_macs);
+    if desired <= 1 {
+        return (MatmulPartitionAxis::Serial, 1, 1);
+    }
+
+    // Primary path: partition independent output columns `N` (aligned to 16 or 2
+    // to match NR=2 micro-kernel pairs and cache lines).
+    if n >= desired * 2 {
+        let align = if n >= desired * 16 { 16 } else { 2 };
+        let active = desired.min((n / align).max(1));
+        if active >= 2 {
+            return (MatmulPartitionAxis::PartitionN, active, align);
+        }
+    }
+
+    // Fallback for narrow-N, tall-M matrices: partition independent token rows `M`.
+    if m >= 2 {
+        let align = if m >= desired * GEMM_MC {
+            GEMM_MC
+        } else if m >= desired * 6 {
+            6
+        } else {
+            1
+        };
+        let active = desired.min((m / align).max(1));
+        if active >= 2 {
+            return (MatmulPartitionAxis::PartitionM, active, align);
+        }
+    }
+
+    (MatmulPartitionAxis::Serial, 1, 1)
+}
 
 /// Explicit execution mode controlling CPU kernel dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -62,21 +193,43 @@ impl fmt::Display for CpuExecutionMode {
 }
 
 /// Human- and machine-readable summary of active CPU features, selected
-/// execution tier, per-encoding kernel implementations, and auxiliary memory.
+/// execution tier, worker pool configuration, per-encoding kernel implementations,
+/// and auxiliary memory residency.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuKernelReport {
     pub execution_mode: CpuExecutionMode,
     pub capabilities: CpuCapabilities,
     pub active_tier: SimdTier,
+    /// Requested thread configuration (`auto` or explicit fixed count).
+    pub configured_threads: ThreadCount,
+    /// Actual total worker count in the reusable CPU pool (including calling thread).
+    pub worker_count: usize,
+    /// Persistent OS background threads spawned (`worker_count - 1`).
+    pub background_threads: usize,
+    /// Active thread cap for incremental single-token decode and vocab projection.
+    pub decode_threads: usize,
+    /// Active thread cap for multi-token prompt prefill.
+    pub prefill_threads: usize,
     pub dense_matvec: [(DType, &'static str); 3],
     pub dense_matmul: [(DType, &'static str); 3],
     pub quant_matvec: [(BlockEncoding, &'static str); 10],
     pub quant_matmul: [(BlockEncoding, &'static str); 10],
-    /// Additional memory used for transformed/repacked weights (always 0 in 5B;
+    /// Additional memory used for transformed/repacked weights (always 0;
     /// canonical packed RIF 1.1 weights are consumed directly in-place).
     pub transformed_weight_bytes: u64,
-    /// Peak temporary scratch buffer memory allocated during execution (e.g. `A_pack`).
+    /// Peak per-worker activation packing buffer memory (`A_pack`, bounded `<= 66 KiB`).
     pub peak_temp_buffer_bytes: u64,
+    /// Aggregate peak per-worker scratch memory across all workers (`a_pack` +
+    /// private output/attention scratch).
+    pub peak_worker_scratch_bytes: u64,
+    /// Currently retained activation buffer pool memory.
+    pub buffer_pool_retained_bytes: u64,
+    /// Peak activation buffer pool memory.
+    pub buffer_pool_peak_bytes: u64,
+    /// Cumulative number of parallel multi-worker dispatches executed.
+    pub parallel_dispatches: u64,
+    /// Cumulative number of inline single-threaded executions.
+    pub serial_executions: u64,
 }
 
 impl CpuKernelReport {
@@ -197,7 +350,16 @@ impl CpuKernelDispatcher {
         self.mode != CpuExecutionMode::ScalarReference
     }
 
-    pub(crate) fn report(&self, peak_temp_buffer_bytes: u64) -> CpuKernelReport {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn report(
+        &self,
+        configured_threads: ThreadCount,
+        decode_threads: usize,
+        prefill_threads: usize,
+        peak_temp_buffer_bytes: u64,
+        pool_stats: ThreadPoolStats,
+        buf_stats: BufferPoolStats,
+    ) -> CpuKernelReport {
         let dense_mv = |dtype: DType| -> &'static str {
             if self.mode == CpuExecutionMode::ScalarReference {
                 return "scalar-ref";
@@ -263,6 +425,11 @@ impl CpuKernelDispatcher {
             execution_mode: self.mode,
             capabilities: self.capabilities.clone(),
             active_tier: self.active_tier,
+            configured_threads,
+            worker_count: pool_stats.worker_count,
+            background_threads: pool_stats.background_threads,
+            decode_threads,
+            prefill_threads,
             dense_matvec: [
                 (DType::F32, dense_mv(DType::F32)),
                 (DType::F16, dense_mv(DType::F16)),
@@ -277,6 +444,11 @@ impl CpuKernelDispatcher {
             quant_matmul: BlockEncoding::ALL.map(|enc| (enc, quant_mm(enc))),
             transformed_weight_bytes: 0,
             peak_temp_buffer_bytes,
+            peak_worker_scratch_bytes: pool_stats.peak_worker_scratch_bytes,
+            buffer_pool_retained_bytes: buf_stats.retained_bytes,
+            buffer_pool_peak_bytes: buf_stats.peak_retained_bytes,
+            parallel_dispatches: pool_stats.parallel_dispatches,
+            serial_executions: pool_stats.serial_executions,
         }
     }
 
@@ -632,6 +804,585 @@ impl CpuKernelDispatcher {
                 0
             },
         })
+    }
+
+    // ------------------------------------------------------------------------
+    // Workload-Aware Parallel Matvec & Matmul Dispatch (Bit-Exact vs 1T)
+    // ------------------------------------------------------------------------
+
+    /// Execute dense or quantized `matvec` (`[1, k] * [n, k]^T -> [n]`) across
+    /// the reusable thread pool, partitioning independent output rows `0..n`
+    /// while preserving exact per-row SIMD accumulation order.
+    ///
+    /// Returns `(quant_metrics, workers_used, sync_ns)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn matvec_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        weight: &CpuWeight,
+        x: &CpuTensor,
+        out: &mut [f32],
+        k: usize,
+        measure_sync: bool,
+        time_blocks: bool,
+    ) -> Result<(QuantKernelMetrics, usize, u64)> {
+        let n = out.len();
+        let encoding = weight.encoding();
+        let w_data = weight.packed_bytes();
+        let x_slice = x.as_slice();
+
+        // ScalarReference mode and per-block timing mode stay strictly single-threaded.
+        let (_, planned_workers, row_align) =
+            if self.mode == CpuExecutionMode::ScalarReference || time_blocks {
+                (ParallelWorkload::SingleTokenDecode, 1, 1)
+            } else {
+                plan_matvec_workers(encoding, n, k, max_workers.min(pool.worker_count()))
+            };
+
+        if planned_workers <= 1 {
+            let qm = match encoding {
+                WeightEncoding::Dense(dtype) => {
+                    self.dense_matvec(dtype, w_data, x_slice, out, k)?;
+                    QuantKernelMetrics::default()
+                }
+                WeightEncoding::Block(block_enc) => {
+                    self.quant_matvec(block_enc, w_data, x_slice, out, k, time_blocks)?
+                }
+            };
+            return Ok((qm, 1, 0));
+        }
+
+        let row_bytes = weight_row_bytes(encoding, k, "matvec")?;
+
+        let w_handle = weight.clone();
+        let x_arc = x.data_arc();
+        let disp = self.clone();
+
+        // Use dynamic cache-line-aligned tile work-stealing on large projections
+        // (eliminating OS preemption tail stalls across workers), while keeping
+        // static zero-atomic partitioning for small projections.
+        let use_dynamic = n >= planned_workers * 128 && n.saturating_mul(k) >= 262_144;
+        if use_dynamic {
+            let target_tiles = (planned_workers * 4).max(8);
+            let raw_tile = n.div_ceil(target_tiles);
+            let tile_rows = raw_tile.div_ceil(row_align) * row_align;
+            let num_tiles = n.div_ceil(tile_rows);
+            let next_tile = Arc::new(AtomicUsize::new(0));
+            let next_tile_bg = Arc::clone(&next_tile);
+
+            let (used_workers, sync_ns) = pool.execute_split(
+                planned_workers,
+                measure_sync,
+                out,
+                |out, actual_w, _scratch| {
+                    if actual_w == 1 {
+                        return match encoding {
+                            WeightEncoding::Dense(dtype) => {
+                                self.dense_matvec(dtype, w_data, x_slice, out, k)
+                            }
+                            WeightEncoding::Block(block_enc) => {
+                                let _ =
+                                    self.quant_matvec(block_enc, w_data, x_slice, out, k, false)?;
+                                Ok(())
+                            }
+                        };
+                    }
+                    loop {
+                        let t_idx = next_tile.fetch_add(1, Ordering::Relaxed);
+                        if t_idx >= num_tiles {
+                            break;
+                        }
+                        let r0 = t_idx * tile_rows;
+                        let r1 = (r0 + tile_rows).min(n);
+                        let w_sub = &w_data[r0 * row_bytes..r1 * row_bytes];
+                        match encoding {
+                            WeightEncoding::Dense(dtype) => {
+                                self.dense_matvec(dtype, w_sub, x_slice, &mut out[r0..r1], k)?;
+                            }
+                            WeightEncoding::Block(block_enc) => {
+                                let _ = self.quant_matvec(
+                                    block_enc,
+                                    w_sub,
+                                    x_slice,
+                                    &mut out[r0..r1],
+                                    k,
+                                    false,
+                                )?;
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+                move |_wid, _actual_w, scratch| {
+                    scratch.tile_spans.clear();
+                    let mut buf_cursor = 0usize;
+                    let w_all = w_handle.packed_bytes();
+                    let x_sl = x_arc.as_slice();
+                    loop {
+                        let t_idx = next_tile_bg.fetch_add(1, Ordering::Relaxed);
+                        if t_idx >= num_tiles {
+                            break;
+                        }
+                        let r0 = t_idx * tile_rows;
+                        let r1 = (r0 + tile_rows).min(n);
+                        let cn = r1 - r0;
+                        let end_cursor = buf_cursor + cn;
+                        scratch.ensure_out_len(end_cursor);
+                        let w_sub = &w_all[r0 * row_bytes..r1 * row_bytes];
+                        match encoding {
+                            WeightEncoding::Dense(dtype) => disp.dense_matvec(
+                                dtype,
+                                w_sub,
+                                x_sl,
+                                &mut scratch.out_buf[buf_cursor..end_cursor],
+                                k,
+                            )?,
+                            WeightEncoding::Block(block_enc) => {
+                                let _ = disp.quant_matvec(
+                                    block_enc,
+                                    w_sub,
+                                    x_sl,
+                                    &mut scratch.out_buf[buf_cursor..end_cursor],
+                                    k,
+                                    false,
+                                )?;
+                            }
+                        }
+                        scratch.tile_spans.push((r0, r1, buf_cursor));
+                        buf_cursor = end_cursor;
+                    }
+                    Ok(())
+                },
+                |out, _wid, _actual_w, scratch| {
+                    for &(r0, r1, off) in &scratch.tile_spans {
+                        let cn = r1 - r0;
+                        out[r0..r1].copy_from_slice(&scratch.out_buf[off..off + cn]);
+                    }
+                    Ok(())
+                },
+            )?;
+
+            let qm = match encoding {
+                WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
+                WeightEncoding::Block(block_enc) => QuantKernelMetrics {
+                    blocks_decoded: (n as u64) * ((k / block_enc.block_elements()) as u64),
+                    ..QuantKernelMetrics::default()
+                },
+            };
+            return Ok((qm, used_workers, sync_ns));
+        }
+
+        let (used_workers, sync_ns) = pool.execute_split(
+            planned_workers,
+            measure_sync,
+            out,
+            |out, actual_w, _scratch| {
+                // Worker 0 writes directly into `out[r0..r1]` with zero copy!
+                let (r0, r1) = partition_range(n, 0, actual_w, row_align);
+                let w_sub = &w_data[r0 * row_bytes..r1 * row_bytes];
+                match encoding {
+                    WeightEncoding::Dense(dtype) => {
+                        self.dense_matvec(dtype, w_sub, x_slice, &mut out[r0..r1], k)
+                    }
+                    WeightEncoding::Block(block_enc) => {
+                        let _ = self.quant_matvec(
+                            block_enc,
+                            w_sub,
+                            x_slice,
+                            &mut out[r0..r1],
+                            k,
+                            false,
+                        )?;
+                        Ok(())
+                    }
+                }
+            },
+            move |wid, actual_w, scratch| {
+                let (r0, r1) = partition_range(n, wid, actual_w, row_align);
+                let chunk_n = r1 - r0;
+                if chunk_n == 0 {
+                    return Ok(());
+                }
+                scratch.ensure_out_len(chunk_n);
+                let w_sub = &w_handle.packed_bytes()[r0 * row_bytes..r1 * row_bytes];
+                match encoding {
+                    WeightEncoding::Dense(dtype) => disp.dense_matvec(
+                        dtype,
+                        w_sub,
+                        x_arc.as_slice(),
+                        &mut scratch.out_buf[..chunk_n],
+                        k,
+                    ),
+                    WeightEncoding::Block(block_enc) => {
+                        let _ = disp.quant_matvec(
+                            block_enc,
+                            w_sub,
+                            x_arc.as_slice(),
+                            &mut scratch.out_buf[..chunk_n],
+                            k,
+                            false,
+                        )?;
+                        Ok(())
+                    }
+                }
+            },
+            |out, wid, actual_w, scratch| {
+                let (r0, r1) = partition_range(n, wid, actual_w, row_align);
+                let chunk_n = r1 - r0;
+                if chunk_n > 0 {
+                    out[r0..r1].copy_from_slice(&scratch.out_buf[..chunk_n]);
+                }
+                Ok(())
+            },
+        )?;
+
+        let qm = match encoding {
+            WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
+            WeightEncoding::Block(block_enc) => QuantKernelMetrics {
+                blocks_decoded: (n as u64) * ((k / block_enc.block_elements()) as u64),
+                ..QuantKernelMetrics::default()
+            },
+        };
+        Ok((qm, used_workers, sync_ns))
+    }
+
+    /// Execute dense or quantized `matmul` (`[m, k] * [n, k]^T -> [m, n]`) across
+    /// the reusable thread pool, reusing bounded per-worker `a_pack` and output
+    /// buffers while guaranteeing bit-identical results vs 1-thread execution.
+    ///
+    /// Returns `(quant_metrics, workers_used, sync_ns)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn matmul_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        weight: &CpuWeight,
+        x: &CpuTensor,
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        measure_sync: bool,
+        time_scratch_alloc: bool,
+        time_blocks: bool,
+    ) -> Result<(QuantKernelMetrics, usize, u64)> {
+        if m == 0 || n == 0 {
+            return Ok((QuantKernelMetrics::default(), 1, 0));
+        }
+        if m == 1 {
+            return self.matvec_parallel(
+                pool,
+                max_workers,
+                weight,
+                x,
+                out,
+                k,
+                measure_sync,
+                time_blocks,
+            );
+        }
+
+        let encoding = weight.encoding();
+        let w_data = weight.packed_bytes();
+        let x_slice = x.as_slice();
+
+        let (axis, planned_workers, align) =
+            if self.mode == CpuExecutionMode::ScalarReference || time_blocks {
+                (MatmulPartitionAxis::Serial, 1, 1)
+            } else {
+                plan_matmul_workers(m, n, k, max_workers.min(pool.worker_count()))
+            };
+
+        // Single-threaded fast path (reuses worker 0's persistent `a_pack` buffer).
+        if axis == MatmulPartitionAxis::Serial || planned_workers <= 1 {
+            let mut qm = QuantKernelMetrics::default();
+            let (used, sync_ns) = pool.execute_split(
+                1,
+                false,
+                out,
+                |out, _actual_w, scratch| {
+                    qm = self.run_matmul_chunk(
+                        encoding,
+                        w_data,
+                        x_slice,
+                        out,
+                        m,
+                        n,
+                        k,
+                        &mut scratch.a_pack,
+                        time_scratch_alloc,
+                        time_blocks,
+                    )?;
+                    Ok(())
+                },
+                |_, _, _| unreachable!(),
+                |_, _, _, _| unreachable!(),
+            )?;
+            return Ok((qm, used, sync_ns));
+        }
+
+        let row_bytes = weight_row_bytes(encoding, k, "matmul")?;
+
+        let mut total_sync_ns = 0u64;
+        let mut last_workers = 1usize;
+
+        match axis {
+            MatmulPartitionAxis::PartitionN => {
+                // Dynamic tile work-stealing along `N` (aligned to 16 / 2) eliminates
+                // tail-latency stalls when Windows schedules OS work on one core,
+                // while strip-mining `m` keeps every worker's `out_buf` bounded <= 1 MiB.
+                let target_tiles = if n >= planned_workers * 64 {
+                    (planned_workers * 3).max(6)
+                } else {
+                    planned_workers
+                };
+                let tile_rows = n
+                    .div_ceil(target_tiles)
+                    .div_ceil(align)
+                    .saturating_mul(align)
+                    .max(align);
+                let num_tiles = n.div_ceil(tile_rows);
+                // Worst-case per-worker output columns if one worker steals ~half of all tiles.
+                let est_max_worker_n = (n / planned_workers).max(tile_rows) * 2;
+                let max_nc = est_max_worker_n.min(n);
+                let m_strip = if m.saturating_mul(max_nc) <= MAX_RETAINED_WORKER_OUT_FLOATS {
+                    m
+                } else {
+                    let raw = (MAX_RETAINED_WORKER_OUT_FLOATS / max_nc).max(1);
+                    if raw >= GEMM_MC {
+                        (raw / GEMM_MC) * GEMM_MC
+                    } else {
+                        raw
+                    }
+                };
+
+                let mut m_start = 0usize;
+                while m_start < m {
+                    let ms = (m - m_start).min(m_strip);
+                    let x_strip_start = m_start * k;
+                    let x_strip_end = (m_start + ms) * k;
+                    let w_handle = weight.clone();
+                    let x_arc = x.data_arc();
+                    let disp = self.clone();
+                    let next_tile = Arc::new(AtomicUsize::new(0));
+                    let next_tile_bg = Arc::clone(&next_tile);
+
+                    let (used, sync_ns) = pool.execute_split(
+                        planned_workers,
+                        measure_sync,
+                        out,
+                        |out, actual_w, scratch| {
+                            if actual_w == 1 {
+                                let _ = self.run_matmul_chunk(
+                                    encoding,
+                                    w_data,
+                                    &x_slice[x_strip_start..x_strip_end],
+                                    &mut out[m_start * n..(m_start + ms) * n],
+                                    ms,
+                                    n,
+                                    k,
+                                    &mut scratch.a_pack,
+                                    false,
+                                    false,
+                                )?;
+                                return Ok(());
+                            }
+                            loop {
+                                let t_idx = next_tile.fetch_add(1, Ordering::Relaxed);
+                                if t_idx >= num_tiles {
+                                    break;
+                                }
+                                let r0 = t_idx * tile_rows;
+                                let r1 = (r0 + tile_rows).min(n);
+                                let cn = r1 - r0;
+                                let chunk_elems = ms * cn;
+                                scratch.ensure_out_len(chunk_elems);
+                                let w_sub = &w_data[r0 * row_bytes..r1 * row_bytes];
+                                let _ = self.run_matmul_chunk(
+                                    encoding,
+                                    w_sub,
+                                    &x_slice[x_strip_start..x_strip_end],
+                                    &mut scratch.out_buf[..chunk_elems],
+                                    ms,
+                                    cn,
+                                    k,
+                                    &mut scratch.a_pack,
+                                    false,
+                                    false,
+                                )?;
+                                for t in 0..ms {
+                                    let dst = (m_start + t) * n + r0;
+                                    out[dst..dst + cn]
+                                        .copy_from_slice(&scratch.out_buf[t * cn..(t + 1) * cn]);
+                                }
+                            }
+                            Ok(())
+                        },
+                        move |_wid, _actual_w, scratch| {
+                            scratch.tile_spans.clear();
+                            let mut buf_cursor = 0usize;
+                            let w_all = w_handle.packed_bytes();
+                            let x_sub = &x_arc.as_slice()[x_strip_start..x_strip_end];
+                            loop {
+                                let t_idx = next_tile_bg.fetch_add(1, Ordering::Relaxed);
+                                if t_idx >= num_tiles {
+                                    break;
+                                }
+                                let r0 = t_idx * tile_rows;
+                                let r1 = (r0 + tile_rows).min(n);
+                                let cn = r1 - r0;
+                                let chunk_elems = ms * cn;
+                                let end_cursor = buf_cursor + chunk_elems;
+                                scratch.ensure_out_len(end_cursor);
+                                let w_sub = &w_all[r0 * row_bytes..r1 * row_bytes];
+                                let _ = disp.run_matmul_chunk(
+                                    encoding,
+                                    w_sub,
+                                    x_sub,
+                                    &mut scratch.out_buf[buf_cursor..end_cursor],
+                                    ms,
+                                    cn,
+                                    k,
+                                    &mut scratch.a_pack,
+                                    false,
+                                    false,
+                                )?;
+                                scratch.tile_spans.push((r0, r1, buf_cursor));
+                                buf_cursor = end_cursor;
+                            }
+                            Ok(())
+                        },
+                        |out, _wid, _actual_w, scratch| {
+                            for &(r0, r1, off) in &scratch.tile_spans {
+                                let cn = r1 - r0;
+                                for t in 0..ms {
+                                    let dst = (m_start + t) * n + r0;
+                                    let src = off + t * cn;
+                                    out[dst..dst + cn]
+                                        .copy_from_slice(&scratch.out_buf[src..src + cn]);
+                                }
+                            }
+                            Ok(())
+                        },
+                    )?;
+                    last_workers = used;
+                    total_sync_ns = total_sync_ns.saturating_add(sync_ns);
+                    m_start += ms;
+                }
+            }
+            MatmulPartitionAxis::PartitionM => {
+                let w_handle = weight.clone();
+                let x_arc = x.data_arc();
+                let disp = self.clone();
+                let (used, sync_ns) = pool.execute_split(
+                    planned_workers,
+                    measure_sync,
+                    out,
+                    |out, actual_w, scratch| {
+                        let (m0, m1) = partition_range(m, 0, actual_w, align);
+                        let cm = m1 - m0;
+                        if cm == 0 {
+                            return Ok(());
+                        }
+                        let _ = self.run_matmul_chunk(
+                            encoding,
+                            w_data,
+                            &x_slice[m0 * k..m1 * k],
+                            &mut out[m0 * n..m1 * n],
+                            cm,
+                            n,
+                            k,
+                            &mut scratch.a_pack,
+                            false,
+                            false,
+                        )?;
+                        Ok(())
+                    },
+                    move |wid, actual_w, scratch| {
+                        let (m0, m1) = partition_range(m, wid, actual_w, align);
+                        let cm = m1 - m0;
+                        if cm == 0 {
+                            return Ok(());
+                        }
+                        let chunk_elems = cm * n;
+                        scratch.out_buf.resize(chunk_elems, 0.0f32);
+                        let _ = disp.run_matmul_chunk(
+                            encoding,
+                            w_handle.packed_bytes(),
+                            &x_arc.as_slice()[m0 * k..m1 * k],
+                            &mut scratch.out_buf[..chunk_elems],
+                            cm,
+                            n,
+                            k,
+                            &mut scratch.a_pack,
+                            false,
+                            false,
+                        )?;
+                        Ok(())
+                    },
+                    |out, wid, actual_w, scratch| {
+                        let (m0, m1) = partition_range(m, wid, actual_w, align);
+                        let cm = m1 - m0;
+                        if cm > 0 {
+                            out[m0 * n..m1 * n].copy_from_slice(&scratch.out_buf[..cm * n]);
+                        }
+                        Ok(())
+                    },
+                )?;
+                last_workers = used;
+                total_sync_ns = sync_ns;
+            }
+            MatmulPartitionAxis::Serial => unreachable!(),
+        }
+
+        let qm = match encoding {
+            WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
+            WeightEncoding::Block(block_enc) => {
+                let m_tiles = m.div_ceil(GEMM_MC) as u64;
+                QuantKernelMetrics {
+                    blocks_decoded: m_tiles
+                        * (n as u64)
+                        * ((k / block_enc.block_elements()) as u64),
+                    ..QuantKernelMetrics::default()
+                }
+            }
+        };
+        Ok((qm, last_workers, total_sync_ns))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_matmul_chunk(
+        &self,
+        encoding: WeightEncoding,
+        w_data: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        time_scratch_alloc: bool,
+        time_blocks: bool,
+    ) -> Result<QuantKernelMetrics> {
+        match encoding {
+            WeightEncoding::Dense(dtype) => {
+                self.dense_matmul(dtype, w_data, x, out, m, n, k, a_pack)?;
+                Ok(QuantKernelMetrics::default())
+            }
+            WeightEncoding::Block(block_enc) => self.quant_matmul(
+                block_enc,
+                w_data,
+                x,
+                out,
+                m,
+                n,
+                k,
+                a_pack,
+                time_scratch_alloc,
+                time_blocks,
+            ),
+        }
     }
 }
 
@@ -1207,5 +1958,28 @@ fn quant_matmul_blocked_generic(
             k0 += kc;
         }
         m0 += mc;
+    }
+}
+
+fn weight_row_bytes(encoding: WeightEncoding, k: usize, op: &'static str) -> Result<usize> {
+    match encoding {
+        WeightEncoding::Dense(dtype) => {
+            let elem_bytes = elem_byte_width(dtype, op)?;
+            k.checked_mul(elem_bytes)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op,
+                    message: "weight row stride overflow".into(),
+                })
+        }
+        WeightEncoding::Block(block_enc) => {
+            let msg = format!(
+                "weight inner dimension {k} is not a valid multiple of {} block size {}",
+                block_enc.name(),
+                block_enc.block_elements()
+            );
+            block_enc
+                .checked_row_bytes(k)
+                .ok_or(BackendError::ShapeMismatch { op, message: msg })
+        }
     }
 }

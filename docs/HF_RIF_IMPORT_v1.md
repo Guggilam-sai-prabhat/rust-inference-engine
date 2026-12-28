@@ -35,7 +35,7 @@ Dhir profile requires learned per-head query and key RMSNorm before RoPE. Its
 Q/K normalization uses the declared RMSNorm epsilon, and its RoPE uses
 split-half rotation with a default base of 1,000,000. If omitted, Dhir's head
 width defaults to 128, its KV head count to 8, and tied embeddings to enabled.
-The Llama profile has no Q/K norm weights. The converter never loads or
+The Llama profile has no Q/K norm weights. Dense Dhir GGUF also targets this Dhir revision and uses the same canonical role names, shapes and split-half channel order. [GGUF roles](../validation/runtime-5d2/tensor-mapping.md) The converter never loads or
 executes custom model code.
 
 Normalized configuration fields include `vocab_size`, `hidden_size`,

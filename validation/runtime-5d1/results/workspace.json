@@ -1,0 +1,23 @@
+{
+  "rustc": "1.100.1",
+  "git_diff_check": "PASS",
+  "rif_spec_fixtures_and_dependency_manifests_unchanged": true,
+  "platforms": {
+    "windows_x64_msvc": {
+      "passed": 146,
+      "failed": 0,
+      "ignored": 0,
+      "fmt": "PASS",
+      "clippy": "PASS",
+      "workspace_tests": "PASS"
+    },
+    "debian_wsl_x64_gnu": {
+      "passed": 147,
+      "failed": 0,
+      "ignored": 0,
+      "fmt": "PASS",
+      "clippy": "PASS",
+      "workspace_tests": "PASS"
+    }
+  }
+}

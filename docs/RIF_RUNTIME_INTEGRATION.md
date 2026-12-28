@@ -20,7 +20,7 @@ End-to-end natural-language generation opens a single `RifReader`, loads and val
 
 1. **Tokenizer admission (`Tokenizer::from_rif`)**:
    - Reads optional sections `0x10` (`TOKENIZER`), `0x11` (`CHAT_TEMPLATES`), and `0x12` (`GENERATION_DEFAULTS`) through bounded `copy_section` (64 MiB cap per section).
-   - Supports `HFAS` v1 bundles containing Hugging Face `tokenizer.json` (`BPE` with `Sequence`/`Digits`/`ByteLevel`/`Split` pre-tokenizers, `null`/`ByteLevel`/`TemplateProcessing` post-processors, and `ByteLevel` decoder) and `GGTK` v1 bundles with `tokenizer.ggml.model = "gpt2"` and qualified `tokenizer.ggml.pre` (`"smollm"`, `"gpt-2"`/`"gpt2"`/`"default"`, `"llama3"`/`"llama-bpe"`).
+   - Supports `HFAS` v1 bundles containing Hugging Face `tokenizer.json` (`BPE` with `Sequence`/`Digits`/`ByteLevel`/`Split` pre-tokenizers, `null`/`ByteLevel`/`TemplateProcessing` post-processors, and `ByteLevel` decoder) and `GGTK` v1 bundles with `tokenizer.ggml.model = "gpt2"` and qualified `tokenizer.ggml.pre` (`"smollm"`, `"gpt-2"`/`"gpt2"`/`"default"`, `"llama3"`/`"llama-bpe"`, `"dhir"`).
    - Validates dense vocabulary coverage (`0..vocab_size == configuration.vocab_size`), merge references, `added_tokens_decoder`, and special-token ID consistency (`bos_token_id`, single/array `eos_token_id`, `pad_token_id`, `unk_token_id`) against model metadata.
    - Rejects missing section `0x10`, unsupported GGUF families (e.g. SentencePiece `"llama"`), unsupported HF model types/normalizers/decoders, and metadata mismatches before weight preparation.
 2. **Chat templates (`ChatTemplate`)**:
@@ -66,6 +66,44 @@ Native block-quantized execution integrates directly into the hardware-neutral `
    - Quantized `embedding_lookup` decodes only the requested token rows block-by-block directly into the output activation slice.
    - Quantized `matvec` and `matmul` decode one block (`32` or `256` FP32 values, `<= 1 KiB`) at a time on the stack and accumulate strictly in column order `0..k` using binary32 arithmetic, achieving bit-for-bit equivalence with independently decoded FP32 reference tensors. Multi-row `matmul` decodes each weight block once and reuses it across all `m` prompt rows.
    - Mixed dense and quantized tensors execute seamlessly across Llama (`LlamaV1`, `LlamaV2`) and Dhir (`DhirV1`), through prefill, KV caching, rollback, incremental decoding, tokenization, sampling, and streaming CLI generation.
+
+## Runtime 5B–5D native CPU execution optimizations (RIF 1.1 unchanged)
+
+Runtime Milestones 5B, 5C, and 5D accelerate CPU execution strictly inside the backend and leaf kernel layers while keeping the RIF 1.1 format specification (`RIF_FORMAT_SPEC_v1.1.md`), admission preflight, canonical dense/packed weight residency, tied weight ownership, tokenizer semantics, and sampling semantics unchanged:
+
+1. **Zero-copy canonical weight consumption & safety boundary (`engine-cpu-kernels`, `engine-backend-cpu`)**:
+   - Runtime-dispatched SIMD kernels (`AVX2 + FMA + F16C`, `AVX2 + FMA`, `AArch64 NEON`) consume canonical dense (`F32`/`F16`/`BF16`) and packed block (`Q4_0`..`Q6_K`) RIF 1.1 buffers directly in-place (`transformed_weight_bytes == 0`), preserving `Arc`-shared tied embedding/output ownership.
+   - All `unsafe` SIMD intrinsics remain strictly isolated inside the zero-dependency leaf crate `engine-cpu-kernels` behind capability proof tokens, while all other workspace crates retain `#![forbid(unsafe_code)]` and `CpuReferenceBackend` remains permanently available for bit-exact scalar verification.
+2. **Hardware-neutral grouped linear projections (`engine-backend`, `engine-models`)**:
+   - `Backend::linear_grouped(&self, input, &[LinearProjection<'_, Self::Weight>])` executes multiple independent same-input projections (`Q/K/V` and `Gate/Up` in `DecoderModel`) without concatenating, duplicating, or transforming canonical RIF weights, and without exposing CPU thread-pool types to `engine-models`.
+   - `Backend::linear_grouped` provides a default sequential `Backend::linear` fallback so future backends (including Vulkan) and mock test backends require no mandatory custom implementation.
+   - On `CpuBackend`, grouped projections execute within a single coordinated thread-pool dispatch (reducing eligible projection dispatches per transformer layer from `7` to `4`) while preserving individual output shapes, mixed dense/quantized encodings, atomic error propagation, and bit-for-bit parity with independent execution.
+3. **Private CPU KV cache layout, SIMD/tiled GQA & bounded auxiliary caches (`engine-backend-cpu`)**:
+   - `CpuKvCache` defaults to a private head-major FP32 layout (`[kv_heads][capacity_tokens, head_dim]`) with zero physical padding and identical logical memory accounting (`layers × 2 × capacity_tokens × kv_heads × head_dim × 4`), while retaining `TokenMajor` for `ScalarReference` and layout parity tests. Neither layout leaks through `engine-kvcache` or `engine-models`.
+   - Attention executes via runtime-dispatched SIMD kernels (`SimdStandard`) and bounded-tile 2D online softmax (`SimdTiled`, `BC = 32`, `0 B` dynamic heap score scratch), with deterministic thread-count-invariant algorithm selection (`Auto`).
+   - Split-half RoPE uses a bounded lazy per-backend `(cos, sin)` cache (`<= 8 MiB` hard cap, checked arithmetic, out-of-cache scalar fallback); `CpuBufferPool` retains bounded reusable activation buffers (`<= 16 MiB`, FIFO eviction) eliminating steady-state decode heap allocations.
+
+## Runtime 5D.2 dense Dhir GGUF
+
+The dense `dhir` GGUF adapter emits the existing `org.rif.dhir` revision 1 profile. The decoder uses per-head Q/K RMSNorm before split-half RoPE in full and cached execution. The CPU backend consumes the original packed projection and embedding rows, uses raw floating-point norm weights, and shares weight handles for the synthesized output alias. Source-provided output weights receive their own handles.
+
+A resident model needs its unique encoded weight bytes plus tokenizer, activations, worker scratch and cache. At official Dhir-2B geometry the logical FP32 KV footprint is 224 KiB per populated token, with additional capacity and workspace overhead. See the real-model evidence and tested resource limits. [Runtime 5D.2 qualification](../validation/runtime-5d2/report.md)
+
+## Runtime 5D.2.1 native weight residency, memory mapping & streaming inference
+
+Runtime Milestone 5D.2.1 decouples weight residency from total model size without altering RIF 1.1, tensor encodings, or numerical execution semantics ([Weight Residency Architecture](WEIGHT_RESIDENCY_ARCHITECTURE.md)):
+
+1. **Validated `WeightSource` abstraction (`engine-format::source`)**:
+   - Wraps a validated `RifReader` (`PrivateSnapshot` file, `MappedPrivateSnapshot`, or immutable `SharedBytes`) behind a hardware-neutral trait exposing `model_identity`, `index`, `tensor_descriptor`, `resolve_owner`, `read_tensor`, `read_tensor_range_into`, `read_owner_group_into` (physical-offset-sorted coalesced sequential reads), `copy_tensor_into`, and validated `mapped_tensor_view`.
+   - Preserves source immutability: pathname replacement, mutation, or deletion after model open cannot redirect inference reads.
+2. **Narrowly scoped private-snapshot mapping boundary (`engine-weights::snapshot`)**:
+   - `PrivateSnapshot` wraps OS-private anonymous temporary storage (`tempfile::tempfile_in`, exclusive `share_mode(0) | FILE_FLAG_DELETE_ON_CLOSE` on Windows; unlinked `0600` / `O_TMPFILE` on Linux). `into_readonly_map` verifies exact file length, maps read-only (`no_probe_handle()`), and immediately drops the sole writable file handle before exposing `MappedPrivateSnapshot`. Arbitrary external paths are never mapped directly.
+3. **Hardware-neutral zero-copy shared weights (`engine-backend`, `engine-backend-cpu`)**:
+   - `SharedWeightBytes` represents owned `Vec<u8>` or validated `Arc` subranges (`MappedPrivateSnapshot` / `SharedBytes`) cleanly through `Backend::upload_shared_weight`, allowing `CpuWeight` to execute existing scalar and AVX2/NEON kernels directly over mapped slices with `0 B` heap weight copies.
+4. **Residency policies & scoped RAII leases (`engine-models::residency`, `engine-cli`)**:
+   - Supports `Resident` (default, zero-overhead direct handles), `Mapped` (read-only mapped private snapshot), `Streaming` (bounded `FullLayer` or tight-budget `OperatorGroup` streaming with grouped->sequential fallback, coalesced range embedding lookup, 64-row-aligned tiled vocab projection, and depth-1 single-worker asynchronous prefetch), and `Hybrid` (`StablePinned` deterministic subset + streamed remainder, or `Lru`).
+   - Enforces checked weight-budget reservations before allocations/reads, prevents eviction of active leases or pinned weights, cancels queued prefetch and atomically rolls back KV cache transactions on I/O or budget failure, and invalidates sessions on fatal storage corruption.
+   - Exposed via `engine generate --weight-residency <resident|mapped|streaming|hybrid> --weight-memory-budget <BYTES> --weight-prefetch-depth <0|1> --hybrid-cache-policy <pinned|lru>`.
 
 ## Dense and encoded access
 

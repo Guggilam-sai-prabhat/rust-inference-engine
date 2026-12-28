@@ -1,0 +1,33 @@
+{
+  "source": {
+    "repository": "zenteiq-ai/Dhir-2B-GGUF",
+    "revision": "66f5eeb5544cc4b08ade319b3b0f0878e1d88f00",
+    "public": true,
+    "gated": false,
+    "files": {
+      "Dhir-2B-Q4_K_M.gguf": {
+        "bytes": 1286077216,
+        "sha256": "c3c36fe99e06fc768eac5a441359785188d6be621f5beb7b5b12a0b55a57dfeb"
+      },
+      "Dhir-2B-Q8_0.gguf": {
+        "bytes": 2163767872,
+        "sha256": "1576cf1d75a34af6c84349dd3fdbd9db1b7af313a19f323ab380b4233725c949"
+      }
+    },
+    "q4_k_m_range_architecture": "dhir"
+  },
+  "source_license": "Apache-2.0",
+  "publisher_reference": {
+    "repository": "https://github.com/zenteiq-research/llama.cpp",
+    "revision": "4e70a3aa6f6f3511aff4985b4e45c1f88929651c",
+    "exact_artifact_producer_commit": null
+  },
+  "independent_gguf_reader": {
+    "repository": "https://github.com/ggml-org/llama.cpp",
+    "revision": "e75ee11024befa163cbc0398f9e697e4b32c5f2c"
+  },
+  "bf16_comparison": {
+    "repository": "zenteiq-ai/Dhir-2B",
+    "revision": "7cbe444cd1e45e25197cfa0f683b2cb575858169"
+  }
+}

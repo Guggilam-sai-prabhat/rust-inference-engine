@@ -1,0 +1,65 @@
+{
+  "milestone": "Runtime 5D.2.1 — Native Weight Residency Management, Memory Mapping and Streaming Inference",
+  "primary_bf16_checkpoint": {
+    "id": "dhir-2b-bf16",
+    "repository": "zenteiq-ai/Dhir-2B",
+    "revision": "7cbe444cd1e45e25197cfa0f683b2cb575858169",
+    "license": "Apache-2.0",
+    "local_source": "target/m2b/dhir",
+    "local_rif": "target/rif-2c6/dhir.rif",
+    "expected_rif_bytes": 4067196523,
+    "expected_rif_sha256": "0feb5af5be8796d6e89999afacbc14d687e1ddb07985f5f4fc76e422d5a497e5",
+    "unique_weight_bytes": 4060334080,
+    "logical_weight_bytes": 4597204992,
+    "reference_index": "validation/runtime-5d1/results/reference.json",
+    "reference_arrays_dir": "target/runtime-5d1/reference"
+  },
+  "quantized_dhir_checkpoints": {
+    "repository": "zenteiq-ai/Dhir-2B-GGUF",
+    "revision": "66f5eeb5544cc4b08ade319b3b0f0878e1d88f00",
+    "license": "Apache-2.0",
+    "variants": {
+      "dhir-2b-q4_k_m": {
+        "local_rif": "target/runtime-5d2/Dhir-2B-Q4_K_M.rif",
+        "expected_rif_bytes": 1286107589,
+        "expected_rif_sha256": "7d1d0ca75b05f456a1d2b647fefcb37125e2d1dec5b3245948176c4f515e491d",
+        "unique_weight_bytes": 1279725568
+      },
+      "dhir-2b-q8_0": {
+        "local_rif": "target/runtime-5d2/Dhir-2B-Q8_0.rif",
+        "expected_rif_bytes": 2163798085,
+        "expected_rif_sha256": "1850e92cec90c11dd5194c2bbc5c843abf1f22d4ac2727245f6953e83e9469be",
+        "unique_weight_bytes": 2157416448
+      }
+    }
+  },
+  "smollm2_regression_cohort": {
+    "smollm2-135m-f16": {
+      "local_rif": "target/runtime4-models/SmolLM2-135M-Instruct-f16.rif",
+      "unique_weight_bytes": 269100288
+    },
+    "smollm2-135m-q8_0": {
+      "local_rif": "target/runtime4-models/SmolLM2-135M-Instruct-Q8_0.rif",
+      "unique_weight_bytes": 143118592
+    },
+    "smollm2-135m-q4_k_m": {
+      "local_rif": "target/runtime4-models/SmolLM2-135M-Instruct-Q4_K_M.rif",
+      "unique_weight_bytes": 103121472
+    },
+    "smollm2-135m-q6_k": {
+      "local_rif": "target/runtime4-models/SmolLM2-135M-Instruct-Q6_K.rif",
+      "unique_weight_bytes": 135211072
+    },
+    "smollm2-1.7b-q4_k_m": {
+      "local_rif": "target/runtime4-models/SmolLM2-1.7B-Instruct-Q4_K_M.rif",
+      "unique_weight_bytes": 1053827072
+    }
+  },
+  "future_moe_reference": {
+    "repository": "zenteiq-ai/Dhir-5B-A1.7B",
+    "revision": "b2e70cd2c335dd9758983992fcc734574dba866e",
+    "bf16_weight_bytes": 10188942336,
+    "q4_k_m_gguf_bytes": 3361673024,
+    "status": "Out of scope for Runtime 5D.2.1; architecture compatibility documented for Runtime 5D.3"
+  }
+}

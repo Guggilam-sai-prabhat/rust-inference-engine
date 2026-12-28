@@ -1,0 +1,115 @@
+{
+  "status": "PASS",
+  "captured_at_utc": "2026-12-27T20:06:57Z",
+  "conformance_streaming_and_rollback": {
+    "package": "engine-conformance",
+    "test_binary": "runtime_streaming_inference",
+    "elapsed_s": 23.389007399993716,
+    "passed": 3,
+    "failed": 0,
+    "cases": [
+      {
+        "name": "deterministic_prefetch_deduplication_and_clean_shutdown",
+        "status": "ok"
+      },
+      {
+        "name": "streaming_io_failures_rollback_kv_cache_atomically_and_invalidate_on_corruption",
+        "status": "ok"
+      },
+      {
+        "name": "all_residency_modes_match_resident_bit_for_bit_across_encodings_architectures_and_threads",
+        "status": "ok"
+      }
+    ]
+  },
+  "conformance_cli": {
+    "package": "engine-cli",
+    "test_binary": "cli",
+    "elapsed_s": 2.217488399997819,
+    "passed": 8,
+    "failed": 0,
+    "cases": [
+      {
+        "name": "cli_rejects_legacy_artifact_with_reconversion_guidance",
+        "status": "ok"
+      },
+      {
+        "name": "converts_dense_gguf_with_independent_output_by_cli",
+        "status": "ok"
+      },
+      {
+        "name": "inspect_and_validate_report_1_1_and_inspect_names_the_encodings",
+        "status": "ok"
+      },
+      {
+        "name": "inspect_and_validate_use_the_native_reader",
+        "status": "ok"
+      },
+      {
+        "name": "cli_generate_rejects_quantized_or_tokenizerless_rif_explicitly",
+        "status": "ok"
+      },
+      {
+        "name": "cli_reports_storage_and_verifies_against_source",
+        "status": "ok"
+      },
+      {
+        "name": "cli_distinguishes_usage_from_artifact_failures",
+        "status": "ok"
+      },
+      {
+        "name": "cli_generate_executes_quantized_rif_cached_and_uncached_identically",
+        "status": "ok"
+      }
+    ]
+  },
+  "cli_resource_and_artifact_rejections": {
+    "insufficient_streaming_budget_dhir_bf16": {
+      "status": "PASS",
+      "returncode": 1,
+      "matched_expected_diagnostic": true,
+      "stderr_excerpt": "engine: \"backend rejected DhirV1: configured streaming weight budget (1048576 bytes) is below minimum feasible budget (33816576 bytes; largest tensor \\\"token_embedding.weight\\\" = 536870912 bytes, largest layer = 125837824 bytes, io_buffer = 262144 bytes)\"",
+      "wall_s": 44.29155750002246
+    },
+    "impossible_full_vocab_budget_512mib_dhir_bf16": {
+      "status": "PASS",
+      "returncode": 1,
+      "matched_expected_diagnostic": true,
+      "stderr_excerpt": "Error: Admission(Model { profile: DhirV1, reason: \"configured streaming weight budget (536870912 bytes) is below minimum feasible budget (537133056 bytes; largest tensor \\\"token_embedding.weight\\\" = 536870912 bytes, largest layer = 125837824 bytes, io_buffer = 262144 bytes)\" })",
+      "wall_s": 94.54915780000738
+    },
+    "insufficient_resident_budget_dhir_bf16": {
+      "status": "PASS",
+      "returncode": 1,
+      "matched_expected_diagnostic": true,
+      "stderr_excerpt": "engine: \"backend rejected DhirV1: unique model weight payload (4060334080 bytes) exceeds backend budget (1073741824 bytes)\"",
+      "wall_s": 40.515234799997415
+    },
+    "invalid_residency_policy_cli": {
+      "status": "PASS",
+      "returncode": 2,
+      "matched_expected_diagnostic": true,
+      "stderr_excerpt": "engine: --weight-residency requires one of: resident, mapped, streaming, hybrid\nUsage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>]\n       engine validate --model <RIF> [--against <DIR|GGUF>] [--snapshot-dir <DIR>]\n                       [--max-file-bytes <N>]\n       engine convert --model <DIR|GGUF> --output <FILE> [--snapshot-dir <DIR>]\n                      [--max-file-bytes <N>] [--source <ID>] [--source-revision <REV>]\n       engine generate --model <RIF> --prompt <TEXT> [--system <TEXT>] [--chat]\n                       [--add-bos | --no-bos] [--max-new-token",
+      "wall_s": 0.8377559000218753
+    },
+    "missing_model_path": {
+      "status": "PASS",
+      "returncode": 1,
+      "matched_expected_diagnostic": true,
+      "stderr_excerpt": "engine: \"\\\"D:\\\\\\\\rust-inference\\\\\\\\rust-inference-engine\\\\\\\\target\\\\\\\\runtime-5d2-1-scratch\\\\\\\\does-not-exist.rif\\\": RIF IO: The system cannot find the file specified. (os error 2)\"",
+      "wall_s": 0.07617500002379529
+    },
+    "context_budget_rejection_streaming": {
+      "status": "PASS",
+      "returncode": 1,
+      "matched_expected_diagnostic": true,
+      "stderr_excerpt": "engine: \"KV cache memory budget exceeded: 1 token(s) require 46080 bytes, budget is 1024 bytes\"",
+      "wall_s": 3.6526365999889094
+    },
+    "truncated_rif_artifact": {
+      "status": "PASS",
+      "returncode": 1,
+      "stderr_excerpt": "engine: \"\\\"D:\\\\\\\\rust-inference\\\\\\\\rust-inference-engine\\\\\\\\target\\\\\\\\runtime-5d2-1-scratch\\\\\\\\truncated_smollm.rif\\\": truncated RIF data\""
+    }
+  }
+}

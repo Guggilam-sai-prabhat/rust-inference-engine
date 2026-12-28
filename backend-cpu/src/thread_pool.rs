@@ -148,10 +148,18 @@ pub struct WorkerScratch {
     /// Recorded `(row_start, row_end, out_buf_offset)` spans completed by this
     /// worker during dynamic tile work-stealing (reused across calls).
     pub tile_spans: Vec<(usize, usize, usize)>,
+    /// Recorded `(proj_idx, row_start, row_end, out_buf_offset)` spans completed
+    /// during dynamic grouped-projection work-stealing (reused across calls).
+    pub grouped_tile_spans: Vec<(usize, usize, usize, usize)>,
     /// Private attention softmax score scratch (`<= 64 KiB` retained).
     pub scores_buf: Vec<f32>,
+    /// Optional per-worker attention sub-stage timings `[qk_ns, softmax_ns, pv_ns]`
+    /// populated only when profiling is enabled.
+    pub attn_stage_ns: [u64; 3],
     /// Peak aggregate capacity bytes ever observed on this worker.
     peak_bytes: u64,
+    /// Peak attention score scratch capacity bytes ever observed on this worker.
+    peak_attn_scratch_bytes: u64,
 }
 
 impl WorkerScratch {
@@ -172,8 +180,14 @@ impl WorkerScratch {
     pub fn current_capacity_bytes(&self) -> u64 {
         let floats = self.a_pack.capacity() + self.out_buf.capacity() + self.scores_buf.capacity();
         (floats * std::mem::size_of::<f32>()
-            + self.tile_spans.capacity() * std::mem::size_of::<(usize, usize, usize)>())
-            as u64
+            + self.tile_spans.capacity() * std::mem::size_of::<(usize, usize, usize)>()
+            + self.grouped_tile_spans.capacity()
+                * std::mem::size_of::<(usize, usize, usize, usize)>()) as u64
+    }
+
+    /// Current attention score scratch capacity bytes on this worker.
+    pub fn current_attn_scratch_bytes(&self) -> u64 {
+        (self.scores_buf.capacity() * std::mem::size_of::<f32>()) as u64
     }
 
     /// Peak capacity bytes ever reached on this worker.
@@ -181,10 +195,20 @@ impl WorkerScratch {
         self.peak_bytes.max(self.current_capacity_bytes())
     }
 
+    /// Peak attention score scratch bytes ever reached on this worker.
+    pub fn peak_attn_scratch_bytes(&self) -> u64 {
+        self.peak_attn_scratch_bytes
+            .max(self.current_attn_scratch_bytes())
+    }
+
     pub(crate) fn update_peak(&mut self) -> u64 {
         let cur = self.current_capacity_bytes();
         if cur > self.peak_bytes {
             self.peak_bytes = cur;
+        }
+        let attn_cur = self.current_attn_scratch_bytes();
+        if attn_cur > self.peak_attn_scratch_bytes {
+            self.peak_attn_scratch_bytes = attn_cur;
         }
         self.peak_bytes
     }
@@ -242,6 +266,7 @@ struct WorkerSlot {
     done_gen: AtomicU64,
     is_parked: AtomicBool,
     scratch_peak_bytes: AtomicU64,
+    attn_scratch_peak_bytes: AtomicU64,
     state: Mutex<WorkerState>,
 }
 
@@ -252,6 +277,7 @@ impl WorkerSlot {
             done_gen: AtomicU64::new(0),
             is_parked: AtomicBool::new(false),
             scratch_peak_bytes: AtomicU64::new(0),
+            attn_scratch_peak_bytes: AtomicU64::new(0),
             state: Mutex::new(WorkerState::default()),
         }
     }
@@ -270,6 +296,8 @@ pub struct ThreadPoolStats {
     pub serial_executions: u64,
     /// Sum of peak scratch buffer capacities across worker `0` and all background workers.
     pub peak_worker_scratch_bytes: u64,
+    /// Sum of peak attention score scratch capacities across all workers.
+    pub peak_attention_scratch_bytes: u64,
     /// Cumulative scheduling/barrier synchronization overhead (recorded when timing enabled).
     pub recorded_sync_ns: u64,
 }
@@ -287,6 +315,7 @@ struct PoolShared {
     /// Persistent scratch owned by worker `0` (the calling thread).
     worker0_scratch: Mutex<WorkerScratch>,
     worker0_peak_bytes: AtomicU64,
+    worker0_attn_peak_bytes: AtomicU64,
     parallel_dispatches: AtomicU64,
     serial_executions: AtomicU64,
     recorded_sync_ns: AtomicU64,
@@ -350,6 +379,7 @@ impl CpuThreadPool {
             slots,
             worker0_scratch: Mutex::new(WorkerScratch::new()),
             worker0_peak_bytes: AtomicU64::new(0),
+            worker0_attn_peak_bytes: AtomicU64::new(0),
             parallel_dispatches: AtomicU64::new(0),
             serial_executions: AtomicU64::new(0),
             recorded_sync_ns: AtomicU64::new(0),
@@ -401,8 +431,11 @@ impl CpuThreadPool {
     /// Snapshot current pool statistics and peak worker scratch residency.
     pub fn stats(&self) -> ThreadPoolStats {
         let mut peak_bytes = self.shared.worker0_peak_bytes.load(Ordering::Relaxed);
+        let mut attn_peak_bytes = self.shared.worker0_attn_peak_bytes.load(Ordering::Relaxed);
         for slot in &self.shared.slots {
             peak_bytes = peak_bytes.saturating_add(slot.scratch_peak_bytes.load(Ordering::Relaxed));
+            attn_peak_bytes = attn_peak_bytes
+                .saturating_add(slot.attn_scratch_peak_bytes.load(Ordering::Relaxed));
         }
         ThreadPoolStats {
             worker_count: self.shared.worker_count,
@@ -410,8 +443,18 @@ impl CpuThreadPool {
             parallel_dispatches: self.shared.parallel_dispatches.load(Ordering::Relaxed),
             serial_executions: self.shared.serial_executions.load(Ordering::Relaxed),
             peak_worker_scratch_bytes: peak_bytes,
+            peak_attention_scratch_bytes: attn_peak_bytes,
             recorded_sync_ns: self.shared.recorded_sync_ns.load(Ordering::Relaxed),
         }
+    }
+
+    /// Peak aggregate attention score scratch bytes across all workers.
+    pub fn peak_attention_scratch_bytes(&self) -> u64 {
+        let mut total = self.shared.worker0_attn_peak_bytes.load(Ordering::Relaxed);
+        for slot in &self.shared.slots {
+            total = total.saturating_add(slot.attn_scratch_peak_bytes.load(Ordering::Relaxed));
+        }
+        total
     }
 
     /// Peak aggregate worker scratch bytes across all workers (including worker `0`).
@@ -441,14 +484,23 @@ impl CpuThreadPool {
     pub fn reset_scratch_peak(&self) {
         if let Ok(mut s) = self.shared.worker0_scratch.lock() {
             let cur = s.current_capacity_bytes();
+            let attn_cur = s.current_attn_scratch_bytes();
             s.peak_bytes = cur;
+            s.peak_attn_scratch_bytes = attn_cur;
             self.shared.worker0_peak_bytes.store(cur, Ordering::Relaxed);
+            self.shared
+                .worker0_attn_peak_bytes
+                .store(attn_cur, Ordering::Relaxed);
         }
         for slot in &self.shared.slots {
             if let Ok(mut st) = slot.state.lock() {
                 let cur = st.scratch.current_capacity_bytes();
+                let attn_cur = st.scratch.current_attn_scratch_bytes();
                 st.scratch.peak_bytes = cur;
+                st.scratch.peak_attn_scratch_bytes = attn_cur;
                 slot.scratch_peak_bytes.store(cur, Ordering::Relaxed);
+                slot.attn_scratch_peak_bytes
+                    .store(attn_cur, Ordering::Relaxed);
             }
         }
         self.shared.recorded_sync_ns.store(0, Ordering::Relaxed);
@@ -545,10 +597,14 @@ impl CpuThreadPool {
                         worker0_fn(ctx, target_workers, &mut scratch)
                     }));
                     let peak = scratch.update_peak();
+                    let attn_peak = scratch.peak_attn_scratch_bytes();
                     scratch.enforce_retention_bounds();
                     self.shared
                         .worker0_peak_bytes
                         .fetch_max(peak, Ordering::Relaxed);
+                    self.shared
+                        .worker0_attn_peak_bytes
+                        .fetch_max(attn_peak, Ordering::Relaxed);
                     match res {
                         Ok(Ok(())) => WorkerOutcome::Ok,
                         Ok(Err(e)) => WorkerOutcome::Err(e),
@@ -668,10 +724,14 @@ impl CpuThreadPool {
                 })?;
         let res = worker0_fn(ctx, 1, &mut scratch);
         let peak = scratch.update_peak();
+        let attn_peak = scratch.peak_attn_scratch_bytes();
         scratch.enforce_retention_bounds();
         self.shared
             .worker0_peak_bytes
             .fetch_max(peak, Ordering::Relaxed);
+        self.shared
+            .worker0_attn_peak_bytes
+            .fetch_max(attn_peak, Ordering::Relaxed);
         res?;
         Ok((1, 0))
     }
@@ -797,7 +857,10 @@ fn worker_loop(shared: Arc<PoolShared>, slot_idx: usize, worker_id: usize) {
                     job(worker_id, active_workers, &mut st.scratch)
                 }));
                 let peak = st.scratch.update_peak();
+                let attn_peak = st.scratch.peak_attn_scratch_bytes();
                 slot.scratch_peak_bytes.fetch_max(peak, Ordering::Relaxed);
+                slot.attn_scratch_peak_bytes
+                    .fetch_max(attn_peak, Ordering::Relaxed);
                 st.outcome = match res {
                     Ok(Ok(())) => WorkerOutcome::Ok,
                     Ok(Err(e)) => WorkerOutcome::Err(e),

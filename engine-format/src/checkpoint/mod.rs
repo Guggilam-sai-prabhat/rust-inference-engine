@@ -31,6 +31,8 @@ pub struct Options {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
+    pub architecture: String,
+    pub configuration_version: u32,
     pub shard_count: usize,
     pub source_tensors: usize,
     pub source_weight_file_bytes: u64,
@@ -411,6 +413,8 @@ impl Checkpoint {
             Source::Safetensors(_) => None,
         };
         Report {
+            architecture: self.metadata.architecture.clone(),
+            configuration_version: self.metadata.configuration_version,
             shard_count,
             source_tensors,
             source_weight_file_bytes: file_bytes,

@@ -1,0 +1,950 @@
+{
+  "Q4_K_M": {
+    "greedy_lengths": {
+      "16": {
+        "returncode": 0,
+        "wall_s": 27.66233089999878,
+        "user_cpu_s": 20.875,
+        "kernel_cpu_s": 6.125,
+        "total_cpu_s": 27.0,
+        "cpu_utilization_cores": 0.9760565766350945,
+        "cpu_utilization_pct_of_machine": 12.200707207938681,
+        "peak_working_set_bytes": 1293574144,
+        "peak_pagefile_bytes": 1323511808,
+        "stdout": "Photosynthesis is the process by which green plants, algae, and some bacteria convert light\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=13728 peak_worker_scratch_bytes=1558144 peak_attn_scratch_bytes=832 rope_table_bytes=33024 buffer_pool_peak_bytes=3121152\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=13 generated_tokens=16 max_context=512 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=28 capacity=28 max_capacity=512 utilized_bytes=6422528 allocated_bytes=6422528 budget_bytes=1073741824\n[engine] timing: load_s=17.0456 prepare_s=4.6060 (tokenizer_s=0.5991 weights_s=4.0069) tokenize_s=0.137147 prefill_s=1.7300 prefill_tok_per_s=7.51 first_token_s=1.7306 decode_s=3.6830 decode_steps=15 decode_ms_per_tok=245.53 decode_tok_per_s=4.07 generate_s=5.4214 tok_per_s=2.95\n",
+        "avail_phys_before_bytes": 1667260416
+      },
+      "32": {
+        "returncode": 0,
+        "wall_s": 31.151294799987227,
+        "user_cpu_s": 33.1875,
+        "kernel_cpu_s": 3.09375,
+        "total_cpu_s": 36.28125,
+        "cpu_utilization_cores": 1.164678715056649,
+        "cpu_utilization_pct_of_machine": 14.558483938208115,
+        "peak_working_set_bytes": 1326419968,
+        "peak_pagefile_bytes": 1325563904,
+        "stdout": "Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy into chemical energy. Step 1: Chlorophyll in the leaves captures sunlight. Step\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=13728 peak_worker_scratch_bytes=971904 peak_attn_scratch_bytes=832 rope_table_bytes=33024 buffer_pool_peak_bytes=3121152\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=13 generated_tokens=32 max_context=512 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=44 capacity=44 max_capacity=512 utilized_bytes=10092544 allocated_bytes=10092544 budget_bytes=1073741824\n[engine] timing: load_s=19.7244 prepare_s=2.7857 (tokenizer_s=0.4296 weights_s=2.3562) tokenize_s=0.042213 prefill_s=1.1457 prefill_tok_per_s=11.35 first_token_s=1.1460 decode_s=6.9740 decode_steps=31 decode_ms_per_tok=224.97 decode_tok_per_s=4.45 generate_s=8.2995 tok_per_s=3.86\n",
+        "avail_phys_before_bytes": 1879052288
+      },
+      "64": {
+        "returncode": 0,
+        "wall_s": 31.535763199994108,
+        "user_cpu_s": 54.828125,
+        "kernel_cpu_s": 2.265625,
+        "total_cpu_s": 57.09375,
+        "cpu_utilization_cores": 1.8104445304818457,
+        "cpu_utilization_pct_of_machine": 22.630556631023072,
+        "peak_working_set_bytes": 1333837824,
+        "peak_pagefile_bytes": 1333059584,
+        "stdout": "Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy into chemical energy. Step 1: Chlorophyll in the leaves captures sunlight. Step 2: Water and carbon dioxide are absorbed from the soil and air. Step 3: This energy is used to convert carbon dioxide and water into glucose and oxygen. Step 4: The glucose serves as a\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=13728 peak_worker_scratch_bytes=973120 peak_attn_scratch_bytes=1664 rope_table_bytes=65792 buffer_pool_peak_bytes=3121152\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=13 generated_tokens=64 max_context=512 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=76 capacity=76 max_capacity=512 utilized_bytes=17432576 allocated_bytes=17432576 budget_bytes=1073741824\n[engine] timing: load_s=14.3189 prepare_s=2.4650 (tokenizer_s=0.9258 weights_s=1.5391) tokenize_s=0.375831 prefill_s=0.7835 prefill_tok_per_s=16.59 first_token_s=0.7838 decode_s=13.1876 decode_steps=63 decode_ms_per_tok=209.33 decode_tok_per_s=4.78 generate_s=14.0408 tok_per_s=4.56\n",
+        "avail_phys_before_bytes": 2295308288
+      },
+      "128": {
+        "returncode": 0,
+        "wall_s": 41.936527299985755,
+        "user_cpu_s": 72.46875,
+        "kernel_cpu_s": 3.21875,
+        "total_cpu_s": 75.6875,
+        "cpu_utilization_cores": 1.8048108623440002,
+        "cpu_utilization_pct_of_machine": 22.5601357793,
+        "peak_working_set_bytes": 1339318272,
+        "peak_pagefile_bytes": 1347768320,
+        "stdout": "Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy into chemical energy. Step 1: Chlorophyll in the leaves captures sunlight. Step 2: Water and carbon dioxide are absorbed from the soil and air. Step 3: This energy is used to convert carbon dioxide and water into glucose and oxygen. Step 4: The glucose serves as a vital energy source for the plant, while oxygen is released as a byproduct.\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=13728 peak_worker_scratch_bytes=972800 peak_attn_scratch_bytes=1664 rope_table_bytes=65792 buffer_pool_peak_bytes=3121152\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=13 generated_tokens=77 max_context=512 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=90 capacity=140 max_capacity=512 utilized_bytes=20643840 allocated_bytes=32112640 budget_bytes=1073741824\n[engine] timing: load_s=19.8444 prepare_s=2.6493 (tokenizer_s=0.3097 weights_s=2.3396) tokenize_s=0.173727 prefill_s=0.6336 prefill_tok_per_s=20.52 first_token_s=0.6341 decode_s=17.7682 decode_steps=77 decode_ms_per_tok=230.76 decode_tok_per_s=4.33 generate_s=18.5095 tok_per_s=4.16\n",
+        "avail_phys_before_bytes": 2272739328
+      }
+    },
+    "stochastic_and_streaming": {
+      "run1": {
+        "returncode": 0,
+        "wall_s": 38.7564383999852,
+        "user_cpu_s": 50.046875,
+        "kernel_cpu_s": 2.84375,
+        "total_cpu_s": 52.890625,
+        "cpu_utilization_cores": 1.3646926080808344,
+        "cpu_utilization_pct_of_machine": 17.05865760101043,
+        "peak_working_set_bytes": 1333243904,
+        "peak_pagefile_bytes": 1332465664,
+        "stdout": "The monsoon rains descend, a fiery deluge,  \nWith lush greens and vibrant hues, it paints the land.  \nIn India's embrace, the rains bring life and hope,  \nA timeless rhythm that nature's\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1196224 peak_attn_scratch_bytes=1024 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=48 max_context=256 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=63 capacity=63 max_capacity=256 utilized_bytes=14450688 allocated_bytes=14450688 budget_bytes=1073741824\n[engine] timing: load_s=22.7954 prepare_s=2.1598 (tokenizer_s=0.6539 weights_s=1.5059) tokenize_s=0.061669 prefill_s=0.9009 prefill_tok_per_s=17.76 first_token_s=0.9033 decode_s=12.0970 decode_steps=47 decode_ms_per_tok=257.38 decode_tok_per_s=3.89 generate_s=13.1299 tok_per_s=3.66\n",
+        "avail_phys_before_bytes": 2020200448
+      },
+      "run2": {
+        "returncode": 0,
+        "wall_s": 34.32606729998952,
+        "user_cpu_s": 42.359375,
+        "kernel_cpu_s": 3.015625,
+        "total_cpu_s": 45.375,
+        "cpu_utilization_cores": 1.3218816942660325,
+        "cpu_utilization_pct_of_machine": 16.523521178325407,
+        "peak_working_set_bytes": 1333276672,
+        "peak_pagefile_bytes": 1332465664,
+        "stdout": "The monsoon rains descend, a fiery deluge,  \nWith lush greens and vibrant hues, it paints the land.  \nIn India's embrace, the rains bring life and hope,  \nA timeless rhythm that nature's\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1195584 peak_attn_scratch_bytes=1024 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=48 max_context=256 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=63 capacity=63 max_capacity=256 utilized_bytes=14450688 allocated_bytes=14450688 budget_bytes=1073741824\n[engine] timing: load_s=22.0609 prepare_s=1.5410 (tokenizer_s=0.5029 weights_s=1.0381) tokenize_s=0.007447 prefill_s=0.7412 prefill_tok_per_s=21.59 first_token_s=0.7424 decode_s=9.3096 decode_steps=47 decode_ms_per_tok=198.08 decode_tok_per_s=5.05 generate_s=10.1120 tok_per_s=4.75\n",
+        "avail_phys_before_bytes": 1913503744
+      },
+      "no_stream": {
+        "returncode": 0,
+        "wall_s": 42.557121299993014,
+        "user_cpu_s": 46.875,
+        "kernel_cpu_s": 3.796875,
+        "total_cpu_s": 50.671875,
+        "cpu_utilization_cores": 1.1906791026301942,
+        "cpu_utilization_pct_of_machine": 14.883488782877427,
+        "peak_working_set_bytes": 1333325824,
+        "peak_pagefile_bytes": 1333260288,
+        "stdout": "The monsoon rains descend, a fiery deluge,  \nWith lush greens and vibrant hues, it paints the land.  \nIn India's embrace, the rains bring life and hope,  \nA timeless rhythm that nature's\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1720960 peak_attn_scratch_bytes=1024 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=48 max_context=256 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=63 capacity=63 max_capacity=256 utilized_bytes=14450688 allocated_bytes=14450688 budget_bytes=1073741824\n[engine] timing: load_s=24.5174 prepare_s=4.5643 (tokenizer_s=0.9842 weights_s=3.5802) tokenize_s=0.300336 prefill_s=1.5345 prefill_tok_per_s=10.43 first_token_s=1.5423 decode_s=10.6146 decode_steps=47 decode_ms_per_tok=225.84 decode_tok_per_s=4.43 generate_s=12.2541 tok_per_s=3.92\n",
+        "avail_phys_before_bytes": 2994515968
+      },
+      "deterministic_repeat_exact": true,
+      "stream_vs_no_stream_exact": true
+    },
+    "stopping_controls": {
+      "eos_stop": {
+        "returncode": 0,
+        "wall_s": 45.41229119998752,
+        "user_cpu_s": 12.796875,
+        "kernel_cpu_s": 2.515625,
+        "total_cpu_s": 15.3125,
+        "cpu_utilization_cores": 0.3371884482235551,
+        "cpu_utilization_pct_of_machine": 4.214855602794438,
+        "peak_working_set_bytes": 1323880448,
+        "peak_pagefile_bytes": 1326096384,
+        "stdout": "The opposite of increase is decrease.\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1195072 peak_attn_scratch_bytes=512 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=7 max_context=256 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=23 capacity=47 max_capacity=256 utilized_bytes=5275648 allocated_bytes=10780672 budget_bytes=1073741824\n[engine] timing: load_s=40.0484 prepare_s=2.4333 (tokenizer_s=0.8748 weights_s=1.5585) tokenize_s=0.153294 prefill_s=0.7392 prefill_tok_per_s=21.64 first_token_s=0.7395 decode_s=1.4585 decode_steps=7 decode_ms_per_tok=208.36 decode_tok_per_s=4.80 generate_s=2.2343 tok_per_s=3.13\n",
+        "avail_phys_before_bytes": 2243317760
+      },
+      "max_context_stop": {
+        "returncode": 0,
+        "wall_s": 19.82984769999166,
+        "user_cpu_s": 10.890625,
+        "kernel_cpu_s": 2.375,
+        "total_cpu_s": 13.265625,
+        "cpu_utilization_cores": 0.6689726114238174,
+        "cpu_utilization_pct_of_machine": 8.362157642797717,
+        "peak_working_set_bytes": 1318510592,
+        "peak_pagefile_bytes": 1317928960,
+        "stdout": " attracts all objects with mass towards each other. The\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=9504 peak_worker_scratch_bytes=672672 peak_attn_scratch_bytes=288 rope_table_bytes=33024 buffer_pool_peak_bytes=2351104\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=9 generated_tokens=7 max_context=16 stop=ContextLengthLimit\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=15 capacity=15 max_capacity=16 utilized_bytes=3440640 allocated_bytes=3440640 budget_bytes=1073741824\n[engine] timing: load_s=15.8620 prepare_s=1.5759 (tokenizer_s=0.2523 weights_s=1.3237) tokenize_s=0.004009 prefill_s=0.5737 prefill_tok_per_s=15.69 first_token_s=0.5740 decode_s=1.2613 decode_steps=6 decode_ms_per_tok=210.22 decode_tok_per_s=4.76 generate_s=1.8906 tok_per_s=3.70\n",
+        "avail_phys_before_bytes": 2559488000
+      },
+      "eos_stopped_naturally": true,
+      "max_context_stopped_cleanly": true
+    },
+    "prompt_categories": {
+      "conversation": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 30.625260799977696,
+          "user_cpu_s": 53.15625,
+          "kernel_cpu_s": 2.484375,
+          "total_cpu_s": 55.640625,
+          "cpu_utilization_cores": 1.8168212627936386,
+          "cpu_utilization_pct_of_machine": 22.710265784920484,
+          "peak_working_set_bytes": 1334837248,
+          "peak_pagefile_bytes": 1334091776,
+          "stdout": "To prepare in ten minutes, start by quickly reviewing the key points of your meeting agenda. Make a brief note of the most important action items or decisions you need to discuss. Quickly glance through any relevant documents or materials that need to be reviewed. Focus on recalling the main points rather than trying to memorize everything. This concise review will help you stay on track and ensure you're ready to\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1196352 peak_attn_scratch_bytes=2048 rope_table_bytes=65792 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=64 max_context=384 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=79 capacity=79 max_capacity=384 utilized_bytes=18120704 allocated_bytes=18120704 budget_bytes=1073741824\n[engine] timing: load_s=13.6789 prepare_s=2.8337 (tokenizer_s=1.4166 weights_s=1.4171) tokenize_s=0.014718 prefill_s=0.7687 prefill_tok_per_s=20.81 first_token_s=0.7692 decode_s=12.1849 decode_steps=63 decode_ms_per_tok=193.41 decode_tok_per_s=5.17 generate_s=13.2394 tok_per_s=4.83\n",
+          "avail_phys_before_bytes": 2541543424
+        }
+      },
+      "hindi": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 27.370964300003834,
+          "user_cpu_s": 38.4375,
+          "kernel_cpu_s": 2.15625,
+          "total_cpu_s": 40.59375,
+          "cpu_utilization_cores": 1.483095354444429,
+          "cpu_utilization_pct_of_machine": 18.538691930555363,
+          "peak_working_set_bytes": 1335762944,
+          "peak_pagefile_bytes": 1337741312,
+          "stdout": "\u092c\u093e\u0930\u093f\u0936 \u0915\u0947 \u092c\u093e\u0926 \u092e\u093f\u091f\u094d\u091f\u0940 \u0938\u0947 \u092a\u094d\u0930\u093e\u0915\u0943\u0924\u093f\u0915 \u0928\u092e\u0940 \u0914\u0930 \u092a\u094b\u0937\u0915 \u0924\u0924\u094d\u0935\u094b\u0902 \u0915\u0940 \u0935\u091c\u0939 \u0938\u0947 \u0938\u094b\u0902\u0927\u0940 \u0914\u0930 \u0924\u093e\u091c\u0940 \u0916\u0941\u0936\u092c\u0942 \u0906\u0928\u0947 \u0932\u0917\u0924\u0940 \u0939\u0948\u0964 \u0938\u093e\u0925 \u0939\u0940, \u092e\u093f\u091f\u094d\u091f\u0940 \u092e\u0947\u0902 \u092e\u094c\u091c\u0942\u0926 \u0938\u0942\u0915\u094d\u0937\u094d\u092e\u091c\u0940\u0935 \u092d\u0940 \u0907\u0938 \u0917\u0902\u0927 \u092e\u0947\u0902 \u092f\u094b\u0917\u0926\u093e\u0928 \u0926\u0947\u0924\u0947 \u0939\u0948\u0902\u0964\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=24288 peak_worker_scratch_bytes=1717696 peak_attn_scratch_bytes=1472 rope_table_bytes=65792 buffer_pool_peak_bytes=4620288\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=23 generated_tokens=42 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=65 capacity=86 max_capacity=384 utilized_bytes=14909440 allocated_bytes=19726336 budget_bytes=1073741824\n[engine] timing: load_s=15.3472 prepare_s=2.2986 (tokenizer_s=1.0184 weights_s=1.2803) tokenize_s=0.019957 prefill_s=0.9703 prefill_tok_per_s=23.70 first_token_s=0.9708 decode_s=8.1701 decode_steps=42 decode_ms_per_tok=194.53 decode_tok_per_s=5.14 generate_s=9.3456 tok_per_s=4.49\n",
+          "avail_phys_before_bytes": 2585878528
+        }
+      },
+      "tamil": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 30.046256400004495,
+          "user_cpu_s": 52.28125,
+          "kernel_cpu_s": 2.46875,
+          "total_cpu_s": 54.75,
+          "cpu_utilization_cores": 1.822190401064134,
+          "cpu_utilization_pct_of_machine": 22.777380013301677,
+          "peak_working_set_bytes": 1337683968,
+          "peak_pagefile_bytes": 1337372672,
+          "stdout": "\u0b9a\u0bc6\u0ba9\u0bcd\u0ba9\u0bc8\u0baf\u0bbf\u0bb2\u0bcd \u0bae\u0bb4\u0bc8\u0ba8\u0bc0\u0bb0\u0bcd \u0b9a\u0bc7\u0b95\u0bb0\u0bbf\u0baa\u0bcd\u0baa\u0bbf\u0bb1\u0bcd\u0b95\u0bc1 \u0b95\u0bc0\u0bb4\u0bcd\u0b95\u0bcd\u0b95\u0ba3\u0bcd\u0b9f \u0bb5\u0bb4\u0bbf\u0b95\u0bb3\u0bc8\u0baa\u0bcd \u0baa\u0bbf\u0ba9\u0bcd\u0baa\u0bb1\u0bcd\u0bb1\u0bb2\u0bbe\u0bae\u0bcd:\n1. \u0bb5\u0bc0\u0b9f\u0bcd\u0b9f\u0bbf\u0ba9\u0bcd \u0b95\u0bc2\u0bb0\u0bc8\u0baf\u0bbf\u0bb2\u0bcd \u0bb5\u0bbf\u0bb4\u0bc1\u0bae\u0bcd \u0bae\u0bb4\u0bc8\u0ba8\u0bc0\u0bb0\u0bc8 \u0ba8\u0bc7\u0bb0\u0b9f\u0bbf\u0baf\u0bbe\u0b95 \u0b92\u0bb0\u0bc1 \u0bb5\u0b9f\u0bbf\u0b95\u0b9f\u0bcd\u0b9f\u0bbf\u0baf\u0bbf\u0ba9\u0bcd (filter) \u0bb5\u0bb4\u0bbf\u0baf\u0bbe\u0b95\u0b9a\u0bcd \u0b9a\u0bc7\u0b95\u0bb0\u0bbf\u0ba4\u0bcd\u0ba4\u0bc1, \u0ba8\u0bbf\u0bb2\u0ba4\u0bcd\u0ba4\u0b9f\u0bbf \u0ba8\u0bc0\u0bb0\u0bcd \u0ba4\u0bca\u0b9f\u0bcd\u0b9f\u0bbf\u0b95\u0bb3\u0bbf\u0bb2\u0bcd \u0b9a\u0bc7\u0bae\u0bbf\u0ba4\u0bcd\u0ba4\u0bb2\u0bcd.\n2. \u0bae\u0bb4\u0bc8\u0ba8\u0bc0\u0bb0\u0bcd \u0b85\u0bb1\u0bc1\u0bb5\u0b9f\u0bc8 \u0b95\u0bc1\u0bb4\u0bbe\u0baf\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=23232 peak_worker_scratch_bytes=2139456 peak_attn_scratch_bytes=1408 rope_table_bytes=65792 buffer_pool_peak_bytes=4427776\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=22 generated_tokens=64 max_context=384 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=85 capacity=85 max_capacity=384 utilized_bytes=19496960 allocated_bytes=19496960 budget_bytes=1073741824\n[engine] timing: load_s=15.0227 prepare_s=1.4987 (tokenizer_s=0.2559 weights_s=1.2428) tokenize_s=0.020443 prefill_s=0.8551 prefill_tok_per_s=25.73 first_token_s=0.8554 decode_s=12.1073 decode_steps=63 decode_ms_per_tok=192.18 decode_tok_per_s=5.20 generate_s=13.1056 tok_per_s=4.88\n",
+          "avail_phys_before_bytes": 2716536832
+        }
+      },
+      "bengali": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 28.493751999980304,
+          "user_cpu_s": 52.984375,
+          "kernel_cpu_s": 2.5625,
+          "total_cpu_s": 55.546875,
+          "cpu_utilization_cores": 1.9494405299813937,
+          "cpu_utilization_pct_of_machine": 24.36800662476742,
+          "peak_working_set_bytes": 1337929728,
+          "peak_pagefile_bytes": 1337253888,
+          "stdout": "\u09ac\u09c1\u099d\u09a4\u09c7 \u09aa\u09be\u09b0\u09cb \u09af\u09c7, \u09af\u0996\u09a8 \u0986\u09ae\u09b0\u09be \u09ac\u09c3\u09b7\u09cd\u099f\u09bf \u0995\u09b0\u09bf, \u09a4\u0996\u09a8 \u09b8\u09c7\u0987 \u099c\u09b2 \u09ae\u09be\u099f\u09bf\u09a4\u09c7 \u09aa\u09cd\u09b0\u09ac\u09c7\u09b6 \u0995\u09b0\u09c7 \u09a7\u09c0\u09b0\u09c7 \u09a7\u09c0\u09b0\u09c7 \u09ae\u09be\u099f\u09bf\u09b0 \u09a8\u09bf\u099a\u09c7 \u099c\u09ae\u09be \u09b9\u09df\u0964 \u098f\u0987 \u099c\u09ae\u09be \u099c\u09b2\u0987 \u09aa\u09b0\u09c7 \u09a8\u09a6\u09c0 \u09ac\u09be \u09b9\u09cd\u09b0\u09a6\u09c7 \u0997\u09bf\u09df\u09c7 \u09ae\u09bf\u09b6\u09c7 \u09af\u09be\u09df \u098f\u09ac\u0982 \u0986\u09ac\u09be\u09b0 \u09ac\u09c3\u09b7\u09cd\u099f\u09bf\u09b0 \u09ae\u09be\u09a7\u09cd\u09af\u09ae\u09c7 \u09aa\u09c3\u09a5\u09bf\u09ac\u09c0\u09a4\u09c7 \u09ab\u09bf\u09b0\u09c7 \u0986\u09b8\u09c7\u0964 \u098f\u09ad\u09be\u09ac\u09c7 \u09ac\u09c3\u09b7\u09cd\u099f\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=23232 peak_worker_scratch_bytes=1643584 peak_attn_scratch_bytes=1408 rope_table_bytes=65792 buffer_pool_peak_bytes=4427776\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=22 generated_tokens=64 max_context=384 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=85 capacity=85 max_capacity=384 utilized_bytes=19496960 allocated_bytes=19496960 budget_bytes=1073741824\n[engine] timing: load_s=12.6197 prepare_s=2.3866 (tokenizer_s=1.1358 weights_s=1.2508) tokenize_s=0.014243 prefill_s=0.9265 prefill_tok_per_s=23.74 first_token_s=0.9268 decode_s=12.2333 decode_steps=63 decode_ms_per_tok=194.18 decode_tok_per_s=5.15 generate_s=13.1876 tok_per_s=4.85\n",
+          "avail_phys_before_bytes": 2643992576
+        }
+      },
+      "science": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 26.286040399980266,
+          "user_cpu_s": 42.234375,
+          "kernel_cpu_s": 2.515625,
+          "total_cpu_s": 44.75,
+          "cpu_utilization_cores": 1.702424531008238,
+          "cpu_utilization_pct_of_machine": 21.280306637602976,
+          "peak_working_set_bytes": 1338015744,
+          "peak_pagefile_bytes": 1338769408,
+          "stdout": "Salt dissolves faster in stirred water because the rate of dissolution is influenced by factors like temperature, stirring speed, and the presence of other substances. Solubility, on the other hand, is the maximum amount of salt that can be dissolved in water at a given temperature without causing a precipitate.\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=25344 peak_worker_scratch_bytes=2333120 peak_attn_scratch_bytes=1536 rope_table_bytes=65792 buffer_pool_peak_bytes=4812800\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=24 generated_tokens=49 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=73 capacity=87 max_capacity=384 utilized_bytes=16744448 allocated_bytes=19955712 budget_bytes=1073741824\n[engine] timing: load_s=13.6224 prepare_s=1.6967 (tokenizer_s=0.4478 weights_s=1.2488) tokenize_s=0.273023 prefill_s=0.8791 prefill_tok_per_s=27.30 first_token_s=0.8796 decode_s=9.4395 decode_steps=49 decode_ms_per_tok=192.64 decode_tok_per_s=5.19 generate_s=10.3390 tok_per_s=4.74\n",
+          "avail_phys_before_bytes": 2632044544
+        }
+      },
+      "reasoning": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 29.17755439999746,
+          "user_cpu_s": 56.703125,
+          "kernel_cpu_s": 2.671875,
+          "total_cpu_s": 59.375,
+          "cpu_utilization_cores": 2.0349546499347855,
+          "cpu_utilization_pct_of_machine": 25.43693312418482,
+          "peak_working_set_bytes": 1344430080,
+          "peak_pagefile_bytes": 1343680512,
+          "stdout": "First, let's find out the total number of pencils the shop has:\n\nNumber of boxes = 26\nNumber of pencils per box = 12\n\nTotal number of pencils = Number of boxes * Number of pencils per box\nTotal number of pencils = 26 * 12\nTotal number of pencils = 312\n\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=36960 peak_worker_scratch_bytes=2613184 peak_attn_scratch_bytes=2240 rope_table_bytes=65792 buffer_pool_peak_bytes=7446528\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=35 generated_tokens=64 max_context=384 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=98 capacity=98 max_capacity=384 utilized_bytes=22478848 allocated_bytes=22478848 budget_bytes=1073741824\n[engine] timing: load_s=12.9751 prepare_s=1.6284 (tokenizer_s=0.5754 weights_s=1.0531) tokenize_s=0.005683 prefill_s=1.3245 prefill_tok_per_s=26.43 first_token_s=1.3247 decode_s=12.4974 decode_steps=63 decode_ms_per_tok=198.37 decode_tok_per_s=5.04 generate_s=13.8478 tok_per_s=4.62\n",
+          "avail_phys_before_bytes": 2650009600
+        },
+        "expected_answer": "45",
+        "contains_expected": false
+      },
+      "source_code": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 27.228170599992154,
+          "user_cpu_s": 52.984375,
+          "kernel_cpu_s": 2.890625,
+          "total_cpu_s": 55.875,
+          "cpu_utilization_cores": 2.0521026116979044,
+          "cpu_utilization_pct_of_machine": 25.651282646223805,
+          "peak_working_set_bytes": 1336066048,
+          "peak_pagefile_bytes": 1335205888,
+          "stdout": "Here's an example of a Rust function that returns the first duplicate in a slice of `u32` values in traversal order:\n\n```rust\nfn first_duplicate(slice: &[u32]) -> Option<u32> {\n    let mut seen = std::collections::HashSet::new();\n    for value in slice {\n        if seen.contains\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=19008 peak_worker_scratch_bytes=1346240 peak_attn_scratch_bytes=2304 rope_table_bytes=65792 buffer_pool_peak_bytes=3657728\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=18 generated_tokens=64 max_context=384 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=81 capacity=81 max_capacity=384 utilized_bytes=18579456 allocated_bytes=18579456 budget_bytes=1073741824\n[engine] timing: load_s=12.4150 prepare_s=1.2719 (tokenizer_s=0.1664 weights_s=1.1055) tokenize_s=0.078232 prefill_s=0.7533 prefill_tok_per_s=23.89 first_token_s=0.7536 decode_s=12.1480 decode_steps=63 decode_ms_per_tok=192.83 decode_tok_per_s=5.19 generate_s=12.9282 tok_per_s=4.95\n",
+          "avail_phys_before_bytes": 3278823424
+        }
+      },
+      "json": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 18.172741299989866,
+          "user_cpu_s": 25.59375,
+          "kernel_cpu_s": 2.359375,
+          "total_cpu_s": 27.953125,
+          "cpu_utilization_cores": 1.5381897831790292,
+          "cpu_utilization_pct_of_machine": 19.227372289737865,
+          "peak_working_set_bytes": 1331113984,
+          "peak_pagefile_bytes": 1337106432,
+          "stdout": "```json\n{\n  \"city\": \"Pune\",\n  \"state\": \"Maharashtra\"\n}\n```\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=23232 peak_worker_scratch_bytes=1643328 peak_attn_scratch_bytes=1408 rope_table_bytes=33024 buffer_pool_peak_bytes=4427776\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=22 generated_tokens=24 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=46 capacity=85 max_capacity=384 utilized_bytes=10551296 allocated_bytes=19496960 budget_bytes=1073741824\n[engine] timing: load_s=9.6881 prepare_s=1.3917 (tokenizer_s=0.1631 weights_s=1.2286) tokenize_s=0.694031 prefill_s=0.8845 prefill_tok_per_s=24.87 first_token_s=0.8848 decode_s=4.7648 decode_steps=24 decode_ms_per_tok=198.53 decode_tok_per_s=5.04 generate_s=5.7313 tok_per_s=4.19\n",
+          "avail_phys_before_bytes": 3306631168
+        },
+        "expected_json": {
+          "city": "Pune",
+          "state": "Maharashtra"
+        },
+        "valid_json": true,
+        "matches_expected_json": true
+      },
+      "instruction_following": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 14.150559100002283,
+          "user_cpu_s": 12.453125,
+          "kernel_cpu_s": 2.171875,
+          "total_cpu_s": 14.625,
+          "cpu_utilization_cores": 1.0335280674526592,
+          "cpu_utilization_pct_of_machine": 12.91910084315824,
+          "peak_working_set_bytes": 1324621824,
+          "peak_pagefile_bytes": 1334239232,
+          "stdout": "The opposite of increase is decrease.\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1195328 peak_attn_scratch_bytes=512 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=7 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=23 capacity=79 max_capacity=384 utilized_bytes=5275648 allocated_bytes=18120704 budget_bytes=1073741824\n[engine] timing: load_s=10.3670 prepare_s=1.2664 (tokenizer_s=0.1782 weights_s=1.0882) tokenize_s=0.072392 prefill_s=0.7571 prefill_tok_per_s=21.13 first_token_s=0.7574 decode_s=1.4108 decode_steps=7 decode_ms_per_tok=201.54 decode_tok_per_s=4.96 generate_s=2.1718 tok_per_s=3.22\n",
+          "avail_phys_before_bytes": 3356835840
+        },
+        "expected_answer": "decrease",
+        "contains_expected": true
+      },
+      "multiturn": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 17.001282699988224,
+          "user_cpu_s": 23.078125,
+          "kernel_cpu_s": 2.28125,
+          "total_cpu_s": 25.359375,
+          "cpu_utilization_cores": 1.4916153944088917,
+          "cpu_utilization_pct_of_machine": 18.645192430111145,
+          "peak_working_set_bytes": 1358761984,
+          "peak_pagefile_bytes": 1365721088,
+          "stdout": "ZX-108<|im_end|>\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=67584 peak_worker_scratch_bytes=5341244 peak_attn_scratch_bytes=2912 rope_table_bytes=65792 buffer_pool_peak_bytes=16773120\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=91 generated_tokens=9 max_context=256 stop=EosToken(1)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=100 capacity=122 max_capacity=256 utilized_bytes=22937600 allocated_bytes=27983872 budget_bytes=1073741824\n[engine] timing: load_s=9.6595 prepare_s=1.3833 (tokenizer_s=0.1852 weights_s=1.1981) tokenize_s=0.087715 prefill_s=3.3636 prefill_tok_per_s=27.05 first_token_s=3.3639 decode_s=1.7882 decode_steps=9 decode_ms_per_tok=198.69 decode_tok_per_s=5.03 generate_s=5.3218 tok_per_s=1.69\n",
+          "avail_phys_before_bytes": 3372429312
+        },
+        "expected_answer": "ZX-108",
+        "contains_expected": true
+      },
+      "summarization": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 18.434246299992083,
+          "user_cpu_s": 23.984375,
+          "kernel_cpu_s": 2.578125,
+          "total_cpu_s": 26.5625,
+          "cpu_utilization_cores": 1.440932250102973,
+          "cpu_utilization_pct_of_machine": 18.011653126287165,
+          "peak_working_set_bytes": 1335877632,
+          "peak_pagefile_bytes": 1342476288,
+          "stdout": "The station reopened on Monday with the east entrance closed for repairs, so all trains can be reached via the west entrance.\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=33792 peak_worker_scratch_bytes=2388544 peak_attn_scratch_bytes=1024 rope_table_bytes=33024 buffer_pool_peak_bytes=6352896\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=32 generated_tokens=21 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=53 capacity=95 max_capacity=384 utilized_bytes=12156928 allocated_bytes=21790720 budget_bytes=1073741824\n[engine] timing: load_s=10.5075 prepare_s=1.4093 (tokenizer_s=0.1762 weights_s=1.2331) tokenize_s=0.262429 prefill_s=1.2816 prefill_tok_per_s=24.97 first_token_s=1.2819 decode_s=4.0387 decode_steps=21 decode_ms_per_tok=192.32 decode_tok_per_s=5.20 generate_s=5.4416 tok_per_s=3.86\n",
+          "avail_phys_before_bytes": 3398430720
+        }
+      },
+      "tool_calls": {
+        "status": "OUT_OF_SCOPE",
+        "note": "Structured tool declarations/calls are outside the native role/content CLI API."
+      }
+    },
+    "long_context_retrieval": {
+      "128": {
+        "expected_answer": "G7B-21N",
+        "retrieved_exact": true,
+        "result": {
+          "returncode": 0,
+          "wall_s": 19.09890490001999,
+          "user_cpu_s": 28.234375,
+          "kernel_cpu_s": 2.234375,
+          "total_cpu_s": 30.46875,
+          "cpu_utilization_cores": 1.5953139805396963,
+          "cpu_utilization_pct_of_machine": 19.941424756746205,
+          "peak_working_set_bytes": 1365483520,
+          "peak_pagefile_bytes": 1368633344,
+          "stdout": "G7B-21N\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=67584 peak_worker_scratch_bytes=6155824 peak_attn_scratch_bytes=3712 rope_table_bytes=65792 buffer_pool_peak_bytes=16629760\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=116 generated_tokens=6 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=122 capacity=139 max_capacity=384 utilized_bytes=27983872 allocated_bytes=31883264 budget_bytes=1073741824\n[engine] timing: load_s=10.0701 prepare_s=1.4436 (tokenizer_s=0.1784 weights_s=1.2652) tokenize_s=0.058984 prefill_s=5.7677 prefill_tok_per_s=20.11 first_token_s=5.7680 decode_s=1.2214 decode_steps=6 decode_ms_per_tok=203.57 decode_tok_per_s=4.91 generate_s=7.0439 tok_per_s=0.85\n",
+          "avail_phys_before_bytes": 3248263168
+        }
+      },
+      "512": {
+        "expected_answer": "G7B-21N",
+        "retrieved_exact": true,
+        "result": {
+          "returncode": 0,
+          "wall_s": 35.419273799983785,
+          "user_cpu_s": 76.328125,
+          "kernel_cpu_s": 3.921875,
+          "total_cpu_s": 80.25,
+          "cpu_utilization_cores": 2.2657155664223905,
+          "cpu_utilization_pct_of_machine": 28.32144458027988,
+          "peak_working_set_bytes": 1514913792,
+          "peak_pagefile_bytes": 1518919680,
+          "stdout": "G7B-21N\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=67584 peak_worker_scratch_bytes=11908376 peak_attn_scratch_bytes=14944 rope_table_bytes=262400 buffer_pool_peak_bytes=15986688\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=466 generated_tokens=6 max_context=768 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=472 capacity=768 max_capacity=768 utilized_bytes=108265472 allocated_bytes=176160768 budget_bytes=1073741824\n[engine] timing: load_s=12.8498 prepare_s=1.9019 (tokenizer_s=0.6878 weights_s=1.2140) tokenize_s=0.009516 prefill_s=18.7257 prefill_tok_per_s=24.89 first_token_s=18.7260 decode_s=1.3239 decode_steps=6 decode_ms_per_tok=220.65 decode_tok_per_s=4.53 generate_s=20.0524 tok_per_s=0.30\n",
+          "avail_phys_before_bytes": 2772652032
+        }
+      },
+      "1024": {
+        "expected_answer": "G7B-21N",
+        "retrieved_exact": true,
+        "result": {
+          "returncode": 0,
+          "wall_s": 54.92553870001575,
+          "user_cpu_s": 146.625,
+          "kernel_cpu_s": 6.71875,
+          "total_cpu_s": 153.34375,
+          "cpu_utilization_cores": 2.791847902257462,
+          "cpu_utilization_pct_of_machine": 34.89809877821827,
+          "peak_working_set_bytes": 1714036736,
+          "peak_pagefile_bytes": 1720365056,
+          "stdout": "G7B-21N\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=67584 peak_worker_scratch_bytes=23578144 peak_attn_scratch_bytes=0 rope_table_bytes=491776 buffer_pool_peak_bytes=16134144\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=941 generated_tokens=6 max_context=1280 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=1279725568 dense_bytes=495616 quantized_bytes=1279229952 encodings=[F32:113,Q4_K:168,Q6_K:29] tied=true\n[engine] kv_cache: seq_len=947 capacity=1280 max_capacity=1280 utilized_bytes=217219072 allocated_bytes=293601280 budget_bytes=1073741824\n[engine] timing: load_s=13.1132 prepare_s=1.2607 (tokenizer_s=0.1740 weights_s=1.0867) tokenize_s=0.089043 prefill_s=38.5872 prefill_tok_per_s=24.39 first_token_s=38.5875 decode_s=1.3209 decode_steps=6 decode_ms_per_tok=220.15 decode_tok_per_s=4.54 generate_s=39.9686 tok_per_s=0.15\n",
+          "avail_phys_before_bytes": 3004366848
+        }
+      }
+    }
+  },
+  "Q8_0": {
+    "greedy_lengths": {
+      "16": {
+        "returncode": 0,
+        "wall_s": 30.489279800007353,
+        "user_cpu_s": 21.46875,
+        "kernel_cpu_s": 4.421875,
+        "total_cpu_s": 25.890625,
+        "cpu_utilization_cores": 0.8491714192604102,
+        "cpu_utilization_pct_of_machine": 10.614642740755126,
+        "peak_working_set_bytes": 2200514560,
+        "peak_pagefile_bytes": 2201972736,
+        "stdout": "Photosynthesis is the process by which green plants, algae, and some bacteria convert light\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=13728 peak_worker_scratch_bytes=971456 peak_attn_scratch_bytes=832 rope_table_bytes=33024 buffer_pool_peak_bytes=3121152\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=13 generated_tokens=16 max_context=512 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=28 capacity=28 max_capacity=512 utilized_bytes=6422528 allocated_bytes=6422528 budget_bytes=1073741824\n[engine] timing: load_s=20.9490 prepare_s=5.3535 (tokenizer_s=0.2710 weights_s=5.0824) tokenize_s=0.025549 prefill_s=0.7648 prefill_tok_per_s=17.00 first_token_s=0.7651 decode_s=3.0676 decode_steps=15 decode_ms_per_tok=204.51 decode_tok_per_s=4.89 generate_s=3.8397 tok_per_s=4.17\n",
+        "avail_phys_before_bytes": 2890051584
+      },
+      "32": {
+        "returncode": 0,
+        "wall_s": 33.32847540001967,
+        "user_cpu_s": 33.65625,
+        "kernel_cpu_s": 3.75,
+        "total_cpu_s": 37.40625,
+        "cpu_utilization_cores": 1.1223510691994607,
+        "cpu_utilization_pct_of_machine": 14.02938836499326,
+        "peak_working_set_bytes": 2203975680,
+        "peak_pagefile_bytes": 2204807168,
+        "stdout": "Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy into chemical energy. Here's a step-by-step explanation:\n\n1. **\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=13728 peak_worker_scratch_bytes=971456 peak_attn_scratch_bytes=832 rope_table_bytes=33024 buffer_pool_peak_bytes=3121152\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=13 generated_tokens=32 max_context=512 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=44 capacity=44 max_capacity=512 utilized_bytes=10092544 allocated_bytes=10092544 budget_bytes=1073741824\n[engine] timing: load_s=22.7315 prepare_s=3.4546 (tokenizer_s=0.6434 weights_s=2.8112) tokenize_s=0.013473 prefill_s=0.6771 prefill_tok_per_s=19.20 first_token_s=0.6774 decode_s=6.1007 decode_steps=31 decode_ms_per_tok=196.80 decode_tok_per_s=5.08 generate_s=6.7909 tok_per_s=4.71\n",
+        "avail_phys_before_bytes": 3563847680
+      },
+      "64": {
+        "returncode": 0,
+        "wall_s": 41.437650100007886,
+        "user_cpu_s": 57.515625,
+        "kernel_cpu_s": 4.078125,
+        "total_cpu_s": 61.59375,
+        "cpu_utilization_cores": 1.486419955073376,
+        "cpu_utilization_pct_of_machine": 18.5802494384172,
+        "peak_working_set_bytes": 2211430400,
+        "peak_pagefile_bytes": 2212327424,
+        "stdout": "Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy into chemical energy. Here's a step-by-step explanation:\n\n1. **Light Absorption**: Chlorophyll in the chloroplasts of plant cells captures sunlight. This energy is used to split water molecules (photolysis).\n\n2. \n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=13728 peak_worker_scratch_bytes=972288 peak_attn_scratch_bytes=1664 rope_table_bytes=65792 buffer_pool_peak_bytes=3121152\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=13 generated_tokens=64 max_context=512 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=76 capacity=76 max_capacity=512 utilized_bytes=17432576 allocated_bytes=17432576 budget_bytes=1073741824\n[engine] timing: load_s=25.3827 prepare_s=2.7895 (tokenizer_s=0.2942 weights_s=2.4953) tokenize_s=0.022445 prefill_s=0.7425 prefill_tok_per_s=17.51 first_token_s=0.7429 decode_s=12.0221 decode_steps=63 decode_ms_per_tok=190.83 decode_tok_per_s=5.24 generate_s=12.8100 tok_per_s=5.00\n",
+        "avail_phys_before_bytes": 3586588672
+      }
+    },
+    "stochastic_and_streaming": {
+      "run1": {
+        "returncode": 0,
+        "wall_s": 35.426752899977146,
+        "user_cpu_s": 26.875,
+        "kernel_cpu_s": 3.984375,
+        "total_cpu_s": 30.859375,
+        "cpu_utilization_cores": 0.8710754577798155,
+        "cpu_utilization_pct_of_machine": 10.888443222247695,
+        "peak_working_set_bytes": 2206990336,
+        "peak_pagefile_bytes": 2211770368,
+        "stdout": "The monsoon rains descend, a vibrant embrace,\nDrenching the earth in golden hues and deep.\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1195328 peak_attn_scratch_bytes=1024 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=22 max_context=256 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=38 capacity=63 max_capacity=256 utilized_bytes=8716288 allocated_bytes=14450688 budget_bytes=1073741824\n[engine] timing: load_s=26.5926 prepare_s=3.0941 (tokenizer_s=0.6108 weights_s=2.4833) tokenize_s=0.048508 prefill_s=0.8720 prefill_tok_per_s=18.35 first_token_s=0.8797 decode_s=4.2459 decode_steps=22 decode_ms_per_tok=193.00 decode_tok_per_s=5.18 generate_s=5.2067 tok_per_s=4.23\n",
+        "avail_phys_before_bytes": 4166332416
+      },
+      "run2": {
+        "returncode": 0,
+        "wall_s": 31.354305699991528,
+        "user_cpu_s": 27.390625,
+        "kernel_cpu_s": 3.625,
+        "total_cpu_s": 31.015625,
+        "cpu_utilization_cores": 0.9891982714198128,
+        "cpu_utilization_pct_of_machine": 12.364978392747659,
+        "peak_working_set_bytes": 2207121408,
+        "peak_pagefile_bytes": 2211573760,
+        "stdout": "The monsoon rains descend, a vibrant embrace,\nDrenching the earth in golden hues and deep.\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1195328 peak_attn_scratch_bytes=1024 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=22 max_context=256 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=38 capacity=63 max_capacity=256 utilized_bytes=8716288 allocated_bytes=14450688 budget_bytes=1073741824\n[engine] timing: load_s=22.3818 prepare_s=2.7899 (tokenizer_s=0.3964 weights_s=2.3935) tokenize_s=0.020099 prefill_s=0.8377 prefill_tok_per_s=19.10 first_token_s=0.8399 decode_s=4.3189 decode_steps=22 decode_ms_per_tok=196.31 decode_tok_per_s=5.09 generate_s=5.3810 tok_per_s=4.09\n",
+        "avail_phys_before_bytes": 4126371840
+      },
+      "no_stream": {
+        "returncode": 0,
+        "wall_s": 36.881251600018004,
+        "user_cpu_s": 28.71875,
+        "kernel_cpu_s": 4.171875,
+        "total_cpu_s": 32.890625,
+        "cpu_utilization_cores": 0.8917979616500852,
+        "cpu_utilization_pct_of_machine": 11.147474520626064,
+        "peak_working_set_bytes": 2207039488,
+        "peak_pagefile_bytes": 2211504128,
+        "stdout": "The monsoon rains descend, a vibrant embrace,\nDrenching the earth in golden hues and deep.\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1195328 peak_attn_scratch_bytes=1024 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=22 max_context=256 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=38 capacity=63 max_capacity=256 utilized_bytes=8716288 allocated_bytes=14450688 budget_bytes=1073741824\n[engine] timing: load_s=27.5588 prepare_s=3.1164 (tokenizer_s=0.3607 weights_s=2.7557) tokenize_s=0.200123 prefill_s=0.9051 prefill_tok_per_s=17.68 first_token_s=0.9064 decode_s=4.6247 decode_steps=22 decode_ms_per_tok=210.21 decode_tok_per_s=4.76 generate_s=5.5749 tok_per_s=3.95\n",
+        "avail_phys_before_bytes": 4039176192
+      },
+      "deterministic_repeat_exact": true,
+      "stream_vs_no_stream_exact": true
+    },
+    "stopping_controls": {
+      "eos_stop": {
+        "returncode": 0,
+        "wall_s": 41.538418000011006,
+        "user_cpu_s": 18.265625,
+        "kernel_cpu_s": 4.546875,
+        "total_cpu_s": 22.8125,
+        "cpu_utilization_cores": 0.54919039044756,
+        "cpu_utilization_pct_of_machine": 6.864879880594501,
+        "peak_working_set_bytes": 2201939968,
+        "peak_pagefile_bytes": 2205696000,
+        "stdout": "Decrease is the opposite of increase.\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1195328 peak_attn_scratch_bytes=512 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=8 max_context=256 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=24 capacity=47 max_capacity=256 utilized_bytes=5505024 allocated_bytes=10780672 budget_bytes=1073741824\n[engine] timing: load_s=33.8338 prepare_s=4.1510 (tokenizer_s=0.4309 weights_s=3.7202) tokenize_s=0.234490 prefill_s=1.0110 prefill_tok_per_s=15.83 first_token_s=1.0115 decode_s=1.6862 decode_steps=8 decode_ms_per_tok=210.78 decode_tok_per_s=4.74 generate_s=2.7149 tok_per_s=2.95\n",
+        "avail_phys_before_bytes": 3657162752
+      },
+      "max_context_stop": {
+        "returncode": 0,
+        "wall_s": 28.3308229999966,
+        "user_cpu_s": 13.984375,
+        "kernel_cpu_s": 4.328125,
+        "total_cpu_s": 18.3125,
+        "cpu_utilization_cores": 0.6463807987506116,
+        "cpu_utilization_pct_of_machine": 8.079759984382646,
+        "peak_working_set_bytes": 2195984384,
+        "peak_pagefile_bytes": 2197413888,
+        "stdout": " attracts all objects with mass towards each other. The\n",
+        "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=9504 peak_worker_scratch_bytes=672672 peak_attn_scratch_bytes=288 rope_table_bytes=33024 buffer_pool_peak_bytes=2351104\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=9 generated_tokens=7 max_context=16 stop=ContextLengthLimit\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=15 capacity=15 max_capacity=16 utilized_bytes=3440640 allocated_bytes=3440640 budget_bytes=1073741824\n[engine] timing: load_s=22.3750 prepare_s=3.6596 (tokenizer_s=1.0341 weights_s=2.6256) tokenize_s=0.002146 prefill_s=0.5995 prefill_tok_per_s=15.01 first_token_s=0.5998 decode_s=1.2267 decode_steps=6 decode_ms_per_tok=204.45 decode_tok_per_s=4.89 generate_s=1.8832 tok_per_s=3.72\n",
+        "avail_phys_before_bytes": 3517833216
+      },
+      "eos_stopped_naturally": true,
+      "max_context_stopped_cleanly": true
+    },
+    "prompt_categories": {
+      "conversation": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 42.215890099992976,
+          "user_cpu_s": 53.328125,
+          "kernel_cpu_s": 3.921875,
+          "total_cpu_s": 57.25,
+          "cpu_utilization_cores": 1.3561244323973054,
+          "cpu_utilization_pct_of_machine": 16.951555404966317,
+          "peak_working_set_bytes": 2212388864,
+          "peak_pagefile_bytes": 2213310464,
+          "stdout": "With ten minutes, focus on key points: review the agenda, identify 2-3 main talking points, and prepare a brief summary or one-line takeaways. Quickly jot down any questions you might want to ask or concerns to address. Practice concise, clear delivery, and keep your language simple and direct.\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1196608 peak_attn_scratch_bytes=2048 rope_table_bytes=65792 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=58 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=74 capacity=79 max_capacity=384 utilized_bytes=16973824 allocated_bytes=18120704 budget_bytes=1073741824\n[engine] timing: load_s=26.1927 prepare_s=3.2638 (tokenizer_s=0.4647 weights_s=2.7991) tokenize_s=0.015226 prefill_s=0.7096 prefill_tok_per_s=22.55 first_token_s=0.7098 decode_s=11.1229 decode_steps=58 decode_ms_per_tok=191.77 decode_tok_per_s=5.21 generate_s=11.8662 tok_per_s=4.89\n",
+          "avail_phys_before_bytes": 3575623680
+        }
+      },
+      "hindi": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 50.05255080002826,
+          "user_cpu_s": 37.65625,
+          "kernel_cpu_s": 3.84375,
+          "total_cpu_s": 41.5,
+          "cpu_utilization_cores": 0.8291285726036678,
+          "cpu_utilization_pct_of_machine": 10.364107157545847,
+          "peak_working_set_bytes": 2211770368,
+          "peak_pagefile_bytes": 2217021440,
+          "stdout": "\u092c\u093e\u0930\u093f\u0936 \u0915\u0947 \u092c\u093e\u0926 \u092e\u093f\u091f\u094d\u091f\u0940 \u0938\u0947 \u092a\u094d\u0930\u093e\u0915\u0943\u0924\u093f\u0915 \u0928\u092e\u0940 \u0914\u0930 \u092a\u094b\u0937\u0915 \u0924\u0924\u094d\u0935\u094b\u0902 \u0915\u0940 \u0916\u0941\u0936\u092c\u0942 \u0906\u0924\u0940 \u0939\u0948\u0964 \u0938\u093e\u0925 \u0939\u0940, \u092e\u093f\u091f\u094d\u091f\u0940 \u092e\u0947\u0902 \u092e\u094c\u091c\u0942\u0926 \u0938\u0942\u0915\u094d\u0937\u094d\u092e\u091c\u0940\u0935 \u092d\u0940 \u0907\u0938 \u0938\u0941\u0917\u0902\u0927 \u092e\u0947\u0902 \u092f\u094b\u0917\u0926\u093e\u0928 \u0926\u0947\u0924\u0947 \u0939\u0948\u0902\u0964\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=24288 peak_worker_scratch_bytes=1717696 peak_attn_scratch_bytes=1472 rope_table_bytes=33024 buffer_pool_peak_bytes=4620288\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=23 generated_tokens=35 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=58 capacity=86 max_capacity=384 utilized_bytes=13303808 allocated_bytes=19726336 budget_bytes=1073741824\n[engine] timing: load_s=37.1167 prepare_s=4.2585 (tokenizer_s=0.5761 weights_s=3.6824) tokenize_s=0.040940 prefill_s=1.0064 prefill_tok_per_s=22.85 first_token_s=1.0067 decode_s=6.8593 decode_steps=35 decode_ms_per_tok=195.98 decode_tok_per_s=5.10 generate_s=7.8806 tok_per_s=4.44\n",
+          "avail_phys_before_bytes": 3531657216
+        }
+      },
+      "reasoning": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 40.63041399998474,
+          "user_cpu_s": 58.65625,
+          "kernel_cpu_s": 3.796875,
+          "total_cpu_s": 62.453125,
+          "cpu_utilization_cores": 1.5371028461591225,
+          "cpu_utilization_pct_of_machine": 19.213785576989032,
+          "peak_working_set_bytes": 2222202880,
+          "peak_pagefile_bytes": 2223366144,
+          "stdout": "First, let's find out the total number of pencils the shop has:\n\nNumber of boxes = 26\nNumber of pencils per box = 12\n\nTotal number of pencils = Number of boxes * Number of pencils per box\nTotal number of pencils = 26 * 12\nTotal number of pencils = 312\n\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=36960 peak_worker_scratch_bytes=2613696 peak_attn_scratch_bytes=2240 rope_table_bytes=65792 buffer_pool_peak_bytes=7446528\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=35 generated_tokens=64 max_context=384 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=98 capacity=98 max_capacity=384 utilized_bytes=22478848 allocated_bytes=22478848 budget_bytes=1073741824\n[engine] timing: load_s=22.8233 prepare_s=3.5559 (tokenizer_s=0.4977 weights_s=3.0582) tokenize_s=0.051023 prefill_s=1.4010 prefill_tok_per_s=24.98 first_token_s=1.4012 decode_s=11.9410 decode_steps=63 decode_ms_per_tok=189.54 decode_tok_per_s=5.28 generate_s=13.3885 tok_per_s=4.78\n",
+          "avail_phys_before_bytes": 3467051008
+        },
+        "expected_answer": "45",
+        "contains_expected": false
+      },
+      "source_code": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 41.511063999991165,
+          "user_cpu_s": 57.40625,
+          "kernel_cpu_s": 3.703125,
+          "total_cpu_s": 61.109375,
+          "cpu_utilization_cores": 1.4721225888118166,
+          "cpu_utilization_pct_of_machine": 18.40153236014771,
+          "peak_working_set_bytes": 2213617664,
+          "peak_pagefile_bytes": 2214678528,
+          "stdout": "Here's an example of a Rust function that returns the first duplicate in a slice of u32 values in traversal order:\n\n```rust\nfn first_duplicate(slice: &[u32]) -> Option<u32> {\n    let mut seen = std::collections::HashSet::new();\n    for &value in slice {\n        if seen.contains\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=19008 peak_worker_scratch_bytes=1346240 peak_attn_scratch_bytes=2304 rope_table_bytes=65792 buffer_pool_peak_bytes=3657728\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=18 generated_tokens=64 max_context=384 stop=MaxNewTokens\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=81 capacity=81 max_capacity=384 utilized_bytes=18579456 allocated_bytes=18579456 budget_bytes=1073741824\n[engine] timing: load_s=24.3762 prepare_s=3.1675 (tokenizer_s=0.4839 weights_s=2.6836) tokenize_s=0.036785 prefill_s=0.9042 prefill_tok_per_s=19.91 first_token_s=0.9044 decode_s=12.0559 decode_steps=63 decode_ms_per_tok=191.36 decode_tok_per_s=5.23 generate_s=13.0455 tok_per_s=4.91\n",
+          "avail_phys_before_bytes": 3470979072
+        }
+      },
+      "json": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 41.345778800023254,
+          "user_cpu_s": 30.65625,
+          "kernel_cpu_s": 4.03125,
+          "total_cpu_s": 34.6875,
+          "cpu_utilization_cores": 0.838961098490192,
+          "cpu_utilization_pct_of_machine": 10.4870137311274,
+          "peak_working_set_bytes": 2208882688,
+          "peak_pagefile_bytes": 2216562688,
+          "stdout": "```json\n{\n  \"city\": \"Pune\",\n  \"state\": \"Maharashtra\"\n}\n```\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=23232 peak_worker_scratch_bytes=1643328 peak_attn_scratch_bytes=1408 rope_table_bytes=33024 buffer_pool_peak_bytes=4427776\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=22 generated_tokens=24 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=46 capacity=85 max_capacity=384 utilized_bytes=10551296 allocated_bytes=19496960 budget_bytes=1073741824\n[engine] timing: load_s=30.5014 prepare_s=3.8650 (tokenizer_s=0.4450 weights_s=3.4199) tokenize_s=0.212823 prefill_s=1.0151 prefill_tok_per_s=21.67 first_token_s=1.0154 decode_s=5.0915 decode_steps=24 decode_ms_per_tok=212.15 decode_tok_per_s=4.71 generate_s=6.1519 tok_per_s=3.90\n",
+          "avail_phys_before_bytes": 3537866752
+        },
+        "expected_json": {
+          "city": "Pune",
+          "state": "Maharashtra"
+        },
+        "valid_json": true,
+        "matches_expected_json": true
+      },
+      "instruction_following": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 32.7346419999958,
+          "user_cpu_s": 16.734375,
+          "kernel_cpu_s": 3.78125,
+          "total_cpu_s": 20.515625,
+          "cpu_utilization_cores": 0.6267251983388922,
+          "cpu_utilization_pct_of_machine": 7.834064979236152,
+          "peak_working_set_bytes": 2202218496,
+          "peak_pagefile_bytes": 2213253120,
+          "stdout": "Decrease is the opposite of increase.\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=16896 peak_worker_scratch_bytes=1195072 peak_attn_scratch_bytes=512 rope_table_bytes=33024 buffer_pool_peak_bytes=3174400\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=16 generated_tokens=8 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=24 capacity=79 max_capacity=384 utilized_bytes=5505024 allocated_bytes=18120704 budget_bytes=1073741824\n[engine] timing: load_s=25.5075 prepare_s=3.8281 (tokenizer_s=0.4222 weights_s=3.4059) tokenize_s=0.343368 prefill_s=0.9650 prefill_tok_per_s=16.58 first_token_s=0.9653 decode_s=1.6220 decode_steps=8 decode_ms_per_tok=202.74 decode_tok_per_s=4.93 generate_s=2.5912 tok_per_s=3.09\n",
+          "avail_phys_before_bytes": 3530276864
+        },
+        "expected_answer": "decrease",
+        "contains_expected": true
+      },
+      "summarization": {
+        "result": {
+          "returncode": 0,
+          "wall_s": 37.85830029999488,
+          "user_cpu_s": 28.0,
+          "kernel_cpu_s": 3.875,
+          "total_cpu_s": 31.875,
+          "cpu_utilization_cores": 0.8419553901632586,
+          "cpu_utilization_pct_of_machine": 10.524442377040732,
+          "peak_working_set_bytes": 2212929536,
+          "peak_pagefile_bytes": 2221244416,
+          "stdout": "The station reopened on Monday with the east entrance closed for repairs, allowing all trains to be reached via the west entrance.\n",
+          "stderr": "[engine] cpu: arch=x86_64 mode=optimized tier=x86_64-avx2-fma-f16c best_hw_tier=x86_64-avx2-fma-f16c threads_cfg=4 workers=4 bg_threads=3 decode_threads=4 prefill_threads=4 physical_cores=4(est) logical_threads=8 kv_layout=head-major attn_algo=auto attn_tile=32 grouped_proj=true features=[sse2,sse3,ssse3,sse4.1,sse4.2,avx,avx2,fma,f16c,bmi1,bmi2] transformed_weight_bytes=0 peak_temp_buffer_bytes=33792 peak_worker_scratch_bytes=2388544 peak_attn_scratch_bytes=1024 rope_table_bytes=33024 buffer_pool_peak_bytes=6352896\n[engine] mode=cached profile=DhirV1 tokenizer=GgtkGpt2Bpe { pre_type: \"dhir\" } prompt_tokens=32 generated_tokens=21 max_context=384 stop=EosToken(12)\n[engine] weights: unique_owners=310 unique_bytes=2157416448 dense_bytes=495616 quantized_bytes=2156920832 encodings=[F32:113,Q8_0:197] tied=true\n[engine] kv_cache: seq_len=53 capacity=95 max_capacity=384 utilized_bytes=12156928 allocated_bytes=21790720 budget_bytes=1073741824\n[engine] timing: load_s=28.1340 prepare_s=4.0364 (tokenizer_s=0.2603 weights_s=3.7762) tokenize_s=0.016506 prefill_s=1.2972 prefill_tok_per_s=24.67 first_token_s=1.2976 decode_s=3.9260 decode_steps=21 decode_ms_per_tok=186.95 decode_tok_per_s=5.35 generate_s=5.2326 tok_per_s=4.01\n",
+          "avail_phys_before_bytes": 3376988160
+        }
+      },
+      "tool_calls": {
+        "status": "OUT_OF_SCOPE",
+        "note": "Structured tool declarations/calls are outside the native role/content CLI API."
+      }
+    }
+  },
+  "independent_greedy_parity": {
+    "Q8_0": {
+      "prompt_text": "Gravity is a fundamental force that",
+      "prompt_ids": [
+        2,
+        25410,
+        15737,
+        89827,
+        10248,
+        6090,
+        1771
+      ],
+      "native_scalar_greedy_16": [
+        79170,
+        2118,
+        7008,
+        124278,
+        8514,
+        92644,
+        92726,
+        2912,
+        20823,
+        2017,
+        89837,
+        6274,
+        1680,
+        10774,
+        7008,
+        1678
+      ],
+      "native_simd_4t_greedy_16": [
+        79170,
+        2118,
+        7008,
+        124278,
+        8514,
+        92644,
+        92726,
+        2912,
+        20823,
+        2017,
+        89837,
+        6274,
+        1680,
+        10774,
+        7008,
+        1678
+      ],
+      "native_scalar_vs_simd_exact": true,
+      "independent_fp32_reference": {
+        "prompt_ids": [
+          2,
+          25410,
+          15737,
+          89827,
+          10248,
+          6090,
+          1771
+        ],
+        "greedy_ids": [
+          79170,
+          2118,
+          7008,
+          124278,
+          8514,
+          92644,
+          92726,
+          2912,
+          20823,
+          2017,
+          89837,
+          6274,
+          1680,
+          10774,
+          7008,
+          1678
+        ],
+        "margins": [
+          {
+            "step": 0,
+            "token": 79170,
+            "top2": 88078,
+            "margin": 2.19748592376709
+          },
+          {
+            "step": 1,
+            "token": 2118,
+            "top2": 2529,
+            "margin": 1.0035452842712402
+          },
+          {
+            "step": 2,
+            "token": 7008,
+            "top2": 6104,
+            "margin": 3.6922812461853027
+          },
+          {
+            "step": 3,
+            "token": 124278,
+            "top2": 8514,
+            "margin": 2.6223697662353516
+          },
+          {
+            "step": 4,
+            "token": 8514,
+            "top2": 12684,
+            "margin": 3.822180986404419
+          },
+          {
+            "step": 5,
+            "token": 92644,
+            "top2": 92703,
+            "margin": 3.342085361480713
+          },
+          {
+            "step": 6,
+            "token": 92726,
+            "top2": 89914,
+            "margin": 0.35994911193847656
+          },
+          {
+            "step": 7,
+            "token": 2912,
+            "top2": 109303,
+            "margin": 0.3440209627151489
+          },
+          {
+            "step": 8,
+            "token": 20823,
+            "top2": 6263,
+            "margin": 5.967775344848633
+          },
+          {
+            "step": 9,
+            "token": 2017,
+            "top2": 1635,
+            "margin": 0.8053781986236572
+          },
+          {
+            "step": 10,
+            "token": 89837,
+            "top2": 59572,
+            "margin": 1.89470636844635
+          },
+          {
+            "step": 11,
+            "token": 6274,
+            "top2": 110630,
+            "margin": 9.467828750610352
+          },
+          {
+            "step": 12,
+            "token": 1680,
+            "top2": 1402,
+            "margin": 1.5687363147735596
+          },
+          {
+            "step": 13,
+            "token": 10774,
+            "top2": 88078,
+            "margin": 0.7226638793945312
+          },
+          {
+            "step": 14,
+            "token": 7008,
+            "top2": 91550,
+            "margin": 1.3052947521209717
+          },
+          {
+            "step": 15,
+            "token": 1678,
+            "top2": 107579,
+            "margin": 5.058228492736816
+          }
+        ],
+        "seconds": 331.5655037999968
+      },
+      "native_scalar_matches_independent_ref": true,
+      "native_simd_matches_independent_ref": true,
+      "decoded_native_text": " attracts all objects with mass towards each other. It is what keeps us on the ground and causes objects to",
+      "decoded_ref_text": " attracts all objects with mass towards each other. It is what keeps us on the ground and causes objects to"
+    },
+    "Q4_K_M": {
+      "prompt_text": "Gravity is a fundamental force that",
+      "prompt_ids": [
+        2,
+        25410,
+        15737,
+        89827,
+        10248,
+        6090,
+        1771
+      ],
+      "native_scalar_greedy_16": [
+        79170,
+        2118,
+        7008,
+        124278,
+        8514,
+        92644,
+        89914,
+        124585,
+        11049,
+        95867,
+        2529,
+        4133,
+        6451,
+        1414,
+        1635,
+        10715
+      ],
+      "native_simd_4t_greedy_16": [
+        79170,
+        2118,
+        7008,
+        124278,
+        8514,
+        92644,
+        89914,
+        124585,
+        11049,
+        95867,
+        2529,
+        4133,
+        6451,
+        1414,
+        1635,
+        10715
+      ],
+      "native_scalar_vs_simd_exact": true,
+      "independent_fp32_reference": {
+        "prompt_ids": [
+          2,
+          25410,
+          15737,
+          89827,
+          10248,
+          6090,
+          1771
+        ],
+        "greedy_ids": [
+          79170,
+          2118,
+          7008,
+          124278,
+          8514,
+          92644,
+          89914,
+          124585
+        ],
+        "margins": [
+          {
+            "step": 0,
+            "token": 79170,
+            "top2": 88078,
+            "margin": 2.332421064376831
+          },
+          {
+            "step": 1,
+            "token": 2118,
+            "top2": 2529,
+            "margin": 1.6239078044891357
+          },
+          {
+            "step": 2,
+            "token": 7008,
+            "top2": 6104,
+            "margin": 1.7575645446777344
+          },
+          {
+            "step": 3,
+            "token": 124278,
+            "top2": 8514,
+            "margin": 2.349055528640747
+          },
+          {
+            "step": 4,
+            "token": 8514,
+            "top2": 12684,
+            "margin": 4.685972213745117
+          },
+          {
+            "step": 5,
+            "token": 92644,
+            "top2": 2261,
+            "margin": 2.035165309906006
+          },
+          {
+            "step": 6,
+            "token": 89914,
+            "top2": 92726,
+            "margin": 0.34805917739868164
+          },
+          {
+            "step": 7,
+            "token": 124585,
+            "top2": 7944,
+            "margin": 0.622140645980835
+          }
+        ],
+        "seconds": 404.90334640000947
+      },
+      "native_scalar_matches_independent_ref": true,
+      "native_simd_matches_independent_ref": true,
+      "decoded_native_text": " attracts all objects with mass towards each other. The strength of gravity depends on two main factors: the masses",
+      "decoded_ref_text": " attracts all objects with mass towards each other. The strength of"
+    }
+  }
+}

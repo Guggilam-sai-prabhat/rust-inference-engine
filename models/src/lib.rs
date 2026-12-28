@@ -6,6 +6,7 @@ mod config;
 mod decoder;
 mod generate;
 mod preflight;
+pub mod residency;
 
 pub use config::{DecoderConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
 pub use decoder::{load_from_slice, DecoderModel, WeightEncodingSummary};
@@ -17,6 +18,14 @@ pub use generate::{
     GenerationExecutionMode, GenerationResult, GenerationTimings, PromptInput,
 };
 pub use preflight::DecoderPreflight;
+pub use residency::{
+    ExecutionPlan, ExecutionStage, HybridCachePolicy, LayerRoleOwners, LayerStreamingGranularity,
+    OwnerSpec, ResidencyBudgetRequirements, ResidencyStats, TransientWeightLease,
+    VocabStreamingMode, WeightGroupLease, WeightLease, WeightResidencyConfig,
+    WeightResidencyManager, WeightResidencyPolicy, DEFAULT_RESIDENCY_IO_BUFFER_BYTES,
+    MAX_PREFETCH_DEPTH, MAX_RESIDENCY_IO_BUFFER_BYTES, MIN_RESIDENCY_IO_BUFFER_BYTES,
+    VOCAB_TILE_ROW_ALIGN,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {

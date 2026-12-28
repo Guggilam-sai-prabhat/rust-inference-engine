@@ -1,0 +1,282 @@
+{
+  "summaries": [
+    {
+      "geometry": "SmolLM2-135M (30L, 3KV, d=64)",
+      "layers": 30,
+      "kv_heads": 3,
+      "head_dim": 64,
+      "layout": "token-major",
+      "target_tokens": 4096,
+      "total_append_and_growth_ms": 215.2387,
+      "steady_state_append_ns_per_token_layer": 320.4604828042328,
+      "growth_count": 6,
+      "total_growth_time_ms": 175.1559,
+      "total_growth_copied_bytes": 185794560,
+      "final_logical_allocated_bytes": 188743680,
+      "final_key_allocated_bytes": 94371840,
+      "final_value_allocated_bytes": 94371840,
+      "final_physical_padding_bytes": 0,
+      "final_actual_vec_capacity_bytes": 188743680,
+      "growth_events": [
+        {
+          "at_token": 64,
+          "old_capacity": 64,
+          "new_capacity": 128,
+          "growth_us": 3966.9,
+          "copied_bytes": 2949120,
+          "logical_allocated_bytes": 5898240,
+          "actual_vec_capacity_bytes": 5898240
+        },
+        {
+          "at_token": 128,
+          "old_capacity": 128,
+          "new_capacity": 256,
+          "growth_us": 7688.8,
+          "copied_bytes": 5898240,
+          "logical_allocated_bytes": 11796480,
+          "actual_vec_capacity_bytes": 11796480
+        },
+        {
+          "at_token": 256,
+          "old_capacity": 256,
+          "new_capacity": 512,
+          "growth_us": 16479.0,
+          "copied_bytes": 11796480,
+          "logical_allocated_bytes": 23592960,
+          "actual_vec_capacity_bytes": 23592960
+        },
+        {
+          "at_token": 512,
+          "old_capacity": 512,
+          "new_capacity": 1024,
+          "growth_us": 32450.0,
+          "copied_bytes": 23592960,
+          "logical_allocated_bytes": 47185920,
+          "actual_vec_capacity_bytes": 47185920
+        },
+        {
+          "at_token": 1024,
+          "old_capacity": 1024,
+          "new_capacity": 2048,
+          "growth_us": 58555.3,
+          "copied_bytes": 47185920,
+          "logical_allocated_bytes": 94371840,
+          "actual_vec_capacity_bytes": 94371840
+        },
+        {
+          "at_token": 2048,
+          "old_capacity": 2048,
+          "new_capacity": 4096,
+          "growth_us": 56015.9,
+          "copied_bytes": 94371840,
+          "logical_allocated_bytes": 188743680,
+          "actual_vec_capacity_bytes": 188743680
+        }
+      ]
+    },
+    {
+      "geometry": "SmolLM2-135M (30L, 3KV, d=64)",
+      "layers": 30,
+      "kv_heads": 3,
+      "head_dim": 64,
+      "layout": "head-major",
+      "target_tokens": 4096,
+      "total_append_and_growth_ms": 140.44480000000001,
+      "steady_state_append_ns_per_token_layer": 547.3569775132275,
+      "growth_count": 6,
+      "total_growth_time_ms": 72.6423,
+      "total_growth_copied_bytes": 184680448,
+      "final_logical_allocated_bytes": 188743680,
+      "final_key_allocated_bytes": 94371840,
+      "final_value_allocated_bytes": 94371840,
+      "final_physical_padding_bytes": 0,
+      "final_actual_vec_capacity_bytes": 188743680,
+      "growth_events": [
+        {
+          "at_token": 64,
+          "old_capacity": 64,
+          "new_capacity": 128,
+          "growth_us": 1992.1,
+          "copied_bytes": 2949120,
+          "logical_allocated_bytes": 5898240,
+          "actual_vec_capacity_bytes": 5898240
+        },
+        {
+          "at_token": 128,
+          "old_capacity": 128,
+          "new_capacity": 256,
+          "growth_us": 2103.3,
+          "copied_bytes": 5832704,
+          "logical_allocated_bytes": 11796480,
+          "actual_vec_capacity_bytes": 11796480
+        },
+        {
+          "at_token": 256,
+          "old_capacity": 256,
+          "new_capacity": 512,
+          "growth_us": 4131.3,
+          "copied_bytes": 11796480,
+          "logical_allocated_bytes": 23592960,
+          "actual_vec_capacity_bytes": 23592960
+        },
+        {
+          "at_token": 512,
+          "old_capacity": 512,
+          "new_capacity": 1024,
+          "growth_us": 8014.9,
+          "copied_bytes": 23592960,
+          "logical_allocated_bytes": 47185920,
+          "actual_vec_capacity_bytes": 47185920
+        },
+        {
+          "at_token": 1024,
+          "old_capacity": 1024,
+          "new_capacity": 2048,
+          "growth_us": 16715.2,
+          "copied_bytes": 46137344,
+          "logical_allocated_bytes": 94371840,
+          "actual_vec_capacity_bytes": 94371840
+        },
+        {
+          "at_token": 2048,
+          "old_capacity": 2048,
+          "new_capacity": 4096,
+          "growth_us": 39685.5,
+          "copied_bytes": 94371840,
+          "logical_allocated_bytes": 188743680,
+          "actual_vec_capacity_bytes": 188743680
+        }
+      ]
+    },
+    {
+      "geometry": "SmolLM2-1.7B (24L, 32KV, d=64)",
+      "layers": 24,
+      "kv_heads": 32,
+      "head_dim": 64,
+      "layout": "token-major",
+      "target_tokens": 2048,
+      "total_append_and_growth_ms": 655.2334,
+      "steady_state_append_ns_per_token_layer": 3167.4374159946237,
+      "growth_count": 5,
+      "total_growth_time_ms": 499.7725,
+      "total_growth_copied_bytes": 780140544,
+      "final_logical_allocated_bytes": 805306368,
+      "final_key_allocated_bytes": 402653184,
+      "final_value_allocated_bytes": 402653184,
+      "final_physical_padding_bytes": 0,
+      "final_actual_vec_capacity_bytes": 805306368,
+      "growth_events": [
+        {
+          "at_token": 64,
+          "old_capacity": 64,
+          "new_capacity": 128,
+          "growth_us": 15875.8,
+          "copied_bytes": 25165824,
+          "logical_allocated_bytes": 50331648,
+          "actual_vec_capacity_bytes": 50331648
+        },
+        {
+          "at_token": 128,
+          "old_capacity": 128,
+          "new_capacity": 256,
+          "growth_us": 29650.7,
+          "copied_bytes": 50331648,
+          "logical_allocated_bytes": 100663296,
+          "actual_vec_capacity_bytes": 100663296
+        },
+        {
+          "at_token": 256,
+          "old_capacity": 256,
+          "new_capacity": 512,
+          "growth_us": 57761.0,
+          "copied_bytes": 100663296,
+          "logical_allocated_bytes": 201326592,
+          "actual_vec_capacity_bytes": 201326592
+        },
+        {
+          "at_token": 512,
+          "old_capacity": 512,
+          "new_capacity": 1024,
+          "growth_us": 114479.5,
+          "copied_bytes": 201326592,
+          "logical_allocated_bytes": 402653184,
+          "actual_vec_capacity_bytes": 402653184
+        },
+        {
+          "at_token": 1024,
+          "old_capacity": 1024,
+          "new_capacity": 2048,
+          "growth_us": 282005.5,
+          "copied_bytes": 402653184,
+          "logical_allocated_bytes": 805306368,
+          "actual_vec_capacity_bytes": 805306368
+        }
+      ]
+    },
+    {
+      "geometry": "SmolLM2-1.7B (24L, 32KV, d=64)",
+      "layers": 24,
+      "kv_heads": 32,
+      "head_dim": 64,
+      "layout": "head-major",
+      "target_tokens": 2048,
+      "total_append_and_growth_ms": 607.8062,
+      "steady_state_append_ns_per_token_layer": 6750.069304435484,
+      "growth_count": 5,
+      "total_growth_time_ms": 272.9736,
+      "total_growth_copied_bytes": 778141696,
+      "final_logical_allocated_bytes": 805306368,
+      "final_key_allocated_bytes": 402653184,
+      "final_value_allocated_bytes": 402653184,
+      "final_physical_padding_bytes": 0,
+      "final_actual_vec_capacity_bytes": 805306368,
+      "growth_events": [
+        {
+          "at_token": 64,
+          "old_capacity": 64,
+          "new_capacity": 128,
+          "growth_us": 11013.7,
+          "copied_bytes": 25165824,
+          "logical_allocated_bytes": 50331648,
+          "actual_vec_capacity_bytes": 50331648
+        },
+        {
+          "at_token": 128,
+          "old_capacity": 128,
+          "new_capacity": 256,
+          "growth_us": 19149.0,
+          "copied_bytes": 50298880,
+          "logical_allocated_bytes": 100663296,
+          "actual_vec_capacity_bytes": 100663296
+        },
+        {
+          "at_token": 256,
+          "old_capacity": 256,
+          "new_capacity": 512,
+          "growth_us": 36112.3,
+          "copied_bytes": 100663296,
+          "logical_allocated_bytes": 201326592,
+          "actual_vec_capacity_bytes": 201326592
+        },
+        {
+          "at_token": 512,
+          "old_capacity": 512,
+          "new_capacity": 1024,
+          "growth_us": 70593.7,
+          "copied_bytes": 201195520,
+          "logical_allocated_bytes": 402653184,
+          "actual_vec_capacity_bytes": 402653184
+        },
+        {
+          "at_token": 1024,
+          "old_capacity": 1024,
+          "new_capacity": 2048,
+          "growth_us": 136104.9,
+          "copied_bytes": 400818176,
+          "logical_allocated_bytes": 805306368,
+          "actual_vec_capacity_bytes": 805306368
+        }
+      ]
+    }
+  ]
+}

@@ -49,8 +49,19 @@ def load_safetensors_dir(model_dir: Path) -> tuple[dict, dict[str, tuple[Path, i
 def read_tensor_f32(
     tensors: dict[str, tuple[Path, int, int, str, list[int]]],
     name: str,
+    rows: slice | None = None,
 ) -> np.ndarray:
     shard_path, offset, length, dtype, shape = tensors[name]
+    if rows is not None:
+        if len(shape) != 2:
+            raise ValueError(f"Expected a matrix for row read: {name}")
+        begin, end, step = rows.indices(shape[0])
+        if step != 1 or end < begin:
+            raise ValueError("Rows must form a contiguous range")
+        row_bytes = length // shape[0]
+        offset += begin * row_bytes
+        length = (end - begin) * row_bytes
+        shape = [end - begin, shape[1]]
     with shard_path.open("rb") as f:
         f.seek(offset)
         raw = f.read(length)
@@ -87,8 +98,13 @@ def rope_split_half(x: np.ndarray, theta: float) -> np.ndarray:
     return np.concatenate([x1 * cos - x2 * sin, x2 * cos + x1 * sin], axis=-1).astype(np.float32)
 
 
-def forward_hf_numpy(model_dir: Path, token_ids: list[int]) -> np.ndarray:
+def forward_hf_numpy(model_dir: Path, token_ids: list[int], *, capture=None) -> np.ndarray:
     config, tensors = load_safetensors_dir(model_dir)
+    return forward_numpy(config, lambda name, rows=None: read_tensor_f32(tensors, name, rows),
+                         token_ids, capture=capture)
+
+
+def forward_numpy(config, read, token_ids, *, capture=None, capture_attention=False):
     model_type = config.get("model_type")
     is_dhir = model_type == "dhir" or config.get("architectures") == ["DhirForCausalLM"]
 
@@ -102,37 +118,54 @@ def forward_hf_numpy(model_dir: Path, token_ids: list[int]) -> np.ndarray:
     tied = bool(config.get("tie_word_embeddings", is_dhir))
 
     seq_len = len(token_ids)
-    emb_table = read_tensor_f32(tensors, "model.embed_tokens.weight")
-    hidden = emb_table[np.array(token_ids, dtype=np.int64)].astype(np.float32)
-    if not tied:
-        del emb_table
+    embedding = "model.embed_tokens.weight"
+    vocab_size = int(config["vocab_size"])
+    if any(not 0 <= token < vocab_size for token in token_ids):
+        raise ValueError("Token ID outside the embedding vocabulary")
+    hidden = np.concatenate([
+        read(embedding, slice(token, token + 1)) for token in token_ids
+    ], axis=0)
 
     group_size = q_heads // kv_heads
     scale = np.float32(head_dim ** -0.5)
     causal_mask = np.triu(np.full((seq_len, seq_len), -np.inf, dtype=np.float32), k=1)
+    if capture is not None:
+        capture("embedding", hidden)
 
     for layer in range(num_layers):
         prefix = f"model.layers.{layer}"
-        attn_norm_w = read_tensor_f32(tensors, f"{prefix}.input_layernorm.weight")
-        normed = rms_norm(hidden, attn_norm_w, eps)
+        def trace(name, value):
+            if capture is not None and layer in (0, num_layers // 2, num_layers - 1):
+                capture(f"layer_{layer}.{name}", value)
 
-        q_w = read_tensor_f32(tensors, f"{prefix}.self_attn.q_proj.weight")
-        k_w = read_tensor_f32(tensors, f"{prefix}.self_attn.k_proj.weight")
-        v_w = read_tensor_f32(tensors, f"{prefix}.self_attn.v_proj.weight")
-        o_w = read_tensor_f32(tensors, f"{prefix}.self_attn.o_proj.weight")
+        attn_norm_w = read(f"{prefix}.input_layernorm.weight")
+        normed = rms_norm(hidden, attn_norm_w, eps)
+        trace("input_norm", normed)
+
+        q_w = read(f"{prefix}.self_attn.q_proj.weight")
+        k_w = read(f"{prefix}.self_attn.k_proj.weight")
+        v_w = read(f"{prefix}.self_attn.v_proj.weight")
+        o_w = read(f"{prefix}.self_attn.o_proj.weight")
 
         q = (normed @ q_w.T).reshape(seq_len, q_heads, head_dim)
         k = (normed @ k_w.T).reshape(seq_len, kv_heads, head_dim)
         v = (normed @ v_w.T).reshape(seq_len, kv_heads, head_dim)
+        trace("query_projection", q)
+        trace("key_projection", k)
+        trace("value_projection", v)
 
         if is_dhir:
-            q_norm_w = read_tensor_f32(tensors, f"{prefix}.self_attn.q_norm.weight")
-            k_norm_w = read_tensor_f32(tensors, f"{prefix}.self_attn.k_norm.weight")
+            q_norm_w = read(f"{prefix}.self_attn.q_norm.weight")
+            k_norm_w = read(f"{prefix}.self_attn.k_norm.weight")
             q = rms_norm(q, q_norm_w, eps)
             k = rms_norm(k, k_norm_w, eps)
+            trace("query_norm", q)
+            trace("key_norm", k)
 
         q = rope_split_half(q, theta)
         k = rope_split_half(k, theta)
+        trace("query_rope", q)
+        trace("key_rope", k)
 
         # Transpose to [heads, seq_len, head_dim]
         q_t = np.transpose(q, (1, 0, 2))
@@ -143,28 +176,49 @@ def forward_hf_numpy(model_dir: Path, token_ids: list[int]) -> np.ndarray:
             v_t = np.repeat(v_t, group_size, axis=0)
 
         scores = (q_t @ np.transpose(k_t, (0, 2, 1))) * scale
+        if capture_attention:
+            trace("scaled_scores", scores)
         scores = scores + causal_mask[None, :, :]
         scores = scores - np.max(scores, axis=-1, keepdims=True)
         probs = np.exp(scores)
         probs = probs / np.sum(probs, axis=-1, keepdims=True)
+        if capture_attention:
+            trace("probabilities", probs)
         attn_out = np.transpose(probs @ v_t, (1, 0, 2)).reshape(seq_len, q_heads * head_dim)
-        hidden = hidden + (attn_out @ o_w.T)
+        trace("attention", attn_out)
+        projected = attn_out @ o_w.T
+        trace("attention_projection", projected)
+        hidden = hidden + projected
+        trace("attention_residual", hidden)
 
-        ffn_norm_w = read_tensor_f32(tensors, f"{prefix}.post_attention_layernorm.weight")
+        ffn_norm_w = read(f"{prefix}.post_attention_layernorm.weight")
         normed = rms_norm(hidden, ffn_norm_w, eps)
-        gate_w = read_tensor_f32(tensors, f"{prefix}.mlp.gate_proj.weight")
-        up_w = read_tensor_f32(tensors, f"{prefix}.mlp.up_proj.weight")
-        down_w = read_tensor_f32(tensors, f"{prefix}.mlp.down_proj.weight")
+        trace("ffn_norm", normed)
+        gate_w = read(f"{prefix}.mlp.gate_proj.weight")
+        up_w = read(f"{prefix}.mlp.up_proj.weight")
+        down_w = read(f"{prefix}.mlp.down_proj.weight")
 
         gate = normed @ gate_w.T
         up = normed @ up_w.T
         silu = gate / (np.float32(1.0) + np.exp(-gate))
-        hidden = hidden + ((silu * up) @ down_w.T)
+        activated = silu * up
+        down = activated @ down_w.T
+        hidden = hidden + down
+        trace("gate", gate)
+        trace("up", up)
+        trace("swiglu", activated)
+        trace("down", down)
+        trace("output", hidden)
 
-    out_norm_w = read_tensor_f32(tensors, "model.norm.weight")
+    out_norm_w = read("model.norm.weight")
     hidden = rms_norm(hidden, out_norm_w, eps)
-    lm_head_w = emb_table if tied else read_tensor_f32(tensors, "lm_head.weight")
-    logits = (hidden @ lm_head_w.T).astype(np.float32)
+    if capture is not None:
+        capture("final_norm", hidden)
+    lm_head = embedding if tied else "lm_head.weight"
+    logits = np.empty((seq_len, vocab_size), dtype=np.float32)
+    for begin in range(0, vocab_size, 4096):
+        rows = slice(begin, min(begin + 4096, vocab_size))
+        logits[:, rows] = hidden @ read(lm_head, rows).T
     return logits
 
 

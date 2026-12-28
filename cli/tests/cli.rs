@@ -749,4 +749,103 @@ fn cli_generate_executes_quantized_rif_cached_and_uncached_identically() {
     let err_sc = String::from_utf8(scalar_ref.stderr).unwrap();
     assert!(err_sc.contains("mode=scalar"), "{err_sc}");
     assert!(err_sc.contains("workers=1 bg_threads=0"), "{err_sc}");
+
+    // Verify weight residency policies via CLI: mapped, streaming (sync & prefetch), hybrid.
+    for (policy, extra) in [
+        ("mapped", vec![]),
+        (
+            "streaming",
+            vec![
+                "--weight-memory-budget",
+                "16384",
+                "--weight-prefetch-depth",
+                "0",
+            ],
+        ),
+        (
+            "streaming",
+            vec![
+                "--weight-memory-budget",
+                "32768",
+                "--weight-prefetch-depth",
+                "1",
+            ],
+        ),
+        (
+            "hybrid",
+            vec![
+                "--weight-memory-budget",
+                "32768",
+                "--hybrid-cache-policy",
+                "pinned",
+            ],
+        ),
+    ] {
+        let mut args = vec![
+            "generate",
+            "--model",
+            model_str,
+            "--prompt",
+            "abc",
+            "--max-new-tokens",
+            "6",
+            "--ignore-eos",
+            "--cpu-mode",
+            "optimized",
+            "--threads",
+            "2",
+            "--weight-residency",
+            policy,
+            "--snapshot-dir",
+            snap_str,
+        ];
+        args.extend(extra);
+        let out = cli(&args);
+        assert!(
+            out.status.success(),
+            "policy {policy} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout, opt_4t.stdout,
+            "CLI output mismatch for residency policy {policy}"
+        );
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains(&format!(
+                "[engine] residency: requested={policy} selected={policy}"
+            )),
+            "{err}"
+        );
+    }
+
+    // Impossible tiny budget must fail cleanly with exit code 1 (no panic).
+    let tiny_budget = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--weight-residency",
+        "streaming",
+        "--weight-memory-budget",
+        "1",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert_eq!(tiny_budget.status.code(), Some(1));
+    let tiny_err = String::from_utf8(tiny_budget.stderr).unwrap();
+    assert!(tiny_err.contains("below minimum feasible"), "{tiny_err}");
+
+    // Invalid residency option fails argument validation with exit code 2.
+    let bad_policy = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--weight-residency",
+        "invalid-mode",
+    ]);
+    assert_eq!(bad_policy.status.code(), Some(2));
 }

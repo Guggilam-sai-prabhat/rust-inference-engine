@@ -1,0 +1,48 @@
+{
+  "ssd-Q4_K_M": {
+    "source_bytes": 1286077216,
+    "payload_bytes": 1279725568,
+    "output_bytes": 1286107589,
+    "converter_seconds": 158.944,
+    "wall_seconds": 168.047,
+    "source_megabytes_per_second": 8.091385745923093,
+    "peak_working_set_bytes": 12427264,
+    "temporary_bytes": 2572184805,
+    "logical_io_amplification": 5.995112636378437,
+    "verified": true,
+    "full_log": [
+      "Converted 310 source tensors in 1 shard(s) to 311 RIF tensors, exact payload comparison passed",
+      "Source 1286077216 bytes (1286077216 in GGUF file, 1279725568 payload), RIF 1286107589 bytes, 158.944 seconds",
+      "GGUF snapshot 1286077216 bytes read and written; snapshot planning 6357023 bytes/1 seeks, write 1279725568 bytes/169 seeks, verification 1279725568 bytes/168 seeks; staged RIF 1286107589 bytes written and read",
+      "GGUF timings ms: capture=140257.740 plan=1798.958 write=9283.610 sync=193.259 verify=5988.824 publish=461.672 write_rows=0.000 verify_rows=0.000 plan_seeks=0.008 write_seeks=0.234 verify_seeks=0.223",
+      "Process wall time 168.047 s, peak working set 12427264 bytes"
+    ],
+    "rif_sha256": "7d1d0ca75b05f456a1d2b647fefcb37125e2d1dec5b3245948176c4f515e491d",
+    "repeat_idle_ssd_seconds": 24.492,
+    "repeat_idle_ssd_mb_per_s": 52.51,
+    "deterministic_repeat_sha256_match": true
+  },
+  "ssd-Q8_0": {
+    "source_bytes": 2163767872,
+    "payload_bytes": 2157416448,
+    "output_bytes": 2163798085,
+    "converter_seconds": 241.627,
+    "wall_seconds": 248.203,
+    "source_megabytes_per_second": 8.954992082838423,
+    "peak_working_set_bytes": 12943360,
+    "temporary_bytes": 4327565957,
+    "logical_io_amplification": 5.9970951514340625,
+    "verified": true,
+    "full_log": [
+      "Converted 310 source tensors in 1 shard(s) to 311 RIF tensors, exact payload comparison passed",
+      "Source 2163767872 bytes (2163767872 in GGUF file, 2157416448 payload), RIF 2163798085 bytes, 241.627 seconds",
+      "GGUF snapshot 2163767872 bytes read and written; snapshot planning 6357004 bytes/1 seeks, write 2157416448 bytes/169 seeks, verification 2157416448 bytes/168 seeks; staged RIF 2163798085 bytes written and read",
+      "GGUF timings ms: capture=190179.444 plan=2165.619 write=23847.197 sync=575.309 verify=23757.244 publish=28.756 write_rows=0.000 verify_rows=0.000 plan_seeks=0.003 write_seeks=0.252 verify_seeks=0.236",
+      "Process wall time 248.203 s, peak working set 12943360 bytes"
+    ],
+    "rif_sha256": "1850e92cec90c11dd5194c2bbc5c843abf1f22d4ac2727245f6953e83e9469be",
+    "repeat_idle_ssd_seconds": 38.09,
+    "repeat_idle_ssd_mb_per_s": 56.81,
+    "deterministic_repeat_sha256_match": true
+  }
+}

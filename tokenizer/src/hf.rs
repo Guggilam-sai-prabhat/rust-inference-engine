@@ -1,6 +1,8 @@
 //! Loader and validator for Hugging Face `HFAS` v1 tokenizer, chat, and generation bundles.
 
-use crate::bpe::{AddedToken, BpeEngine, PostProcessor, PreTokenizerStep, SplitBehavior};
+use crate::bpe::{
+    AddedToken, BpeEngine, MissingSymbol, PostProcessor, PreTokenizerStep, SplitBehavior,
+};
 use crate::bundle::HfasBundle;
 use crate::chat::{ChatTemplate, ChatTemplateSource};
 use crate::{Result, SpecialTokens, TokenizerError, TokenizerProfile};
@@ -346,6 +348,8 @@ pub fn load_hf(
         special_tokens.unk_token_id.or(unk_token_id),
         bpe.byte_fallback,
         bpe.ignore_merges,
+        // HF BPE drops an unmapped symbol when neither fallback nor UNK supplies an ID.
+        MissingSymbol::Skip,
         added_tokens,
         pre_tokenizer,
         final_post_processor,

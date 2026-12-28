@@ -1,6 +1,10 @@
-//! Snapshot-backed GGUF v3 import and the standard Llama producer profile.
+//! Snapshot-backed GGUF v3 import for the Llama and dense Dhir producer profiles.
 
+mod dhir;
+#[cfg(test)]
+mod dhir_tests;
 mod llama;
+mod mapping;
 mod parse;
 #[cfg(test)]
 mod tests;
@@ -34,6 +38,25 @@ pub(super) enum Transform {
     Qk { head_dim: u64 },
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Layout {
+    Interleaved { head_dim: u64 },
+    SplitHalf,
+}
+
+impl Layout {
+    fn expected_transform(self, source: &str) -> Transform {
+        match self {
+            Self::Interleaved { head_dim }
+                if source.ends_with(".attn_q.weight") || source.ends_with(".attn_k.weight") =>
+            {
+                Transform::Qk { head_dim }
+            }
+            _ => Transform::Identity,
+        }
+    }
+}
+
 pub(super) struct Weights {
     snapshot: RefCell<Snapshot>,
     pub tensors: BTreeMap<String, Tensor>,
@@ -42,7 +65,7 @@ pub(super) struct Weights {
     pub planning_io: super::ReadStats,
     pub capture_time: Duration,
     pub planning_time: Duration,
-    head_dim: u64,
+    layout: Layout,
 }
 
 pub(super) fn load(path: &Path, options: &Options) -> Result<Checkpoint> {
@@ -79,12 +102,13 @@ pub(super) fn load(path: &Path, options: &Options) -> Result<Checkpoint> {
     };
     let parsed = Parsed::read(&mut snapshot, len, options.limits)?;
     let planning_io = std::mem::take(&mut snapshot.stats);
-    let llama::Llama {
-        configuration,
-        plan,
-        head_dim,
-    } = llama::plan(&parsed, options)?;
-    let metadata = llama::provenance(&parsed, &plan, configuration, options);
+    let adapter = match parsed.architecture() {
+        "llama" => llama::plan(&parsed, options)?,
+        "dhir" => dhir::plan(&parsed, options)?,
+        _ => unreachable!("parser admits only supported GGUF architectures"),
+    };
+    let metadata = mapping::provenance(&parsed, &adapter, options);
+    let mapping::Adapter { plan, layout, .. } = adapter;
     let sections = if parsed.tokenizer.is_empty() {
         BTreeMap::new()
     } else {
@@ -103,7 +127,7 @@ pub(super) fn load(path: &Path, options: &Options) -> Result<Checkpoint> {
             planning_io,
             capture_time,
             planning_time: started.elapsed(),
-            head_dim,
+            layout,
         }),
         assets: Assets {
             sections,
@@ -164,13 +188,7 @@ impl Weights {
         let transform = if verify {
             // Derive the expected operation from the source role instead of
             // accepting the writer's transform as evidence of correctness.
-            if plan.source.ends_with(".attn_q.weight") || plan.source.ends_with(".attn_k.weight") {
-                Transform::Qk {
-                    head_dim: self.head_dim,
-                }
-            } else {
-                Transform::Identity
-            }
+            self.layout.expected_transform(&plan.source)
         } else {
             plan.transform
         };

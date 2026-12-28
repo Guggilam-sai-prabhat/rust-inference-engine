@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {"category": "conversation", "messages": [{"role": "user", "content": "I have ten minutes before a meeting. How can I prepare?"}]},
+    {"category": "hindi", "messages": [{"role": "user", "content": "बारिश के बाद मिट्टी से खुशबू क्यों आती है? दो वाक्य लिखिए।"}]},
+    {"category": "tamil", "messages": [{"role": "user", "content": "சென்னையில் மழைநீரைச் சேமிப்பதற்கான இரண்டு வழிகளைக் கூறுங்கள்."}]},
+    {"category": "bengali", "messages": [{"role": "user", "content": "একটি শিশুকে বোঝানোর মতো করে বৃষ্টির জলচক্রের ব্যাখ্যা দাও।"}]},
+    {"category": "science", "messages": [{"role": "user", "content": "Explain why salt dissolves faster in stirred water, and distinguish rate from solubility."}]},
+    {"category": "reasoning", "messages": [{"role": "user", "content": "A shop has 26 boxes of 12 pencils. It sells 87 pencils and divides the rest equally among 5 classes. How many pencils does each class receive?"}], "expected_answer": "45"},
+    {"category": "source_code", "messages": [{"role": "user", "content": "Write a Rust function that returns the first duplicate in a slice of u32 values in traversal order."}]},
+    {"category": "json", "messages": [{"role": "user", "content": "Reply with valid JSON only. Use keys city and state for Pune, Maharashtra."}], "expected_json": {"city": "Pune", "state": "Maharashtra"}},
+    {"category": "instruction_following", "messages": [{"role": "system", "content": "Reply with a single word."}, {"role": "user", "content": "What is the opposite of increase?"}], "expected_answer": "decrease"},
+    {"category": "multiturn", "messages": [{"role": "user", "content": "The parcel for Asha has label ZX-108. Remember it."}, {"role": "assistant", "content": "I will remember the label."}, {"role": "user", "content": "What is Asha's parcel label?"}], "expected_answer": "ZX-108"},
+    {"category": "summarization", "messages": [{"role": "user", "content": "Summarize in one sentence: The station reopened on Monday. The east entrance is still closed for repairs. All trains can be reached via the west entrance."}]},
+    {"category": "tool_calls", "messages": [{"role": "user", "content": "What is the temperature in Surat right now?"}], "tools": [{"type": "function", "function": {"name": "lookup_weather", "description": "Get current weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]}
+  ],
+  "retrieval": {
+    "record": "The dispatch confirmation code for crate Kestrel is G7B-21N.",
+    "question": "What is the dispatch confirmation code for crate Kestrel?",
+    "expected_answer": "G7B-21N",
+    "record_positions": [0.1, 0.5, 0.9],
+    "context_lengths": [128, 512, 1024, 2048, 4096, 8192]
+  }
+}

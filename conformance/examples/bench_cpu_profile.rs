@@ -1,33 +1,52 @@
-//! Runtime Milestones 5A, 5B & 5C reproducible CPU profiling & benchmark harness.
+//! Runtime Milestones 5A, 5B, 5C & 5D reproducible CPU profiling & benchmark harness.
 //!
 //! Subcommands:
 //!   bench_cpu_profile hardware [--cpu-mode <auto|scalar|optimized>] [--json]
 //!   bench_cpu_profile micro [--cpu-mode <auto|scalar|optimized>] [--threads <auto|N>] [--json]
 //!   bench_cpu_profile threading [--json]
+//!   bench_cpu_profile bench-elementwise [--json]
+//!   bench_cpu_profile bench-attention [--json]
+//!   bench_cpu_profile bench-dhir-attention [--json]
+//!   bench_cpu_profile bench-kvcache [--json]
+//!   bench_cpu_profile bench-grouped [--json]
 //!   bench_cpu_profile e2e --model <RIF> [--prompt <TEXT> | --prompt-len <N>]
 //!                         [--gen-tokens <N>] [--max-context <N>]
 //!                         [--cpu-mode <auto|scalar|optimized>]
 //!                         [--threads <auto|N>] [--threads-prefill <N>] [--threads-decode <N>]
+//!                         [--kv-layout <head-major|token-major>]
+//!                         [--attn-algo <auto|scalar|simd|tiled>]
+//!                         [--attn-tile <N>]
+//!                         [--grouped-proj <on|off>]
 //!                         [--profile <off|operator|block-decode>]
 //!                         [--sampling <greedy|stochastic>]
 //!                         [--snapshot-dir <DIR>] [--json]
 //!   bench_cpu_profile verify --model <RIF> [--prompt <TEXT> | --prompt-len <N>]
 //!                            [--gen-tokens <N>] [--max-context <N>]
-//!                            [--threads <auto|N>] [--snapshot-dir <DIR>] [--json]
+//!                            [--threads <auto|N>]
+//!                            [--kv-layout <head-major|token-major>]
+//!                            [--attn-algo <auto|scalar|simd|tiled>]
+//!                            [--attn-tile <N>]
+//!                            [--grouped-proj <on|off>]
+//!                            [--snapshot-dir <DIR>] [--json]
 //!   bench_cpu_profile overhead --model <RIF> [--prompt-len <N>] [--gen-tokens <N>]
 //!                              [--cpu-mode <auto|scalar|optimized>]
 //!                              [--threads <auto|N>] [--iters <N>]
 //!                              [--snapshot-dir <DIR>] [--json]
 #![forbid(unsafe_code)]
 
-use engine_backend::{Backend, BlockEncoding, KvCache, KvCacheConfig};
+use engine_backend::{
+    Backend, BlockEncoding, KvCache, KvCacheConfig, KvCacheSpec, LinearProjection, SequenceId,
+};
 use engine_backend_cpu::{
-    CpuBackend, CpuBackendConfig, CpuCapabilities, CpuExecutionMode, CpuKernelReport,
-    CpuProfileSnapshot, CpuProfiler, CpuTensor, CpuThreadPool, ProfileOp, ProfilingMode,
-    ThreadCount,
+    CpuAttentionAlgorithm, CpuBackend, CpuBackendConfig, CpuCapabilities, CpuExecutionMode,
+    CpuKernelReport, CpuKvCacheLayout, CpuProfileSnapshot, CpuProfiler, CpuReferenceBackend,
+    CpuTensor, CpuThreadPool, ProfileOp, ProfilingMode, ThreadCount, DEFAULT_ATTENTION_TILE_SIZE,
 };
 use engine_format::{Limits, RifReader};
-use engine_models::DecoderModel;
+use engine_models::{
+    DecoderModel, HybridCachePolicy, ResidencyStats, VocabStreamingMode, WeightResidencyConfig,
+    WeightResidencyPolicy,
+};
 use engine_sampler::{Sampler, SamplingConfig, StopSequenceFilter};
 use engine_tensor::{decode_block_validated, BlockFieldType, DType};
 use engine_tokenizer::Tokenizer;
@@ -112,11 +131,23 @@ struct KernelSelectionJson {
     dense_matmul: BTreeMap<String, String>,
     quant_matvec: BTreeMap<String, String>,
     quant_matmul: BTreeMap<String, String>,
+    rms_norm_kernels: BTreeMap<String, String>,
+    swiglu_kernel: String,
+    rope_kernel: String,
+    add_kernel: String,
+    kv_cache_layout: String,
+    attention_algorithm: String,
+    attention_tile_size: usize,
+    grouped_projections_enabled: bool,
     transformed_weight_bytes: u64,
     peak_temp_buffer_bytes: u64,
     peak_worker_scratch_bytes: u64,
+    peak_attention_scratch_bytes: u64,
+    rope_table_bytes: u64,
     buffer_pool_retained_bytes: u64,
     buffer_pool_peak_bytes: u64,
+    buffer_pool_reuse_hits: u64,
+    buffer_pool_alloc_misses: u64,
     parallel_dispatches: u64,
     serial_executions: u64,
 }
@@ -169,11 +200,27 @@ impl From<&CpuKernelReport> for KernelSelectionJson {
                 .iter()
                 .map(|(e, k)| (e.name().into(), (*k).into()))
                 .collect(),
+            rms_norm_kernels: r
+                .rms_norm_kernels
+                .iter()
+                .map(|(d, k)| (d.as_str().into(), (*k).into()))
+                .collect(),
+            swiglu_kernel: r.swiglu_kernel.into(),
+            rope_kernel: r.rope_kernel.into(),
+            add_kernel: r.add_kernel.into(),
+            kv_cache_layout: r.kv_cache_layout.as_str().into(),
+            attention_algorithm: r.attention_algorithm.as_str().into(),
+            attention_tile_size: r.attention_tile_size,
+            grouped_projections_enabled: r.grouped_projections_enabled,
             transformed_weight_bytes: r.transformed_weight_bytes,
             peak_temp_buffer_bytes: r.peak_temp_buffer_bytes,
             peak_worker_scratch_bytes: r.peak_worker_scratch_bytes,
+            peak_attention_scratch_bytes: r.peak_attention_scratch_bytes,
+            rope_table_bytes: r.rope_table_bytes,
             buffer_pool_retained_bytes: r.buffer_pool_retained_bytes,
             buffer_pool_peak_bytes: r.buffer_pool_peak_bytes,
+            buffer_pool_reuse_hits: r.buffer_pool_reuse_hits,
+            buffer_pool_alloc_misses: r.buffer_pool_alloc_misses,
             parallel_dispatches: r.parallel_dispatches,
             serial_executions: r.serial_executions,
         }
@@ -258,6 +305,143 @@ struct PhaseProfileJson {
 }
 
 #[derive(Serialize)]
+struct ResidencyReportJson {
+    requested_policy: String,
+    selected_policy: String,
+    hybrid_cache_policy: String,
+    source_kind: String,
+    layer_granularity: String,
+    range_embedding_enabled: bool,
+    tiled_vocab_active: bool,
+    vocab_tile_rows: usize,
+    requested_prefetch_depth: usize,
+    effective_prefetch_depth: usize,
+    total_model_weight_bytes: u64,
+    total_logical_weight_bytes: u64,
+    minimum_feasible_budget_bytes: u64,
+    configured_budget_bytes: u64,
+    permanently_resident_bytes: u64,
+    pinned_owner_count: usize,
+    pinned_layer_count: usize,
+    active_leased_bytes: u64,
+    prefetched_bytes: u64,
+    evictable_cached_bytes: u64,
+    in_flight_reserved_bytes: u64,
+    temporary_io_buffer_bytes: u64,
+    backend_owned_weight_bytes: u64,
+    mapped_virtual_bytes: u64,
+    peak_explicitly_resident_bytes: u64,
+    peak_active_lease_bytes: u64,
+    peak_in_flight_bytes: u64,
+    peak_io_buffer_bytes: u64,
+    acquisitions: u64,
+    cache_hits: u64,
+    cache_hit_bytes: u64,
+    cache_misses: u64,
+    cache_miss_bytes: u64,
+    cache_hit_rate_pct: f64,
+    evictions: u64,
+    evicted_bytes: u64,
+    requested_weight_bytes: u64,
+    user_space_bytes_read: u64,
+    prefill_user_space_bytes_read: u64,
+    decode_user_space_bytes_read: u64,
+    bytes_read_per_generated_token: f64,
+    io_read_ops: u64,
+    coalesced_read_runs: u64,
+    prefetch_requests_scheduled: u64,
+    prefetch_requests_completed: u64,
+    prefetch_hits: u64,
+    prefetch_misses: u64,
+    prefetch_hit_rate_pct: f64,
+    prefetch_cancelled: u64,
+    prefetch_wasted_bytes: u64,
+    prefetch_max_queue_depth: usize,
+    foreground_load_ms: f64,
+    prefetch_wait_ms: f64,
+    background_io_ms: f64,
+    overlapped_io_ms: f64,
+    snapshot_creation_s: f64,
+    validation_s: f64,
+    model_prepare_s: f64,
+}
+
+impl ResidencyReportJson {
+    fn from_stats(
+        s: &ResidencyStats,
+        prefill_bytes_read: u64,
+        decode_bytes_read: u64,
+        decode_steps: usize,
+    ) -> Self {
+        let bytes_per_tok = if decode_steps > 0 {
+            decode_bytes_read as f64 / decode_steps as f64
+        } else {
+            0.0
+        };
+        Self {
+            requested_policy: s.requested_policy.as_str().into(),
+            selected_policy: s.selected_policy.as_str().into(),
+            hybrid_cache_policy: s.hybrid_cache_policy.as_str().into(),
+            source_kind: s.source_kind.as_str().into(),
+            layer_granularity: s.layer_granularity.as_str().into(),
+            range_embedding_enabled: s.range_embedding_enabled,
+            tiled_vocab_active: s.tiled_vocab_active,
+            vocab_tile_rows: s.vocab_tile_rows,
+            requested_prefetch_depth: s.requested_prefetch_depth,
+            effective_prefetch_depth: s.effective_prefetch_depth,
+            total_model_weight_bytes: s.total_model_weight_bytes,
+            total_logical_weight_bytes: s.total_logical_weight_bytes,
+            minimum_feasible_budget_bytes: s.minimum_feasible_budget_bytes,
+            configured_budget_bytes: s.configured_budget_bytes,
+            permanently_resident_bytes: s.permanently_resident_bytes,
+            pinned_owner_count: s.pinned_owner_count,
+            pinned_layer_count: s.pinned_layer_count,
+            active_leased_bytes: s.active_leased_bytes,
+            prefetched_bytes: s.prefetched_bytes,
+            evictable_cached_bytes: s.evictable_cached_bytes,
+            in_flight_reserved_bytes: s.in_flight_reserved_bytes,
+            temporary_io_buffer_bytes: s.temporary_io_buffer_bytes,
+            backend_owned_weight_bytes: s.backend_owned_weight_bytes,
+            mapped_virtual_bytes: s.mapped_virtual_bytes,
+            peak_explicitly_resident_bytes: s.peak_explicitly_resident_bytes,
+            peak_active_lease_bytes: s.peak_active_lease_bytes,
+            peak_in_flight_bytes: s.peak_in_flight_bytes,
+            peak_io_buffer_bytes: s.peak_io_buffer_bytes,
+            acquisitions: s.acquisitions,
+            cache_hits: s.cache_hits,
+            cache_hit_bytes: s.cache_hit_bytes,
+            cache_misses: s.cache_misses,
+            cache_miss_bytes: s.cache_miss_bytes,
+            cache_hit_rate_pct: s.cache_hit_rate_pct(),
+            evictions: s.evictions,
+            evicted_bytes: s.evicted_bytes,
+            requested_weight_bytes: s.requested_weight_bytes,
+            user_space_bytes_read: s.user_space_bytes_read,
+            prefill_user_space_bytes_read: prefill_bytes_read,
+            decode_user_space_bytes_read: decode_bytes_read,
+            bytes_read_per_generated_token: bytes_per_tok,
+            io_read_ops: s.io_read_ops,
+            coalesced_read_runs: s.coalesced_read_runs,
+            prefetch_requests_scheduled: s.prefetch_requests_scheduled,
+            prefetch_requests_completed: s.prefetch_requests_completed,
+            prefetch_hits: s.prefetch_hits,
+            prefetch_misses: s.prefetch_misses,
+            prefetch_hit_rate_pct: s.prefetch_hit_rate_pct(),
+            prefetch_cancelled: s.prefetch_cancelled,
+            prefetch_wasted_bytes: s.prefetch_wasted_bytes,
+            prefetch_max_queue_depth: s.prefetch_max_queue_depth,
+            foreground_load_ms: s.foreground_load_ns as f64 / 1e6,
+            prefetch_wait_ms: s.prefetch_wait_ns as f64 / 1e6,
+            background_io_ms: s.background_io_ns as f64 / 1e6,
+            overlapped_io_ms: s.overlapped_io_ns as f64 / 1e6,
+            snapshot_creation_s: s.open_timings.snapshot_creation.as_secs_f64(),
+            validation_s: s.open_timings.validation.as_secs_f64(),
+            model_prepare_s: s.model_prepare_ns as f64 / 1e9,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct E2eReport {
     model_path: String,
     cpu_mode: String,
@@ -297,12 +481,18 @@ struct E2eReport {
     transformed_weight_bytes: u64,
     peak_temp_buffer_bytes: u64,
     peak_worker_scratch_bytes: u64,
+    peak_attention_scratch_bytes: u64,
+    rope_table_bytes: u64,
     buffer_pool_peak_bytes: u64,
+    buffer_pool_reuse_hits: u64,
+    buffer_pool_alloc_misses: u64,
     worker_count: usize,
     decode_threads: usize,
     prefill_threads: usize,
     parallel_dispatches: u64,
     serial_executions: u64,
+    prefill_dispatches_per_run: u64,
+    decode_dispatches_per_run: u64,
     prefill_sync_overhead_ms: f64,
     decode_sync_overhead_ms: f64,
     sample_total_ms: f64,
@@ -315,10 +505,19 @@ struct E2eReport {
     total_inference_wall_s: f64,
     rep_prefill_tok_per_s: Vec<f64>,
     rep_decode_tok_per_s: Vec<f64>,
+    kv_layout: String,
     kv_seq_len: usize,
     kv_capacity_tokens: usize,
     kv_utilized_bytes: u64,
     kv_allocated_bytes: u64,
+    kv_key_allocated_bytes: u64,
+    kv_value_allocated_bytes: u64,
+    kv_physical_padding_bytes: u64,
+    kv_actual_vec_capacity_bytes: u64,
+    kv_growth_count: u64,
+    kv_growth_copied_bytes: u64,
+    kv_growth_time_ms: f64,
+    residency: ResidencyReportJson,
     prefill_profile: Option<PhaseProfileJson>,
     decode_profile: Option<PhaseProfileJson>,
 }
@@ -328,6 +527,10 @@ struct VerifyReport {
     model_path: String,
     active_tier: String,
     threads: usize,
+    kv_layout: String,
+    attention_algorithm: String,
+    attention_tile_size: usize,
+    grouped_projections_enabled: bool,
     prompt_len: usize,
     gen_tokens: usize,
     prefill_max_abs_err: f64,
@@ -1307,10 +1510,13 @@ fn run_threading(json: bool) -> Result<(), Box<dyn std::error::Error>> {
 fn build_prompt_ids(
     tokenizer: &Tokenizer,
     prompt_text: Option<&str>,
+    prompt_ids_override: Option<&[u32]>,
     prompt_len: usize,
 ) -> Result<(Vec<u32>, f64), Box<dyn std::error::Error>> {
     let t0 = Instant::now();
-    let ids = if let Some(text) = prompt_text {
+    let ids = if let Some(fixed) = prompt_ids_override {
+        fixed.to_vec()
+    } else if let Some(text) = prompt_text {
         tokenizer.encode_prompt(text, None)?
     } else {
         let seed_ids = tokenizer.encode_prompt(BENCH_SEED_TEXT, Some(false))?;
@@ -1426,6 +1632,7 @@ fn run_e2e(
     model_path: PathBuf,
     snapshot_dir: Option<PathBuf>,
     prompt_text: Option<String>,
+    prompt_ids_override: Option<Vec<u32>>,
     prompt_len: usize,
     gen_tokens: usize,
     max_context: Option<usize>,
@@ -1433,6 +1640,12 @@ fn run_e2e(
     threads: ThreadCount,
     prefill_threads: Option<usize>,
     decode_threads: Option<usize>,
+    kv_layout: CpuKvCacheLayout,
+    attn_algo: CpuAttentionAlgorithm,
+    attn_tile: usize,
+    grouped_proj: bool,
+    residency_cfg: WeightResidencyConfig,
+    uncached: bool,
     profile_mode: String,
     sampling_mode: String,
     warmup_runs: usize,
@@ -1457,7 +1670,14 @@ fn run_e2e(
     };
     let mut cfg_cpu = CpuBackendConfig::default()
         .with_mode(cpu_mode)
-        .with_thread_count(threads);
+        .with_thread_count(threads)
+        .with_kv_cache_layout(kv_layout)
+        .with_attention_algorithm(attn_algo)
+        .with_attention_tile_size(attn_tile)
+        .with_grouped_projections(grouped_proj);
+    if let Some(budget) = residency_cfg.weight_memory_budget {
+        cfg_cpu.max_weight_bytes = budget;
+    }
     if let Some(pt) = prefill_threads {
         cfg_cpu = cfg_cpu.with_prefill_threads(pt);
     }
@@ -1468,14 +1688,20 @@ fn run_e2e(
         Some(p) => CpuBackend::try_with_profiler(cfg_cpu, p.clone())?,
         None => CpuBackend::try_with_config(cfg_cpu)?,
     };
-    let model = DecoderModel::load_from_reader(reader, backend)?;
+    let model = DecoderModel::load_from_reader_with_residency(reader, &residency_cfg, backend)?;
     if let Some(p) = &profiler {
-        p.set_output_weight(model.output_weight().clone());
+        if let Some(out_w) = model.try_resident_output_weight() {
+            p.set_output_weight(out_w.clone());
+        }
     }
     let prepare_s = t_prep.elapsed().as_secs_f64();
 
-    let (prompt_ids, prompt_tokenize_ms) =
-        build_prompt_ids(&tokenizer, prompt_text.as_deref(), prompt_len)?;
+    let (prompt_ids, prompt_tokenize_ms) = build_prompt_ids(
+        &tokenizer,
+        prompt_text.as_deref(),
+        prompt_ids_override.as_deref(),
+        prompt_len,
+    )?;
     let eff_ctx = max_context
         .unwrap_or_else(|| model.effective_max_context())
         .min(model.effective_max_context());
@@ -1548,8 +1774,17 @@ fn run_e2e(
     let mut decode_steps = 0usize;
     let mut prefill_profile = None;
     let mut decode_profile = None;
+    let mut prefill_dispatches_per_run = 0u64;
+    let mut decode_dispatches_per_run = 0u64;
+    let mut last_prefill_bytes_read = 0u64;
+    let mut last_decode_bytes_read = 0u64;
 
-    for _ in 0..reps {
+    model.reset_residency_counters();
+
+    for rep_idx in 0..reps {
+        if rep_idx + 1 == reps {
+            model.reset_residency_counters();
+        }
         cache.reset();
         let mut sampler = Sampler::new(sampling_cfg.clone())?;
         let mut stream_decoder = tokenizer.stream_decoder(true);
@@ -1569,9 +1804,24 @@ fn run_e2e(
         if let Some(p) = &profiler {
             p.reset();
         }
+        let disp_pre_before = model.backend().thread_pool_stats().parallel_dispatches;
+        let read_pre_before = model.residency_stats().user_space_bytes_read;
         let t_prefill = Instant::now();
-        let mut logits = model.prefill(&prompt_ids, &mut cache)?;
+        let mut logits = if uncached {
+            model.forward_last_logits(&prompt_ids)?
+        } else {
+            model.prefill(&prompt_ids, &mut cache)?
+        };
         let rep_prefill_s = t_prefill.elapsed().as_secs_f64();
+        last_prefill_bytes_read = model
+            .residency_stats()
+            .user_space_bytes_read
+            .saturating_sub(read_pre_before);
+        prefill_dispatches_per_run = model
+            .backend()
+            .thread_pool_stats()
+            .parallel_dispatches
+            .saturating_sub(disp_pre_before);
         prefill_profile = profiler
             .as_ref()
             .map(|p| snapshot_to_json(&p.snapshot(), rep_prefill_s * 1000.0));
@@ -1599,11 +1849,17 @@ fn run_e2e(
         if let Some(p) = &profiler {
             p.reset();
         }
+        let disp_dec_before = model.backend().thread_pool_stats().parallel_dispatches;
+        let read_dec_before = model.residency_stats().user_space_bytes_read;
         let mut rep_decode_s = 0.0f64;
         decode_steps = 0;
         for _ in 1..gen_tokens {
             let t_dec = Instant::now();
-            logits = model.decode_token(next_tok, &mut cache)?;
+            logits = if uncached {
+                model.forward_last_logits(&sequence)?
+            } else {
+                model.decode_token(next_tok, &mut cache)?
+            };
             rep_decode_s += t_dec.elapsed().as_secs_f64();
             decode_steps += 1;
 
@@ -1623,6 +1879,15 @@ fn run_e2e(
             detok_ns += t_d.elapsed().as_nanos() as u64;
             detok_calls += 1;
         }
+        decode_dispatches_per_run = model
+            .backend()
+            .thread_pool_stats()
+            .parallel_dispatches
+            .saturating_sub(disp_dec_before);
+        last_decode_bytes_read = model
+            .residency_stats()
+            .user_space_bytes_read
+            .saturating_sub(read_dec_before);
         let tail = stream_decoder.finish();
         if !tail.is_empty() {
             let (safe, _) = stop_filter.push(&tail);
@@ -1662,6 +1927,7 @@ fn run_e2e(
     let detokenize_total_ms = median(&mut detok_ms_samples);
 
     let kv = cache.memory_stats();
+    let kv_det = cache.memory_details();
     let cfg = model.config();
     let actual_prompt_len = prompt_ids.len();
     let krep = model.backend().kernel_report();
@@ -1732,12 +1998,18 @@ fn run_e2e(
         transformed_weight_bytes: krep.transformed_weight_bytes,
         peak_temp_buffer_bytes: krep.peak_temp_buffer_bytes,
         peak_worker_scratch_bytes: krep.peak_worker_scratch_bytes,
+        peak_attention_scratch_bytes: krep.peak_attention_scratch_bytes,
+        rope_table_bytes: krep.rope_table_bytes,
         buffer_pool_peak_bytes: krep.buffer_pool_peak_bytes,
+        buffer_pool_reuse_hits: krep.buffer_pool_reuse_hits,
+        buffer_pool_alloc_misses: krep.buffer_pool_alloc_misses,
         worker_count: krep.worker_count,
         decode_threads: krep.decode_threads,
         prefill_threads: krep.prefill_threads,
         parallel_dispatches: krep.parallel_dispatches,
         serial_executions: krep.serial_executions,
+        prefill_dispatches_per_run,
+        decode_dispatches_per_run,
         prefill_sync_overhead_ms,
         decode_sync_overhead_ms,
         sample_total_ms,
@@ -1750,10 +2022,24 @@ fn run_e2e(
         total_inference_wall_s,
         rep_prefill_tok_per_s,
         rep_decode_tok_per_s,
+        kv_layout: kv_det.layout.as_str().into(),
         kv_seq_len: kv.seq_len,
         kv_capacity_tokens: kv.capacity_tokens,
         kv_utilized_bytes: kv.utilized_bytes,
         kv_allocated_bytes: kv.allocated_bytes,
+        kv_key_allocated_bytes: kv_det.key_allocated_bytes,
+        kv_value_allocated_bytes: kv_det.value_allocated_bytes,
+        kv_physical_padding_bytes: kv_det.physical_padding_bytes,
+        kv_actual_vec_capacity_bytes: kv_det.actual_vec_capacity_bytes,
+        kv_growth_count: kv_det.growth_count,
+        kv_growth_copied_bytes: kv_det.growth_copied_bytes,
+        kv_growth_time_ms: kv_det.growth_time_ns as f64 / 1e6,
+        residency: ResidencyReportJson::from_stats(
+            &model.residency_stats(),
+            last_prefill_bytes_read,
+            last_decode_bytes_read,
+            decode_steps,
+        ),
         prefill_profile,
         decode_profile,
     };
@@ -1857,105 +2143,128 @@ fn run_verify(
     gen_tokens: usize,
     max_context: Option<usize>,
     threads: ThreadCount,
+    kv_layout: CpuKvCacheLayout,
+    attn_algo: CpuAttentionAlgorithm,
+    attn_tile: usize,
+    grouped_proj: bool,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut r_scalar =
-        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
-    let tokenizer = Tokenizer::from_rif(&mut r_scalar)?;
-    let (prompt_ids, _) = build_prompt_ids(&tokenizer, prompt_text.as_deref(), prompt_len)?;
-    let scalar_model = DecoderModel::load_from_reader(r_scalar, CpuBackend::scalar())?;
-
-    let r_opt_1t =
-        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
-    let opt_1t_model = DecoderModel::load_from_reader(r_opt_1t, CpuBackend::with_threads(1)?)?;
-
-    let r_opt =
-        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
-    let opt_backend = CpuBackend::try_with_config(
-        CpuBackendConfig::default()
-            .with_mode(CpuExecutionMode::Optimized)
-            .with_thread_count(threads),
-    )?;
-    let actual_threads = opt_backend.worker_count();
-    let opt_model = DecoderModel::load_from_reader(r_opt, opt_backend)?;
-    let active_tier = opt_model.backend().active_tier().as_str().to_string();
-
-    let eff_ctx = max_context
-        .unwrap_or_else(|| opt_model.effective_max_context())
-        .min(opt_model.effective_max_context());
-    let total_needed = (prompt_ids.len() + gen_tokens).min(eff_ctx);
-    let mut c_scalar = scalar_model.create_kv_cache(
-        Some(eff_ctx),
-        KvCacheConfig::default().with_initial_capacity(total_needed),
-    )?;
-    let mut c_1t = opt_1t_model.create_kv_cache(
-        Some(eff_ctx),
-        KvCacheConfig::default().with_initial_capacity(total_needed),
-    )?;
-    let mut c_opt = opt_model.create_kv_cache(
-        Some(eff_ctx),
-        KvCacheConfig::default().with_initial_capacity(total_needed),
-    )?;
-
-    let mut l_s = scalar_model.prefill(&prompt_ids, &mut c_scalar)?;
-    let mut l_1t = opt_1t_model.prefill(&prompt_ids, &mut c_1t)?;
-    let mut l_o = opt_model.prefill(&prompt_ids, &mut c_opt)?;
-    let (pre_max, pre_mean, pre_cos, pre_top1, pre_top5) = logit_metrics(&l_o, &l_s);
-    let bit_exact_pre = l_o
-        .iter()
-        .zip(l_1t.iter())
-        .all(|(a, b)| a.to_bits() == b.to_bits());
-    let (max_1t_pre, _, _, _, _) = logit_metrics(&l_o, &l_1t);
-
-    let mut sampler = Sampler::new(SamplingConfig::greedy())?;
-    let mut seq_s = prompt_ids.clone();
-    let mut seq_1t = prompt_ids.clone();
-    let mut seq_o = prompt_ids.clone();
-    let mut toks_s = Vec::with_capacity(gen_tokens);
-    let mut toks_1t = Vec::with_capacity(gen_tokens);
-    let mut toks_o = Vec::with_capacity(gen_tokens);
-    let mut dec1_max = 0.0f64;
-    let mut dec1_cos = 1.0f64;
-    let mut bit_exact_dec1 = true;
-    let mut max_1t_dec1 = 0.0f64;
-
-    if gen_tokens > 0 {
-        let mut ts = sampler.sample(&l_s, &seq_s)?;
-        let mut t1 = sampler.sample(&l_1t, &seq_1t)?;
-        let mut to = sampler.sample(&l_o, &seq_o)?;
-        toks_s.push(ts);
-        toks_1t.push(t1);
-        toks_o.push(to);
-        seq_s.push(ts);
-        seq_1t.push(t1);
-        seq_o.push(to);
-
-        for step in 1..gen_tokens {
-            l_s = scalar_model.decode_token(ts, &mut c_scalar)?;
-            l_1t = opt_1t_model.decode_token(t1, &mut c_1t)?;
-            l_o = opt_model.decode_token(to, &mut c_opt)?;
-            if step == 1 {
-                let (m, _, c, _, _) = logit_metrics(&l_o, &l_s);
-                dec1_max = m;
-                dec1_cos = c;
-                bit_exact_dec1 = l_o
-                    .iter()
-                    .zip(l_1t.iter())
-                    .all(|(a, b)| a.to_bits() == b.to_bits());
-                let (m1, _, _, _, _) = logit_metrics(&l_o, &l_1t);
-                max_1t_dec1 = m1;
-            }
-            ts = sampler.sample(&l_s, &seq_s)?;
-            t1 = sampler.sample(&l_1t, &seq_1t)?;
-            to = sampler.sample(&l_o, &seq_o)?;
-            toks_s.push(ts);
-            toks_1t.push(t1);
-            toks_o.push(to);
-            seq_s.push(ts);
-            seq_1t.push(t1);
-            seq_o.push(to);
-        }
+    // Run each backend sequentially and drop its weights before loading the next
+    // so large models (e.g. SmolLM2-1.7B) stay within ~1 GiB RAM instead of 3x RAM.
+    struct VerifyRunResult {
+        prompt_ids: Vec<u32>,
+        pre_logits: Vec<f32>,
+        dec1_logits: Vec<f32>,
+        toks: Vec<u32>,
+        active_tier: String,
+        actual_threads: usize,
     }
+    let run_one = |backend: CpuBackend,
+                   prompt_ids_in: Option<&[u32]>|
+     -> Result<VerifyRunResult, Box<dyn std::error::Error>> {
+        let mut reader =
+            RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
+        let prompt_ids = match prompt_ids_in {
+            Some(ids) => ids.to_vec(),
+            None => {
+                let tokenizer = Tokenizer::from_rif(&mut reader)?;
+                build_prompt_ids(&tokenizer, prompt_text.as_deref(), None, prompt_len)?.0
+            }
+        };
+        let actual_threads = backend.worker_count();
+        let active_tier = backend.active_tier().as_str().to_string();
+        let model = DecoderModel::load_from_reader(reader, backend)?;
+        let eff_ctx = max_context
+            .unwrap_or_else(|| model.effective_max_context())
+            .min(model.effective_max_context());
+        let total_needed = (prompt_ids.len() + gen_tokens).min(eff_ctx);
+        let mut cache = model.create_kv_cache(
+            Some(eff_ctx),
+            KvCacheConfig::default().with_initial_capacity(total_needed),
+        )?;
+        let pre_logits = model.prefill(&prompt_ids, &mut cache)?;
+        let mut sampler = Sampler::new(SamplingConfig::greedy())?;
+        let mut seq = prompt_ids.clone();
+        let mut toks = Vec::with_capacity(gen_tokens);
+        let mut dec1_logits = Vec::new();
+        if gen_tokens > 0 {
+            let mut tok = sampler.sample(&pre_logits, &seq)?;
+            toks.push(tok);
+            seq.push(tok);
+            for step in 1..gen_tokens {
+                let logits = model.decode_token(tok, &mut cache)?;
+                if step == 1 {
+                    dec1_logits = logits.clone();
+                }
+                tok = sampler.sample(&logits, &seq)?;
+                toks.push(tok);
+                seq.push(tok);
+            }
+        }
+        Ok(VerifyRunResult {
+            prompt_ids,
+            pre_logits,
+            dec1_logits,
+            toks,
+            active_tier,
+            actual_threads,
+        })
+    };
+
+    let res_s = run_one(CpuBackend::scalar(), None)?;
+    let prompt_ids = res_s.prompt_ids;
+    let (l_s_pre, l_s_dec1, toks_s) = (res_s.pre_logits, res_s.dec1_logits, res_s.toks);
+    let res_1t = run_one(
+        CpuBackend::try_with_config(
+            CpuBackendConfig::default()
+                .with_mode(CpuExecutionMode::Optimized)
+                .with_threads(1)
+                .with_kv_cache_layout(kv_layout)
+                .with_attention_algorithm(attn_algo)
+                .with_attention_tile_size(attn_tile)
+                .with_grouped_projections(grouped_proj),
+        )?,
+        Some(&prompt_ids),
+    )?;
+    let (l_1t_pre, l_1t_dec1, toks_1t) = (res_1t.pre_logits, res_1t.dec1_logits, res_1t.toks);
+    let res_o = run_one(
+        CpuBackend::try_with_config(
+            CpuBackendConfig::default()
+                .with_mode(CpuExecutionMode::Optimized)
+                .with_thread_count(threads)
+                .with_kv_cache_layout(kv_layout)
+                .with_attention_algorithm(attn_algo)
+                .with_attention_tile_size(attn_tile)
+                .with_grouped_projections(grouped_proj),
+        )?,
+        Some(&prompt_ids),
+    )?;
+    let (l_o_pre, l_o_dec1, toks_o, active_tier, actual_threads) = (
+        res_o.pre_logits,
+        res_o.dec1_logits,
+        res_o.toks,
+        res_o.active_tier,
+        res_o.actual_threads,
+    );
+
+    let (pre_max, pre_mean, pre_cos, pre_top1, pre_top5) = logit_metrics(&l_o_pre, &l_s_pre);
+    let bit_exact_pre = l_o_pre
+        .iter()
+        .zip(l_1t_pre.iter())
+        .all(|(a, b)| a.to_bits() == b.to_bits());
+    let (max_1t_pre, _, _, _, _) = logit_metrics(&l_o_pre, &l_1t_pre);
+
+    let (dec1_max, dec1_cos, bit_exact_dec1, max_1t_dec1) = if !l_o_dec1.is_empty() {
+        let (m, _, c, _, _) = logit_metrics(&l_o_dec1, &l_s_dec1);
+        let be = l_o_dec1
+            .iter()
+            .zip(l_1t_dec1.iter())
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+        let (m1, _, _, _, _) = logit_metrics(&l_o_dec1, &l_1t_dec1);
+        (m, c, be, m1)
+    } else {
+        (0.0, 1.0, true, 0.0)
+    };
 
     let matched = toks_s
         .iter()
@@ -1971,6 +2280,10 @@ fn run_verify(
         model_path: model_path.display().to_string(),
         active_tier,
         threads: actual_threads,
+        kv_layout: kv_layout.as_str().into(),
+        attention_algorithm: attn_algo.as_str().into(),
+        attention_tile_size: attn_tile,
+        grouped_projections_enabled: grouped_proj,
         prompt_len: prompt_ids.len(),
         gen_tokens: toks_o.len(),
         prefill_max_abs_err: pre_max,
@@ -2073,7 +2386,7 @@ fn run_overhead(
         if let Some(p) = &profiler {
             p.set_output_weight(model.output_weight().clone());
         }
-        let (prompt_ids, _) = build_prompt_ids(&tokenizer, None, prompt_len)?;
+        let (prompt_ids, _) = build_prompt_ids(&tokenizer, None, None, prompt_len)?;
         let mut cache = model.create_kv_cache(
             None,
             KvCacheConfig::default().with_initial_capacity(prompt_len + gen_tokens),
@@ -2186,15 +2499,1472 @@ fn run_overhead(
     Ok(())
 }
 
+// ============================================================================
+// Subcommand 5: Runtime 5D Elementwise Microbenchmarks & Numerical Audit
+// ============================================================================
+
+#[derive(Serialize)]
+struct ElemBenchRow {
+    op: String,
+    shape: String,
+    dtype: String,
+    scalar_1t_us: f64,
+    simd_1t_us: f64,
+    simd_4t_us: f64,
+    speedup_1t_vs_scalar: f64,
+    speedup_4t_vs_scalar: f64,
+    simd_1t_melem_per_s: f64,
+    simd_4t_melem_per_s: f64,
+    max_abs_err_vs_scalar: f64,
+    max_rel_err_vs_scalar: f64,
+    bit_exact_4t_vs_1t: bool,
+}
+
+#[derive(Serialize)]
+struct SiluBoundarySample {
+    x: f32,
+    scalar_silu: f32,
+    simd_silu: f32,
+    abs_err: f64,
+    rel_err: f64,
+    ulp_diff: u32,
+}
+
+#[derive(Serialize)]
+struct SiluAccuracyAudit {
+    total_samples: usize,
+    domain_min: f32,
+    domain_max: f32,
+    max_abs_err: f64,
+    max_rel_err_nonzero: f64,
+    max_ulp_err_nonzero: u32,
+    worst_abs_x: f32,
+    worst_rel_x: f32,
+    worst_ulp_x: f32,
+    signed_zero_exact: bool,
+    pos_inf_exact: bool,
+    neg_inf_exact: bool,
+    nan_exact: bool,
+    boundary_samples: Vec<SiluBoundarySample>,
+}
+
+#[derive(Serialize)]
+struct ElementwiseBenchReport {
+    active_tier: String,
+    rms_norm_kernels: BTreeMap<String, String>,
+    swiglu_kernel: String,
+    rope_kernel: String,
+    add_kernel: String,
+    rope_table_bytes_after_bench: u64,
+    silu_accuracy: SiluAccuracyAudit,
+    rows: Vec<ElemBenchRow>,
+}
+
+fn ulp_distance_f32(a: f32, b: f32) -> u32 {
+    if a.is_nan() || b.is_nan() {
+        return u32::MAX;
+    }
+    if a == b {
+        return 0;
+    }
+    let to_ordered = |x: f32| -> i64 {
+        let bits = x.to_bits() as i32;
+        if bits < 0 {
+            i64::from((bits & 0x7fff_ffff) ^ 0x7fff_ffff) - 0x8000_0000i64
+        } else {
+            i64::from(bits)
+        }
+    };
+    to_ordered(a)
+        .abs_diff(to_ordered(b))
+        .min(u64::from(u32::MAX)) as u32
+}
+
+fn diff_stats(actual: &[f32], expected: &[f32]) -> (f64, f64) {
+    let mut max_abs = 0.0f64;
+    let mut max_rel = 0.0f64;
+    for (&a, &e) in actual.iter().zip(expected.iter()) {
+        let d = (f64::from(a) - f64::from(e)).abs();
+        if d > max_abs {
+            max_abs = d;
+        }
+        let ea = f64::from(e).abs();
+        if ea >= 1e-6 {
+            let r = d / ea;
+            if r > max_rel {
+                max_rel = r;
+            }
+        }
+    }
+    (max_abs, max_rel)
+}
+
+fn bench_median_us<F: FnMut() -> Result<(), Box<dyn std::error::Error>>>(
+    warmup: usize,
+    reps: usize,
+    inner_iters: usize,
+    mut f: F,
+) -> Result<f64, Box<dyn std::error::Error>> {
+    for _ in 0..warmup {
+        f()?;
+    }
+    let mut samples = Vec::with_capacity(reps);
+    for _ in 0..reps {
+        let t0 = Instant::now();
+        for _ in 0..inner_iters {
+            f()?;
+        }
+        samples.push(t0.elapsed().as_secs_f64() * 1e6 / inner_iters as f64);
+    }
+    Ok(median(&mut samples))
+}
+
+fn run_bench_elementwise(json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let scalar_ref = CpuReferenceBackend::new();
+    let simd_1t = CpuBackend::with_threads(1)?;
+    let simd_4t = CpuBackend::with_threads(4)?;
+    let krep = simd_4t.kernel_report();
+
+    // 1. Exhaustive SiLU / exp numerical accuracy audit via SwiGLU(x, 1.0).
+    let n_sweep = 200_001usize;
+    let d_min = -110.0f32;
+    let d_max = 95.0f32;
+    let mut sweep_x = Vec::with_capacity(n_sweep);
+    for i in 0..n_sweep {
+        let frac = (i as f64) / ((n_sweep - 1) as f64);
+        sweep_x.push((f64::from(d_min) + frac * f64::from(d_max - d_min)) as f32);
+    }
+    let sweep_ones = vec![1.0f32; n_sweep];
+    let xg = CpuTensor::from_vec(vec![1, n_sweep], sweep_x.clone())?;
+    let xu = CpuTensor::from_vec(vec![1, n_sweep], sweep_ones)?;
+    let sy_ref = scalar_ref.swiglu(&xg, &xu)?;
+    let sy_simd = simd_1t.swiglu(&xg, &xu)?;
+
+    let mut max_abs = 0.0f64;
+    let mut max_rel = 0.0f64;
+    let mut max_ulp = 0u32;
+    let mut worst_abs_x = 0.0f32;
+    let mut worst_rel_x = 0.0f32;
+    let mut worst_ulp_x = 0.0f32;
+    for ((&x, &a), &e) in sweep_x
+        .iter()
+        .zip(sy_simd.as_slice().iter())
+        .zip(sy_ref.as_slice().iter())
+    {
+        let abs = (f64::from(a) - f64::from(e)).abs();
+        if abs > max_abs {
+            max_abs = abs;
+            worst_abs_x = x;
+        }
+        if e.abs() >= 1e-6 {
+            let rel = abs / f64::from(e).abs();
+            if rel > max_rel {
+                max_rel = rel;
+                worst_rel_x = x;
+            }
+            let ulp = ulp_distance_f32(a, e);
+            if ulp > max_ulp {
+                max_ulp = ulp;
+                worst_ulp_x = x;
+            }
+        }
+    }
+
+    let boundary_xs = [
+        -104.0f32, -103.972, -88.72283, -88.0, -20.0, -10.0, -1.0, -1e-6, -0.0, 0.0, 1e-6, 1.0,
+        10.0, 20.0, 88.72283, 100.0,
+    ];
+    let b_g = CpuTensor::from_vec(vec![1, boundary_xs.len()], boundary_xs.to_vec())?;
+    let b_u = CpuTensor::from_vec(vec![1, boundary_xs.len()], vec![1.0f32; boundary_xs.len()])?;
+    let b_ref = scalar_ref.swiglu(&b_g, &b_u)?;
+    let b_opt = simd_1t.swiglu(&b_g, &b_u)?;
+    let boundary_samples: Vec<SiluBoundarySample> = boundary_xs
+        .iter()
+        .zip(b_ref.as_slice().iter())
+        .zip(b_opt.as_slice().iter())
+        .map(|((&x, &e), &a)| {
+            let abs_err = (f64::from(a) - f64::from(e)).abs();
+            let rel_err = if e.abs() > 0.0 {
+                abs_err / f64::from(e).abs()
+            } else {
+                0.0
+            };
+            SiluBoundarySample {
+                x,
+                scalar_silu: e,
+                simd_silu: a,
+                abs_err,
+                rel_err,
+                ulp_diff: ulp_distance_f32(a, e),
+            }
+        })
+        .collect();
+
+    let spec_g = CpuTensor::from_vec(
+        vec![1, 5],
+        vec![0.0f32, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN],
+    )?;
+    let spec_u = CpuTensor::from_vec(vec![1, 5], vec![1.0f32; 5])?;
+    let sr = scalar_ref.swiglu(&spec_g, &spec_u)?;
+    let so = simd_1t.swiglu(&spec_g, &spec_u)?;
+    let silu_accuracy = SiluAccuracyAudit {
+        total_samples: n_sweep,
+        domain_min: d_min,
+        domain_max: d_max,
+        max_abs_err: max_abs,
+        max_rel_err_nonzero: max_rel,
+        max_ulp_err_nonzero: max_ulp,
+        worst_abs_x,
+        worst_rel_x,
+        worst_ulp_x,
+        signed_zero_exact: so.as_slice()[0].to_bits() == sr.as_slice()[0].to_bits()
+            && so.as_slice()[1].to_bits() == sr.as_slice()[1].to_bits(),
+        pos_inf_exact: so.as_slice()[2].to_bits() == sr.as_slice()[2].to_bits(),
+        neg_inf_exact: so.as_slice()[3].to_bits() == sr.as_slice()[3].to_bits(),
+        nan_exact: so.as_slice()[4].is_nan() && sr.as_slice()[4].is_nan(),
+        boundary_samples,
+    };
+
+    let mut rows = Vec::new();
+    let make_input = |shape: &[usize], scale: f32| -> CpuTensor {
+        let n: usize = shape.iter().product();
+        let data: Vec<f32> = (0..n)
+            .map(|i| (((i * 31 + 7) % 101) as f32 / 50.0 - 1.0) * scale)
+            .collect();
+        CpuTensor::from_vec(shape.to_vec(), data).unwrap()
+    };
+
+    // 2. RMSNorm benchmarks across model shapes & F32/F16/BF16 + 3D Dhir per-head.
+    let norm_cases: &[(&str, Vec<usize>, DType, usize)] = &[
+        ("1x576", vec![1, 576], DType::F32, 400),
+        ("34x576", vec![34, 576], DType::F32, 80),
+        ("34x576", vec![34, 576], DType::F16, 80),
+        ("34x576", vec![34, 576], DType::BF16, 80),
+        ("34x2048", vec![34, 2048], DType::F32, 40),
+        ("34x2048", vec![34, 2048], DType::F16, 40),
+        ("34x9x64 (Dhir QK)", vec![34, 9, 64], DType::F32, 80),
+        ("34x9x64 (Dhir QK)", vec![34, 9, 64], DType::BF16, 80),
+    ];
+    for (label, shape, dt, iters) in norm_cases {
+        let last = *shape.last().unwrap();
+        let x = make_input(shape, 2.0);
+        let raw = make_dense(*dt, last);
+        let ws = scalar_ref.upload_dense_weight(*dt, vec![last], raw.clone())?;
+        let w1 = simd_1t.upload_dense_weight(*dt, vec![last], raw.clone())?;
+        let w4 = simd_4t.upload_dense_weight(*dt, vec![last], raw)?;
+
+        let ys = scalar_ref.rms_norm(&x, &ws, 1e-5)?;
+        let y1 = simd_1t.rms_norm(&x, &w1, 1e-5)?;
+        let y4 = simd_4t.rms_norm(&x, &w4, 1e-5)?;
+        let (ma, mr) = diff_stats(y1.as_slice(), ys.as_slice());
+        let bit_eq = y4
+            .as_slice()
+            .iter()
+            .zip(y1.as_slice().iter())
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+
+        let sc_us = bench_median_us(2, 5, *iters, || {
+            black_box(scalar_ref.rms_norm(&x, &ws, 1e-5)?);
+            Ok(())
+        })?;
+        let s1_us = bench_median_us(2, 5, *iters, || {
+            black_box(simd_1t.rms_norm(&x, &w1, 1e-5)?);
+            Ok(())
+        })?;
+        let s4_us = bench_median_us(2, 5, *iters, || {
+            black_box(simd_4t.rms_norm(&x, &w4, 1e-5)?);
+            Ok(())
+        })?;
+        let elems = x.as_slice().len() as f64;
+        rows.push(ElemBenchRow {
+            op: "rms_norm".into(),
+            shape: (*label).into(),
+            dtype: dt.as_str().into(),
+            scalar_1t_us: sc_us,
+            simd_1t_us: s1_us,
+            simd_4t_us: s4_us,
+            speedup_1t_vs_scalar: sc_us / s1_us.max(1e-9),
+            speedup_4t_vs_scalar: sc_us / s4_us.max(1e-9),
+            simd_1t_melem_per_s: elems / s1_us.max(1e-9),
+            simd_4t_melem_per_s: elems / s4_us.max(1e-9),
+            max_abs_err_vs_scalar: ma,
+            max_rel_err_vs_scalar: mr,
+            bit_exact_4t_vs_1t: bit_eq,
+        });
+    }
+
+    // 3. SwiGLU benchmarks.
+    let swiglu_cases: &[(&str, Vec<usize>, usize)] = &[
+        ("1x1536", vec![1, 1536], 300),
+        ("34x1536", vec![34, 1536], 40),
+        ("128x1536", vec![128, 1536], 15),
+        ("1x8192", vec![1, 8192], 120),
+        ("34x8192", vec![34, 8192], 15),
+    ];
+    for (label, shape, iters) in swiglu_cases {
+        let g = make_input(shape, 4.0);
+        let u = make_input(shape, 2.0);
+        let ys = scalar_ref.swiglu(&g, &u)?;
+        let y1 = simd_1t.swiglu(&g, &u)?;
+        let y4 = simd_4t.swiglu(&g, &u)?;
+        let (ma, mr) = diff_stats(y1.as_slice(), ys.as_slice());
+        let bit_eq = y4
+            .as_slice()
+            .iter()
+            .zip(y1.as_slice().iter())
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+
+        let sc_us = bench_median_us(2, 5, *iters, || {
+            black_box(scalar_ref.swiglu(&g, &u)?);
+            Ok(())
+        })?;
+        let s1_us = bench_median_us(2, 5, *iters, || {
+            black_box(simd_1t.swiglu(&g, &u)?);
+            Ok(())
+        })?;
+        let s4_us = bench_median_us(2, 5, *iters, || {
+            black_box(simd_4t.swiglu(&g, &u)?);
+            Ok(())
+        })?;
+        let elems = g.as_slice().len() as f64;
+        rows.push(ElemBenchRow {
+            op: "swiglu".into(),
+            shape: (*label).into(),
+            dtype: "F32".into(),
+            scalar_1t_us: sc_us,
+            simd_1t_us: s1_us,
+            simd_4t_us: s4_us,
+            speedup_1t_vs_scalar: sc_us / s1_us.max(1e-9),
+            speedup_4t_vs_scalar: sc_us / s4_us.max(1e-9),
+            simd_1t_melem_per_s: elems / s1_us.max(1e-9),
+            simd_4t_melem_per_s: elems / s4_us.max(1e-9),
+            max_abs_err_vs_scalar: ma,
+            max_rel_err_vs_scalar: mr,
+            bit_exact_4t_vs_1t: bit_eq,
+        });
+    }
+
+    // 4. Split-half RoPE benchmarks (after table warm-up).
+    let rope_cases: &[(&str, Vec<usize>, usize, usize)] = &[
+        ("1x9x64 (pos=64)", vec![1, 9, 64], 64, 400),
+        ("34x9x64 (pos=0)", vec![34, 9, 64], 0, 80),
+        ("128x9x64 (pos=0)", vec![128, 9, 64], 0, 30),
+        ("34x32x64 (pos=0)", vec![34, 32, 64], 0, 30),
+    ];
+    for (label, shape, start_pos, iters) in rope_cases {
+        let x = make_input(shape, 1.5);
+        let ys = scalar_ref.rope_split_half(&x, 100_000.0, *start_pos)?;
+        let y1 = simd_1t.rope_split_half(&x, 100_000.0, *start_pos)?;
+        let y4 = simd_4t.rope_split_half(&x, 100_000.0, *start_pos)?;
+        let (ma, mr) = diff_stats(y1.as_slice(), ys.as_slice());
+        let bit_eq = y4
+            .as_slice()
+            .iter()
+            .zip(y1.as_slice().iter())
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+
+        let sc_us = bench_median_us(2, 5, *iters, || {
+            black_box(scalar_ref.rope_split_half(&x, 100_000.0, *start_pos)?);
+            Ok(())
+        })?;
+        let s1_us = bench_median_us(2, 5, *iters, || {
+            black_box(simd_1t.rope_split_half(&x, 100_000.0, *start_pos)?);
+            Ok(())
+        })?;
+        let s4_us = bench_median_us(2, 5, *iters, || {
+            black_box(simd_4t.rope_split_half(&x, 100_000.0, *start_pos)?);
+            Ok(())
+        })?;
+        let elems = x.as_slice().len() as f64;
+        rows.push(ElemBenchRow {
+            op: "rope_split_half".into(),
+            shape: (*label).into(),
+            dtype: "F32".into(),
+            scalar_1t_us: sc_us,
+            simd_1t_us: s1_us,
+            simd_4t_us: s4_us,
+            speedup_1t_vs_scalar: sc_us / s1_us.max(1e-9),
+            speedup_4t_vs_scalar: sc_us / s4_us.max(1e-9),
+            simd_1t_melem_per_s: elems / s1_us.max(1e-9),
+            simd_4t_melem_per_s: elems / s4_us.max(1e-9),
+            max_abs_err_vs_scalar: ma,
+            max_rel_err_vs_scalar: mr,
+            bit_exact_4t_vs_1t: bit_eq,
+        });
+    }
+
+    // 5. Residual Add benchmarks.
+    for (label, shape, iters) in [
+        ("1x576", vec![1, 576], 600),
+        ("34x576", vec![34, 576], 150),
+        ("34x2048", vec![34, 2048], 60),
+    ] {
+        let a = make_input(&shape, 1.0);
+        let b = make_input(&shape, 1.0);
+        let ys = scalar_ref.add(&a, &b)?;
+        let y1 = simd_1t.add(&a, &b)?;
+        let y4 = simd_4t.add(&a, &b)?;
+        let (ma, mr) = diff_stats(y1.as_slice(), ys.as_slice());
+        let bit_eq = y4
+            .as_slice()
+            .iter()
+            .zip(y1.as_slice().iter())
+            .all(|(x, y)| x.to_bits() == y.to_bits());
+
+        let sc_us = bench_median_us(2, 5, iters, || {
+            black_box(scalar_ref.add(&a, &b)?);
+            Ok(())
+        })?;
+        let s1_us = bench_median_us(2, 5, iters, || {
+            black_box(simd_1t.add(&a, &b)?);
+            Ok(())
+        })?;
+        let s4_us = bench_median_us(2, 5, iters, || {
+            black_box(simd_4t.add(&a, &b)?);
+            Ok(())
+        })?;
+        let elems = a.as_slice().len() as f64;
+        rows.push(ElemBenchRow {
+            op: "residual_add".into(),
+            shape: label.into(),
+            dtype: "F32".into(),
+            scalar_1t_us: sc_us,
+            simd_1t_us: s1_us,
+            simd_4t_us: s4_us,
+            speedup_1t_vs_scalar: sc_us / s1_us.max(1e-9),
+            speedup_4t_vs_scalar: sc_us / s4_us.max(1e-9),
+            simd_1t_melem_per_s: elems / s1_us.max(1e-9),
+            simd_4t_melem_per_s: elems / s4_us.max(1e-9),
+            max_abs_err_vs_scalar: ma,
+            max_rel_err_vs_scalar: mr,
+            bit_exact_4t_vs_1t: bit_eq,
+        });
+    }
+
+    let report = ElementwiseBenchReport {
+        active_tier: krep.active_tier.as_str().into(),
+        rms_norm_kernels: krep
+            .rms_norm_kernels
+            .iter()
+            .map(|(d, k)| (d.as_str().into(), (*k).into()))
+            .collect(),
+        swiglu_kernel: krep.swiglu_kernel.into(),
+        rope_kernel: krep.rope_kernel.into(),
+        add_kernel: krep.add_kernel.into(),
+        rope_table_bytes_after_bench: simd_4t.rope_table_bytes(),
+        silu_accuracy,
+        rows,
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "=== Elementwise Microbenchmarks (tier={}) ===",
+            report.active_tier
+        );
+        println!(
+            "SiLU accuracy (N={}): max_abs={:.3e} max_rel={:.3e} max_ulp={}",
+            report.silu_accuracy.total_samples,
+            report.silu_accuracy.max_abs_err,
+            report.silu_accuracy.max_rel_err_nonzero,
+            report.silu_accuracy.max_ulp_err_nonzero
+        );
+        for r in &report.rows {
+            println!(
+                "{:<16} {:<18} {:<4} sc={:>7.2}us s1={:>7.2}us ({:.2}x) s4={:>7.2}us ({:.2}x) max_abs={:.2e}",
+                r.op, r.shape, r.dtype, r.scalar_1t_us, r.simd_1t_us, r.speedup_1t_vs_scalar,
+                r.simd_4t_us, r.speedup_4t_vs_scalar, r.max_abs_err_vs_scalar
+            );
+        }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// Subcommand 6: Runtime 5D Attention & Tiled Online Softmax A/B Microbenchmarks
+// ============================================================================
+
+#[derive(Serialize)]
+struct AttentionBenchRow {
+    phase: String,
+    geometry: String,
+    context_tokens: usize,
+    variant: String,
+    kv_layout: String,
+    algorithm: String,
+    tile_size: usize,
+    threads: usize,
+    us_per_call: f64,
+    speedup_vs_5c_baseline: f64,
+    peak_attention_scratch_bytes: u64,
+    qk_dot_us: f64,
+    softmax_us: f64,
+    pv_accum_us: f64,
+    kv_append_us: f64,
+    max_abs_err_vs_scalar: f64,
+    max_rel_err_vs_scalar: f64,
+}
+
+#[derive(Serialize)]
+struct AttentionBenchReport {
+    active_tier: String,
+    rows: Vec<AttentionBenchRow>,
+}
+
+fn run_bench_attention(json: bool, dhir: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rows = Vec::new();
+    let variants: &[(&str, CpuKvCacheLayout, CpuAttentionAlgorithm, usize, usize)] = &[
+        (
+            "5c_scalar_4t",
+            CpuKvCacheLayout::TokenMajor,
+            CpuAttentionAlgorithm::ScalarBaseline,
+            64,
+            4,
+        ),
+        (
+            "token_simd_4t",
+            CpuKvCacheLayout::TokenMajor,
+            CpuAttentionAlgorithm::SimdStandard,
+            64,
+            4,
+        ),
+        (
+            "head_simd_1t",
+            CpuKvCacheLayout::HeadMajor,
+            CpuAttentionAlgorithm::SimdStandard,
+            64,
+            1,
+        ),
+        (
+            "head_simd_4t",
+            CpuKvCacheLayout::HeadMajor,
+            CpuAttentionAlgorithm::SimdStandard,
+            64,
+            4,
+        ),
+        (
+            "head_tiled16_4t",
+            CpuKvCacheLayout::HeadMajor,
+            CpuAttentionAlgorithm::SimdTiled,
+            16,
+            4,
+        ),
+        (
+            "head_tiled32_4t",
+            CpuKvCacheLayout::HeadMajor,
+            CpuAttentionAlgorithm::SimdTiled,
+            32,
+            4,
+        ),
+        (
+            "head_tiled64_1t",
+            CpuKvCacheLayout::HeadMajor,
+            CpuAttentionAlgorithm::SimdTiled,
+            64,
+            1,
+        ),
+        (
+            "head_tiled64_4t",
+            CpuKvCacheLayout::HeadMajor,
+            CpuAttentionAlgorithm::SimdTiled,
+            64,
+            4,
+        ),
+        (
+            "head_tiled128_4t",
+            CpuKvCacheLayout::HeadMajor,
+            CpuAttentionAlgorithm::SimdTiled,
+            128,
+            4,
+        ),
+    ];
+
+    let active_tier = CpuBackend::with_threads(4)?
+        .active_tier()
+        .as_str()
+        .to_string();
+
+    // Test SmolLM2-135M GQA (9Q/3KV d=64) across ctx = 32..=2048 (prefill) and 32..=4096 (decode),
+    // plus SmolLM2-1.7B MHA (32Q/32KV d=64) at ctx = 128, 512.
+    let smollm_prefill: &[(&str, usize, usize, usize, usize)] = &[
+        ("9Q/3KV d=64", 9, 3, 64, 32),
+        ("9Q/3KV d=64", 9, 3, 64, 128),
+        ("9Q/3KV d=64", 9, 3, 64, 256),
+        ("9Q/3KV d=64", 9, 3, 64, 512),
+        ("9Q/3KV d=64", 9, 3, 64, 1024),
+        ("9Q/3KV d=64", 9, 3, 64, 2048),
+        ("32Q/32KV d=64", 32, 32, 64, 128),
+        ("32Q/32KV d=64", 32, 32, 64, 512),
+    ];
+
+    let dhir_prefill = [
+        ("Dhir-2B 16Q/8KV d=128", 16, 8, 128, 128),
+        ("Dhir-2B 16Q/8KV d=128", 16, 8, 128, 512),
+        ("Dhir-5B 20Q/5KV d=128", 20, 5, 128, 128),
+        ("Dhir-5B 20Q/5KV d=128", 20, 5, 128, 512),
+    ];
+    let prefill_cases = if dhir { &dhir_prefill } else { smollm_prefill };
+    for &(geom, qh, kvh, hd, seq) in prefill_cases {
+        let scale = (hd as f32).powf(-0.5);
+        let q = CpuTensor::from_vec(
+            vec![seq, qh, hd],
+            (0..seq * qh * hd)
+                .map(|i| ((i % 41) as f32 - 20.0) * 0.05)
+                .collect(),
+        )?;
+        let k = CpuTensor::from_vec(
+            vec![seq, kvh, hd],
+            (0..seq * kvh * hd)
+                .map(|i| ((i % 37) as f32 - 18.0) * 0.05)
+                .collect(),
+        )?;
+        let v = CpuTensor::from_vec(
+            vec![seq, kvh, hd],
+            (0..seq * kvh * hd)
+                .map(|i| ((i % 43) as f32 - 21.0) * 0.05)
+                .collect(),
+        )?;
+        let spec = KvCacheSpec::f32(1, kvh, hd, seq + 8);
+        let cfg = KvCacheConfig::default().with_initial_capacity(seq + 8);
+
+        let mut ref_out: Option<Vec<f32>> = None;
+        let mut base_us = 1.0f64;
+
+        for &(vname, layout, algo, tile, thr) in variants {
+            let b_fast = CpuBackend::try_with_config(
+                CpuBackendConfig::default()
+                    .with_mode(CpuExecutionMode::Optimized)
+                    .with_threads(thr)
+                    .with_kv_cache_layout(layout)
+                    .with_attention_algorithm(algo)
+                    .with_attention_tile_size(tile),
+            )?;
+            let mut cache = b_fast.create_kv_cache(spec, cfg)?;
+            let out = b_fast.cached_causal_gqa(&mut cache, 0, &q, &k, &v, 0, scale)?;
+            let (ma, mr) = if let Some(ref r) = ref_out {
+                diff_stats(out.as_slice(), r)
+            } else {
+                ref_out = Some(out.as_slice().to_vec());
+                (0.0, 0.0)
+            };
+
+            let inner = if seq >= 1024 {
+                1
+            } else if seq >= 256 {
+                2
+            } else {
+                5
+            };
+            let reps = if seq >= 1024 { 3 } else { 5 };
+            let us = bench_median_us(1, reps, inner, || {
+                cache.reset();
+                black_box(b_fast.cached_causal_gqa(&mut cache, 0, &q, &k, &v, 0, scale)?);
+                Ok(())
+            })?;
+            if vname == "5c_scalar_4t" {
+                base_us = us;
+            }
+            let scratch_b = b_fast.kernel_report().peak_attention_scratch_bytes;
+
+            // Capture sub-stage breakdown with profiler enabled.
+            let prof = Arc::new(CpuProfiler::new(ProfilingMode::Operator));
+            let b_prof = CpuBackend::try_with_profiler(
+                CpuBackendConfig::default()
+                    .with_mode(CpuExecutionMode::Optimized)
+                    .with_threads(thr)
+                    .with_kv_cache_layout(layout)
+                    .with_attention_algorithm(algo)
+                    .with_attention_tile_size(tile),
+                prof.clone(),
+            )?;
+            let mut c_prof = b_prof.create_kv_cache(spec, cfg)?;
+            prof.reset();
+            let _ = b_prof.cached_causal_gqa(&mut c_prof, 0, &q, &k, &v, 0, scale)?;
+            let snap = prof.snapshot();
+
+            rows.push(AttentionBenchRow {
+                phase: "prefill".into(),
+                geometry: geom.into(),
+                context_tokens: seq,
+                variant: vname.into(),
+                kv_layout: layout.as_str().into(),
+                algorithm: algo.as_str().into(),
+                tile_size: tile,
+                threads: thr,
+                us_per_call: us,
+                speedup_vs_5c_baseline: base_us / us.max(1e-9),
+                peak_attention_scratch_bytes: scratch_b,
+                qk_dot_us: snap.op(ProfileOp::AttentionQkScores).inclusive_ns as f64 / 1e3,
+                softmax_us: snap.op(ProfileOp::AttentionSoftmax).inclusive_ns as f64 / 1e3,
+                pv_accum_us: snap.op(ProfileOp::AttentionPvAccum).inclusive_ns as f64 / 1e3,
+                kv_append_us: snap.op(ProfileOp::KvCacheAppend).inclusive_ns as f64 / 1e3,
+                max_abs_err_vs_scalar: ma,
+                max_rel_err_vs_scalar: mr,
+            });
+        }
+    }
+
+    let smollm_decode: &[(&str, usize, usize, usize, usize)] = &[
+        ("9Q/3KV d=64", 9, 3, 64, 32),
+        ("9Q/3KV d=64", 9, 3, 64, 128),
+        ("9Q/3KV d=64", 9, 3, 64, 256),
+        ("9Q/3KV d=64", 9, 3, 64, 512),
+        ("9Q/3KV d=64", 9, 3, 64, 1024),
+        ("9Q/3KV d=64", 9, 3, 64, 2048),
+        ("9Q/3KV d=64", 9, 3, 64, 4096),
+        ("32Q/32KV d=64", 32, 32, 64, 128),
+        ("32Q/32KV d=64", 32, 32, 64, 512),
+        ("32Q/32KV d=64", 32, 32, 64, 1024),
+    ];
+
+    let dhir_decode = [
+        ("Dhir-2B 16Q/8KV d=128", 16, 8, 128, 128),
+        ("Dhir-2B 16Q/8KV d=128", 16, 8, 128, 512),
+        ("Dhir-2B 16Q/8KV d=128", 16, 8, 128, 1024),
+        ("Dhir-2B 16Q/8KV d=128", 16, 8, 128, 2048),
+        ("Dhir-5B 20Q/5KV d=128", 20, 5, 128, 128),
+        ("Dhir-5B 20Q/5KV d=128", 20, 5, 128, 512),
+        ("Dhir-5B 20Q/5KV d=128", 20, 5, 128, 1024),
+        ("Dhir-5B 20Q/5KV d=128", 20, 5, 128, 2048),
+    ];
+    let decode_cases = if dhir { &dhir_decode } else { smollm_decode };
+    for &(geom, qh, kvh, hd, ctx) in decode_cases {
+        let scale = (hd as f32).powf(-0.5);
+        let q_pre = CpuTensor::from_vec(vec![ctx, qh, hd], vec![0.05; ctx * qh * hd])?;
+        let k_pre = CpuTensor::from_vec(
+            vec![ctx, kvh, hd],
+            (0..ctx * kvh * hd)
+                .map(|i| ((i % 37) as f32 - 18.0) * 0.05)
+                .collect(),
+        )?;
+        let v_pre = CpuTensor::from_vec(
+            vec![ctx, kvh, hd],
+            (0..ctx * kvh * hd)
+                .map(|i| ((i % 43) as f32 - 21.0) * 0.05)
+                .collect(),
+        )?;
+        let q1 = CpuTensor::from_vec(
+            vec![1, qh, hd],
+            (0..qh * hd)
+                .map(|i| ((i % 29) as f32 - 14.0) * 0.05)
+                .collect(),
+        )?;
+        let k1 = CpuTensor::from_vec(
+            vec![1, kvh, hd],
+            (0..kvh * hd)
+                .map(|i| ((i % 31) as f32 - 15.0) * 0.05)
+                .collect(),
+        )?;
+        let v1 = CpuTensor::from_vec(
+            vec![1, kvh, hd],
+            (0..kvh * hd)
+                .map(|i| ((i % 23) as f32 - 11.0) * 0.05)
+                .collect(),
+        )?;
+        let spec = KvCacheSpec::f32(1, kvh, hd, ctx + 8);
+        let cfg = KvCacheConfig::default().with_initial_capacity(ctx + 8);
+
+        let mut ref_out: Option<Vec<f32>> = None;
+        let mut base_us = 1.0f64;
+
+        for &(vname, layout, algo, tile, thr) in variants {
+            let b_fast = CpuBackend::try_with_config(
+                CpuBackendConfig::default()
+                    .with_mode(CpuExecutionMode::Optimized)
+                    .with_threads(thr)
+                    .with_kv_cache_layout(layout)
+                    .with_attention_algorithm(algo)
+                    .with_attention_tile_size(tile),
+            )?;
+            let mut cache = b_fast.create_kv_cache(spec, cfg)?;
+            let _ = b_fast.cached_causal_gqa(&mut cache, 0, &q_pre, &k_pre, &v_pre, 0, scale)?;
+            b_fast.commit_kv_cache(&mut cache, ctx)?;
+
+            let out = b_fast.cached_causal_gqa(&mut cache, 0, &q1, &k1, &v1, ctx, scale)?;
+            b_fast.rollback_kv_cache(&mut cache);
+            let (ma, mr) = if let Some(ref r) = ref_out {
+                diff_stats(out.as_slice(), r)
+            } else {
+                ref_out = Some(out.as_slice().to_vec());
+                (0.0, 0.0)
+            };
+
+            let inner = if ctx >= 2048 {
+                10
+            } else if ctx >= 512 {
+                25
+            } else {
+                60
+            };
+            let us = bench_median_us(2, 5, inner, || {
+                black_box(b_fast.cached_causal_gqa(&mut cache, 0, &q1, &k1, &v1, ctx, scale)?);
+                b_fast.rollback_kv_cache(&mut cache);
+                Ok(())
+            })?;
+            if vname == "5c_scalar_4t" {
+                base_us = us;
+            }
+            let scratch_b = b_fast.kernel_report().peak_attention_scratch_bytes;
+
+            let prof = Arc::new(CpuProfiler::new(ProfilingMode::Operator));
+            let b_prof = CpuBackend::try_with_profiler(
+                CpuBackendConfig::default()
+                    .with_mode(CpuExecutionMode::Optimized)
+                    .with_threads(thr)
+                    .with_kv_cache_layout(layout)
+                    .with_attention_algorithm(algo)
+                    .with_attention_tile_size(tile),
+                prof.clone(),
+            )?;
+            let mut c_prof = b_prof.create_kv_cache(spec, cfg)?;
+            let _ = b_prof.cached_causal_gqa(&mut c_prof, 0, &q_pre, &k_pre, &v_pre, 0, scale)?;
+            b_prof.commit_kv_cache(&mut c_prof, ctx)?;
+            prof.reset();
+            let _ = b_prof.cached_causal_gqa(&mut c_prof, 0, &q1, &k1, &v1, ctx, scale)?;
+            let snap = prof.snapshot();
+
+            rows.push(AttentionBenchRow {
+                phase: "decode".into(),
+                geometry: geom.into(),
+                context_tokens: ctx,
+                variant: vname.into(),
+                kv_layout: layout.as_str().into(),
+                algorithm: algo.as_str().into(),
+                tile_size: tile,
+                threads: thr,
+                us_per_call: us,
+                speedup_vs_5c_baseline: base_us / us.max(1e-9),
+                peak_attention_scratch_bytes: scratch_b,
+                qk_dot_us: snap.op(ProfileOp::AttentionQkScores).inclusive_ns as f64 / 1e3,
+                softmax_us: snap.op(ProfileOp::AttentionSoftmax).inclusive_ns as f64 / 1e3,
+                pv_accum_us: snap.op(ProfileOp::AttentionPvAccum).inclusive_ns as f64 / 1e3,
+                kv_append_us: snap.op(ProfileOp::KvCacheAppend).inclusive_ns as f64 / 1e3,
+                max_abs_err_vs_scalar: ma,
+                max_rel_err_vs_scalar: mr,
+            });
+        }
+    }
+
+    let report = AttentionBenchReport { active_tier, rows };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "=== Attention Microbenchmarks (tier={}) ===",
+            report.active_tier
+        );
+        for r in &report.rows {
+            println!(
+                "{:<7} {:<13} ctx={:>4} {:<16} {:>9.2}us ({:.2}x) scratch={:>7}B max_abs={:.2e}",
+                r.phase,
+                r.geometry,
+                r.context_tokens,
+                r.variant,
+                r.us_per_call,
+                r.speedup_vs_5c_baseline,
+                r.peak_attention_scratch_bytes,
+                r.max_abs_err_vs_scalar
+            );
+        }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// Subcommand 7: KV Cache Append & Capacity Growth Microbenchmark
+// ============================================================================
+
+#[derive(Serialize)]
+struct KvGrowthEvent {
+    at_token: usize,
+    old_capacity: usize,
+    new_capacity: usize,
+    growth_us: f64,
+    copied_bytes: u64,
+    logical_allocated_bytes: u64,
+    actual_vec_capacity_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct KvLayoutBenchSummary {
+    geometry: String,
+    layers: usize,
+    kv_heads: usize,
+    head_dim: usize,
+    layout: String,
+    target_tokens: usize,
+    total_append_and_growth_ms: f64,
+    steady_state_append_ns_per_token_layer: f64,
+    growth_count: u64,
+    total_growth_time_ms: f64,
+    total_growth_copied_bytes: u64,
+    final_logical_allocated_bytes: u64,
+    final_key_allocated_bytes: u64,
+    final_value_allocated_bytes: u64,
+    final_physical_padding_bytes: u64,
+    final_actual_vec_capacity_bytes: u64,
+    growth_events: Vec<KvGrowthEvent>,
+}
+
+#[derive(Serialize)]
+struct KvCacheBenchReport {
+    summaries: Vec<KvLayoutBenchSummary>,
+}
+
+fn run_bench_kvcache(json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut summaries = Vec::new();
+    let geometries: &[(&str, usize, usize, usize, usize)] = &[
+        ("SmolLM2-135M (30L, 3KV, d=64)", 30, 3, 64, 4096),
+        ("SmolLM2-1.7B (24L, 32KV, d=64)", 24, 32, 64, 2048),
+    ];
+
+    for &(geom, layers, kv_heads, head_dim, target_tokens) in geometries {
+        let kv_width = kv_heads * head_dim;
+        let k_tok = vec![0.125f32; kv_width];
+        let v_tok = vec![-0.25f32; kv_width];
+        let spec = KvCacheSpec::f32(layers, kv_heads, head_dim, target_tokens);
+        let cfg = KvCacheConfig::default()
+            .with_initial_capacity(64)
+            .with_growth_chunk(64);
+
+        for layout in [CpuKvCacheLayout::TokenMajor, CpuKvCacheLayout::HeadMajor] {
+            let backend = CpuBackend::try_with_config(
+                CpuBackendConfig::default()
+                    .with_mode(CpuExecutionMode::Optimized)
+                    .with_threads(1)
+                    .with_kv_cache_layout(layout),
+            )?;
+            let mut cache = backend.create_kv_cache(spec, cfg)?;
+            let mut events = Vec::new();
+            let mut steady_append_ns = 0u64;
+            let mut steady_append_ops = 0u64;
+
+            let t_all = Instant::now();
+            for pos in 0..target_tokens {
+                let old_cap = cache.capacity_tokens();
+                let (grew, copied, g_ns, app_ns) =
+                    cache.benchmark_append_token_all_layers(&k_tok, &v_tok)?;
+                if grew {
+                    let d = cache.memory_details();
+                    events.push(KvGrowthEvent {
+                        at_token: pos,
+                        old_capacity: old_cap,
+                        new_capacity: cache.capacity_tokens(),
+                        growth_us: g_ns as f64 / 1e3,
+                        copied_bytes: copied,
+                        logical_allocated_bytes: d.total_logical_allocated_bytes,
+                        actual_vec_capacity_bytes: d.actual_vec_capacity_bytes,
+                    });
+                }
+                if pos >= 64 {
+                    steady_append_ns += app_ns;
+                    steady_append_ops += layers as u64;
+                }
+            }
+            let total_ms = t_all.elapsed().as_secs_f64() * 1e3;
+            let det = cache.memory_details();
+            summaries.push(KvLayoutBenchSummary {
+                geometry: geom.into(),
+                layers,
+                kv_heads,
+                head_dim,
+                layout: layout.as_str().into(),
+                target_tokens,
+                total_append_and_growth_ms: total_ms,
+                steady_state_append_ns_per_token_layer: (steady_append_ns as f64)
+                    / (steady_append_ops.max(1) as f64),
+                growth_count: det.growth_count,
+                total_growth_time_ms: det.growth_time_ns as f64 / 1e6,
+                total_growth_copied_bytes: det.growth_copied_bytes,
+                final_logical_allocated_bytes: det.total_logical_allocated_bytes,
+                final_key_allocated_bytes: det.key_allocated_bytes,
+                final_value_allocated_bytes: det.value_allocated_bytes,
+                final_physical_padding_bytes: det.physical_padding_bytes,
+                final_actual_vec_capacity_bytes: det.actual_vec_capacity_bytes,
+                growth_events: events,
+            });
+        }
+    }
+
+    let report = KvCacheBenchReport { summaries };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("=== KV Cache Append & Growth Microbenchmarks ===");
+        for s in &report.summaries {
+            println!(
+                "{:<30} {:<11} total={:.2}ms growth={:.2}ms ({}x, {:.2}MiB copied) steady={:.1}ns/tok/L",
+                s.geometry, s.layout, s.total_append_and_growth_ms, s.total_growth_time_ms,
+                s.growth_count, s.total_growth_copied_bytes as f64 / 1048576.0,
+                s.steady_state_append_ns_per_token_layer
+            );
+        }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// Subcommand 8: Grouped Independent Linear Projections Microbenchmark
+// ============================================================================
+
+#[derive(Serialize)]
+struct GroupedBenchRow {
+    group: String,
+    m: usize,
+    k: usize,
+    n_dims: Vec<usize>,
+    encoding: String,
+    threads: usize,
+    independent_us: f64,
+    grouped_us: f64,
+    speedup: f64,
+    independent_dispatches_per_call: u64,
+    grouped_dispatches_per_call: u64,
+    independent_sync_us: f64,
+    grouped_sync_us: f64,
+    bit_exact: bool,
+}
+
+#[derive(Serialize)]
+struct GroupedBenchReport {
+    active_tier: String,
+    rows: Vec<GroupedBenchRow>,
+}
+
+fn run_bench_grouped(json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rows = Vec::new();
+    let active_tier = CpuBackend::with_threads(4)?
+        .active_tier()
+        .as_str()
+        .to_string();
+
+    enum EncSpec {
+        Dense(DType),
+        Block(BlockEncoding),
+    }
+    impl EncSpec {
+        fn name(&self) -> &'static str {
+            match self {
+                Self::Dense(d) => d.as_str(),
+                Self::Block(b) => b.name(),
+            }
+        }
+    }
+
+    // Representative SmolLM2-135M (K=576 -> QKV 576/192/192, Gate/Up 1536/1536)
+    // and SmolLM2-1.7B (K=2048 -> QKV 2048/2048/2048, Gate/Up 8192/8192; GQA 2048/512/512).
+    // Note: Q4_K / Q6_K require K % 256 == 0, so use K=512 (or K=2048) for K-quants!
+    let specs: &[(&str, usize, &[usize], EncSpec)] = &[
+        (
+            "135M_QKV",
+            576,
+            &[576, 192, 192],
+            EncSpec::Dense(DType::F16),
+        ),
+        (
+            "135M_QKV",
+            576,
+            &[576, 192, 192],
+            EncSpec::Block(BlockEncoding::Q8_0),
+        ),
+        (
+            "135M_GateUp",
+            576,
+            &[1536, 1536],
+            EncSpec::Dense(DType::F16),
+        ),
+        (
+            "135M_GateUp",
+            576,
+            &[1536, 1536],
+            EncSpec::Block(BlockEncoding::Q8_0),
+        ),
+        (
+            "512_QKV",
+            512,
+            &[512, 256, 256],
+            EncSpec::Block(BlockEncoding::Q4_K),
+        ),
+        (
+            "512_GateUp",
+            512,
+            &[1536, 1536],
+            EncSpec::Block(BlockEncoding::Q4_K),
+        ),
+        (
+            "512_GateUp",
+            512,
+            &[1536, 1536],
+            EncSpec::Block(BlockEncoding::Q6_K),
+        ),
+        (
+            "1.7B_QKV",
+            2048,
+            &[2048, 2048, 2048],
+            EncSpec::Block(BlockEncoding::Q4_K),
+        ),
+        (
+            "1.7B_GateUp",
+            2048,
+            &[8192, 8192],
+            EncSpec::Block(BlockEncoding::Q4_K),
+        ),
+    ];
+
+    for (gname, k, n_dims, enc) in specs {
+        for m in [1usize, 34] {
+            let x = CpuTensor::from_vec(
+                vec![m, *k],
+                (0..m * *k)
+                    .map(|i| ((i % 29) as f32 - 14.0) * 0.05)
+                    .collect(),
+            )?;
+            for thr in [1usize, 4] {
+                let b_ind = CpuBackend::try_with_config(
+                    CpuBackendConfig::default()
+                        .with_mode(CpuExecutionMode::Optimized)
+                        .with_threads(thr)
+                        .with_grouped_projections(false),
+                )?;
+                let b_grp = CpuBackend::try_with_config(
+                    CpuBackendConfig::default()
+                        .with_mode(CpuExecutionMode::Optimized)
+                        .with_threads(thr)
+                        .with_grouped_projections(true),
+                )?;
+                let mut w_ind = Vec::with_capacity(n_dims.len());
+                let mut w_grp = Vec::with_capacity(n_dims.len());
+                for &n in *n_dims {
+                    match enc {
+                        EncSpec::Dense(dt) => {
+                            let raw = make_dense(*dt, n * *k);
+                            w_ind.push(b_ind.upload_dense_weight(*dt, vec![n, *k], raw.clone())?);
+                            w_grp.push(b_grp.upload_dense_weight(*dt, vec![n, *k], raw)?);
+                        }
+                        EncSpec::Block(be) => {
+                            let raw = make_packed(*be, (n * *k) / be.block_elements());
+                            w_ind.push(b_ind.upload_quantized_weight(
+                                *be,
+                                vec![n, *k],
+                                raw.clone(),
+                            )?);
+                            w_grp.push(b_grp.upload_quantized_weight(*be, vec![n, *k], raw)?);
+                        }
+                    }
+                }
+                let p_ind: Vec<_> = w_ind
+                    .iter()
+                    .map(|w| LinearProjection::new(w, None))
+                    .collect();
+                let p_grp: Vec<_> = w_grp
+                    .iter()
+                    .map(|w| LinearProjection::new(w, None))
+                    .collect();
+
+                let out_ind = b_ind.linear_grouped(&x, &p_ind)?;
+                let out_grp = b_grp.linear_grouped(&x, &p_grp)?;
+                let bit_exact = out_ind.iter().zip(out_grp.iter()).all(|(a, b)| {
+                    a.as_slice()
+                        .iter()
+                        .zip(b.as_slice().iter())
+                        .all(|(x, y)| x.to_bits() == y.to_bits())
+                });
+
+                let inner = if *k >= 2048 && m >= 34 {
+                    2
+                } else if *k >= 2048 || m >= 34 {
+                    6
+                } else {
+                    30
+                };
+                let d_ind_0 = b_ind.thread_pool_stats().parallel_dispatches;
+                let _ = b_ind.linear_grouped(&x, &p_ind)?;
+                let ind_disp = b_ind.thread_pool_stats().parallel_dispatches - d_ind_0;
+
+                let d_grp_0 = b_grp.thread_pool_stats().parallel_dispatches;
+                let _ = b_grp.linear_grouped(&x, &p_grp)?;
+                let grp_disp = b_grp.thread_pool_stats().parallel_dispatches - d_grp_0;
+
+                let ind_us = bench_median_us(2, 5, inner, || {
+                    black_box(b_ind.linear_grouped(&x, &p_ind)?);
+                    Ok(())
+                })?;
+                let grp_us = bench_median_us(2, 5, inner, || {
+                    black_box(b_grp.linear_grouped(&x, &p_grp)?);
+                    Ok(())
+                })?;
+
+                // Measure sync time via operator profiler.
+                let p1 = Arc::new(CpuProfiler::new(ProfilingMode::Operator));
+                let p2 = Arc::new(CpuProfiler::new(ProfilingMode::Operator));
+                let bp_ind = CpuBackend::try_with_profiler(
+                    CpuBackendConfig::default()
+                        .with_mode(CpuExecutionMode::Optimized)
+                        .with_threads(thr)
+                        .with_grouped_projections(false),
+                    p1.clone(),
+                )?;
+                let bp_grp = CpuBackend::try_with_profiler(
+                    CpuBackendConfig::default()
+                        .with_mode(CpuExecutionMode::Optimized)
+                        .with_threads(thr)
+                        .with_grouped_projections(true),
+                    p2.clone(),
+                )?;
+                let sync_iters = inner.max(4);
+                p1.reset();
+                for _ in 0..sync_iters {
+                    black_box(bp_ind.linear_grouped(&x, &p_ind)?);
+                }
+                let ind_sync_us = p1.snapshot().op(ProfileOp::ThreadPoolSync).inclusive_ns as f64
+                    / (sync_iters as f64 * 1e3);
+                p2.reset();
+                for _ in 0..sync_iters {
+                    black_box(bp_grp.linear_grouped(&x, &p_grp)?);
+                }
+                let grp_sync_us = p2.snapshot().op(ProfileOp::ThreadPoolSync).inclusive_ns as f64
+                    / (sync_iters as f64 * 1e3);
+
+                rows.push(GroupedBenchRow {
+                    group: (*gname).into(),
+                    m,
+                    k: *k,
+                    n_dims: n_dims.to_vec(),
+                    encoding: enc.name().into(),
+                    threads: thr,
+                    independent_us: ind_us,
+                    grouped_us: grp_us,
+                    speedup: ind_us / grp_us.max(1e-9),
+                    independent_dispatches_per_call: ind_disp,
+                    grouped_dispatches_per_call: grp_disp,
+                    independent_sync_us: ind_sync_us,
+                    grouped_sync_us: grp_sync_us,
+                    bit_exact,
+                });
+            }
+        }
+    }
+
+    let report = GroupedBenchReport { active_tier, rows };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "=== Grouped Projection Microbenchmarks (tier={}) ===",
+            report.active_tier
+        );
+        for r in &report.rows {
+            println!(
+                "{:<12} M={:>2} {:<4} {:>1}T ind={:>8.1}us (d={}) grp={:>8.1}us (d={}) {:.2}x exact={}",
+                r.group, r.m, r.encoding, r.threads, r.independent_us,
+                r.independent_dispatches_per_call, r.grouped_us,
+                r.grouped_dispatches_per_call, r.speedup, r.bit_exact
+            );
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct StabilityRequestRow {
+    request_index: usize,
+    prompt_len: usize,
+    gen_tokens: usize,
+    prefill_tok_per_s: f64,
+    decode_tok_per_s: f64,
+    kv_allocated_bytes: u64,
+    buffer_pool_retained_bytes: u64,
+    buffer_pool_peak_bytes: u64,
+    buffer_pool_reuse_hits: u64,
+    buffer_pool_alloc_misses: u64,
+    rope_table_bytes: u64,
+    peak_worker_scratch_bytes: u64,
+    peak_attention_scratch_bytes: u64,
+    transformed_weight_bytes: u64,
+    generated_token_ids: Vec<u32>,
+}
+
+#[derive(Serialize)]
+struct StabilityReport {
+    model_path: String,
+    unique_weight_bytes: u64,
+    shared_output_handle: bool,
+    load_s: f64,
+    prepare_s: f64,
+    requests: Vec<StabilityRequestRow>,
+    repeat_prompt_bit_exact: bool,
+    sequence_isolation_exact: bool,
+    tight_kv_budget_rejected_cleanly: bool,
+    tight_kv_budget_error: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_stability(
+    model_path: PathBuf,
+    snapshot_dir: Option<PathBuf>,
+    prompt_len: usize,
+    gen_tokens: usize,
+    requests_count: usize,
+    threads: ThreadCount,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let t_load = Instant::now();
+    let mut reader =
+        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
+    let load_s = t_load.elapsed().as_secs_f64();
+
+    let t_prep = Instant::now();
+    let tokenizer = Tokenizer::from_rif(&mut reader)?;
+    let backend = CpuBackend::try_with_config(
+        CpuBackendConfig::default()
+            .with_mode(CpuExecutionMode::Optimized)
+            .with_thread_count(threads),
+    )?;
+    let model = DecoderModel::load_from_reader(reader, backend)?;
+    let prepare_s = t_prep.elapsed().as_secs_f64();
+
+    let prompts = [
+        "Explain gravity in one simple sentence.",
+        "List three prime numbers greater than twenty.",
+        "What is the capital of India and why is it famous?",
+        "Write a short greeting in Hindi and English.",
+        "Summarize why water freezes at zero degrees Celsius.",
+    ];
+    let n_reqs = requests_count.max(3);
+    let max_ctx = (prompt_len + gen_tokens + 64).max(256);
+    let mut cache = model.create_kv_cache(
+        Some(max_ctx),
+        KvCacheConfig::default().with_initial_capacity(prompt_len + gen_tokens + 16),
+    )?;
+
+    let mut rows = Vec::with_capacity(n_reqs);
+    for idx in 0..n_reqs {
+        // First and last request share the exact same prompt to confirm zero state leakage.
+        let text = if idx == 0 || idx + 1 == n_reqs {
+            prompts[0]
+        } else {
+            prompts[idx % prompts.len()]
+        };
+        let (pids, _) = build_prompt_ids(&tokenizer, Some(text), None, prompt_len)?;
+        cache.reset();
+        let mut sampler = Sampler::new(SamplingConfig::greedy())?;
+        let mut seq = pids.clone();
+        let mut gen = Vec::with_capacity(gen_tokens);
+        let t_pre = Instant::now();
+        let mut logits = model.prefill(&pids, &mut cache)?;
+        let pre_s = t_pre.elapsed().as_secs_f64();
+        let mut next = sampler.sample(&logits, &seq)?;
+        seq.push(next);
+        gen.push(next);
+        let t_dec = Instant::now();
+        for _ in 1..gen_tokens {
+            logits = model.decode_token(next, &mut cache)?;
+            next = sampler.sample(&logits, &seq)?;
+            seq.push(next);
+            gen.push(next);
+        }
+        let dec_s = t_dec.elapsed().as_secs_f64();
+        let krep = model.backend().kernel_report();
+        let kv = cache.memory_stats();
+        rows.push(StabilityRequestRow {
+            request_index: idx,
+            prompt_len: pids.len(),
+            gen_tokens: gen.len(),
+            prefill_tok_per_s: pids.len() as f64 / pre_s.max(1e-9),
+            decode_tok_per_s: (gen_tokens.saturating_sub(1)) as f64 / dec_s.max(1e-9),
+            kv_allocated_bytes: kv.allocated_bytes,
+            buffer_pool_retained_bytes: krep.buffer_pool_retained_bytes,
+            buffer_pool_peak_bytes: krep.buffer_pool_peak_bytes,
+            buffer_pool_reuse_hits: krep.buffer_pool_reuse_hits,
+            buffer_pool_alloc_misses: krep.buffer_pool_alloc_misses,
+            rope_table_bytes: krep.rope_table_bytes,
+            peak_worker_scratch_bytes: krep.peak_worker_scratch_bytes,
+            peak_attention_scratch_bytes: krep.peak_attention_scratch_bytes,
+            transformed_weight_bytes: krep.transformed_weight_bytes,
+            generated_token_ids: gen,
+        });
+    }
+    let repeat_prompt_bit_exact =
+        rows.first().map(|r| &r.generated_token_ids) == rows.last().map(|r| &r.generated_token_ids);
+
+    // Independent SequenceId isolation check.
+    let (p_a, _) = build_prompt_ids(&tokenizer, Some(prompts[0]), None, prompt_len)?;
+    let (p_b, _) = build_prompt_ids(&tokenizer, Some(prompts[1]), None, prompt_len)?;
+    let default_budget = KvCacheConfig::default().max_memory_bytes;
+    let mut ca = model.create_kv_cache(
+        Some(64),
+        KvCacheConfig::for_sequence(SequenceId(11), default_budget),
+    )?;
+    let mut cb = model.create_kv_cache(
+        Some(64),
+        KvCacheConfig::for_sequence(SequenceId(22), default_budget),
+    )?;
+    let la0 = model.prefill(&p_a, &mut ca)?;
+    let _ = model.prefill(&p_b, &mut cb)?;
+    let mut s_iso = Sampler::new(SamplingConfig::greedy())?;
+    let t0 = s_iso.sample(&la0, &p_a)?;
+    let la1 = model.decode_token(t0, &mut ca)?;
+    let mut seq_a = p_a.clone();
+    seq_a.push(t0);
+    let t1 = s_iso.sample(&la1, &seq_a)?;
+    let sequence_isolation_exact = rows[0].generated_token_ids.len() >= 2
+        && rows[0].generated_token_ids[0] == t0
+        && rows[0].generated_token_ids[1] == t1;
+
+    // Tight KV memory budget check fails gracefully.
+    let tight_bytes = model.kv_cache_spec(Some(16))?.bytes_per_token()? * 2;
+    let tight_res = model.create_kv_cache(
+        Some(32),
+        KvCacheConfig::with_budget(tight_bytes).with_initial_capacity(2),
+    );
+    let (tight_kv_budget_rejected_cleanly, tight_kv_budget_error) = match tight_res {
+        Err(e) => (true, Some(e.to_string())),
+        Ok(mut c_t) => {
+            let err = model.prefill(&p_a, &mut c_t).err().map(|e| e.to_string());
+            (err.is_some() && c_t.seq_len() == 0, err)
+        }
+    };
+
+    let report = StabilityReport {
+        model_path: model_path.display().to_string(),
+        unique_weight_bytes: model.unique_weight_bytes(),
+        shared_output_handle: model.token_embedding().ptr_eq(model.output_weight()),
+        load_s,
+        prepare_s,
+        requests: rows,
+        repeat_prompt_bit_exact,
+        sequence_isolation_exact,
+        tight_kv_budget_rejected_cleanly,
+        tight_kv_budget_error,
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "stability requests={} repeat_exact={} iso_exact={} budget_rejected={}",
+            report.requests.len(),
+            report.repeat_prompt_bit_exact,
+            report.sequence_isolation_exact,
+            report.tight_kv_budget_rejected_cleanly
+        );
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(subcmd) = args.first().map(String::as_str) else {
-        return Err("expected subcommand: hardware | micro | e2e | overhead".into());
+        return Err(
+            "expected subcommand: hardware | micro | threading | bench-elementwise | bench-attention | bench-dhir-attention | bench-kvcache | bench-grouped | e2e | overhead | verify | stability"
+                .into(),
+        );
     };
     let mut json = false;
     let mut model_path: Option<PathBuf> = None;
     let mut snapshot_dir: Option<PathBuf> = None;
     let mut prompt_text: Option<String> = None;
+    let mut prompt_ids_override: Option<Vec<u32>> = None;
     let mut prompt_len = 32usize;
     let mut gen_tokens = 16usize;
     let mut max_context: Option<usize> = None;
@@ -2202,11 +3972,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut threads = ThreadCount::Auto;
     let mut prefill_threads: Option<usize> = None;
     let mut decode_threads: Option<usize> = None;
+    let mut kv_layout = CpuKvCacheLayout::HeadMajor;
+    let mut attn_algo = CpuAttentionAlgorithm::Auto;
+    let mut attn_tile = DEFAULT_ATTENTION_TILE_SIZE;
+    let mut grouped_proj = true;
+    let mut weight_residency = WeightResidencyPolicy::Resident;
+    let mut weight_memory_budget: Option<u64> = None;
+    let mut weight_prefetch_depth: Option<usize> = None;
+    let mut hybrid_cache_policy = HybridCachePolicy::StablePinned;
+    let mut vocab_streaming_mode: Option<VocabStreamingMode> = None;
+    let mut range_embedding: Option<bool> = None;
+    let mut io_buffer_bytes: Option<usize> = None;
+    let mut uncached = false;
     let mut profile_mode = String::from("operator");
     let mut sampling_mode = String::from("greedy");
     let mut iters = 3usize;
     let mut warmup_runs = 0usize;
     let mut reps = 1usize;
+    let mut requests_count = 6usize;
     let mut load_only = false;
 
     let mut i = 1;
@@ -2231,6 +4014,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 i += 1;
                 decode_threads = Some(args[i].parse()?);
             }
+            "--kv-layout" => {
+                i += 1;
+                kv_layout = CpuKvCacheLayout::parse_str(&args[i])
+                    .ok_or_else(|| format!("unknown --kv-layout {:?}", args[i]))?;
+            }
+            "--attn-algo" => {
+                i += 1;
+                attn_algo = CpuAttentionAlgorithm::parse_str(&args[i])
+                    .ok_or_else(|| format!("unknown --attn-algo {:?}", args[i]))?;
+            }
+            "--attn-tile" => {
+                i += 1;
+                attn_tile = args[i].parse()?;
+            }
+            "--grouped-proj" => {
+                i += 1;
+                grouped_proj = match args[i].as_str() {
+                    "on" | "true" | "1" => true,
+                    "off" | "false" | "0" => false,
+                    other => return Err(format!("unknown --grouped-proj {other:?}").into()),
+                };
+            }
+            "--weight-residency" => {
+                i += 1;
+                weight_residency = WeightResidencyPolicy::parse_str(&args[i])
+                    .ok_or_else(|| format!("unknown --weight-residency {:?}", args[i]))?;
+            }
+            "--weight-memory-budget" | "--max-weight-bytes" => {
+                i += 1;
+                weight_memory_budget = Some(args[i].parse()?);
+            }
+            "--weight-prefetch-depth" => {
+                i += 1;
+                weight_prefetch_depth = Some(args[i].parse()?);
+            }
+            "--hybrid-cache-policy" => {
+                i += 1;
+                hybrid_cache_policy = HybridCachePolicy::parse_str(&args[i])
+                    .ok_or_else(|| format!("unknown --hybrid-cache-policy {:?}", args[i]))?;
+            }
+            "--vocab-streaming" => {
+                i += 1;
+                vocab_streaming_mode = Some(match args[i].as_str() {
+                    "auto" => VocabStreamingMode::Auto,
+                    "full" => VocabStreamingMode::FullTensorOnly,
+                    "tiled" => VocabStreamingMode::ForceTiled,
+                    other => return Err(format!("unknown --vocab-streaming {other:?}").into()),
+                });
+            }
+            "--range-embedding" => {
+                i += 1;
+                range_embedding = Some(match args[i].as_str() {
+                    "on" | "true" | "1" => true,
+                    "off" | "false" | "0" => false,
+                    other => return Err(format!("unknown --range-embedding {other:?}").into()),
+                });
+            }
+            "--io-buffer-bytes" => {
+                i += 1;
+                io_buffer_bytes = Some(args[i].parse()?);
+            }
             "--model" => {
                 i += 1;
                 model_path = Some(PathBuf::from(&args[i]));
@@ -2242,6 +4086,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--prompt" => {
                 i += 1;
                 prompt_text = Some(args[i].clone());
+            }
+            "--prompt-ids" => {
+                i += 1;
+                let parsed: Vec<u32> = args[i]
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.parse::<u32>())
+                    .collect::<Result<Vec<_>, _>>()?;
+                prompt_ids_override = Some(parsed);
+            }
+            "--uncached" => uncached = true,
+            "--requests" => {
+                i += 1;
+                requests_count = args[i].parse()?;
             }
             "--prompt-len" => {
                 i += 1;
@@ -2285,22 +4143,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "hardware" => run_hardware(json),
         "micro" => run_micro(cpu_mode, threads, json),
         "threading" => run_threading(json),
-        "e2e" => run_e2e(
+        "bench-elementwise" => run_bench_elementwise(json),
+        "bench-attention" => run_bench_attention(json, false),
+        "bench-dhir-attention" => run_bench_attention(json, true),
+        "bench-kvcache" => run_bench_kvcache(json),
+        "bench-grouped" => run_bench_grouped(json),
+        "e2e" => {
+            let mut residency_cfg = match weight_residency {
+                WeightResidencyPolicy::Resident => WeightResidencyConfig::resident(),
+                WeightResidencyPolicy::Mapped => WeightResidencyConfig::mapped(),
+                WeightResidencyPolicy::Streaming => {
+                    WeightResidencyConfig::streaming(weight_memory_budget.unwrap_or(1 << 30))
+                }
+                WeightResidencyPolicy::Hybrid => {
+                    WeightResidencyConfig::hybrid(weight_memory_budget.unwrap_or(2 << 30))
+                        .with_hybrid_cache_policy(hybrid_cache_policy)
+                }
+            };
+            if let Some(budget) = weight_memory_budget {
+                residency_cfg = residency_cfg.with_budget(budget);
+            }
+            if let Some(depth) = weight_prefetch_depth {
+                residency_cfg = residency_cfg.with_prefetch_depth(depth);
+            }
+            if let Some(vs) = vocab_streaming_mode {
+                residency_cfg = residency_cfg.with_vocab_streaming_mode(vs);
+            }
+            if let Some(re) = range_embedding {
+                residency_cfg = residency_cfg.with_range_embedding_lookup(re);
+            }
+            if let Some(io_b) = io_buffer_bytes {
+                residency_cfg = residency_cfg.with_io_buffer_bytes(io_b);
+            }
+            run_e2e(
+                model_path.ok_or("missing --model")?,
+                snapshot_dir,
+                prompt_text,
+                prompt_ids_override,
+                prompt_len,
+                gen_tokens,
+                max_context,
+                cpu_mode,
+                threads,
+                prefill_threads,
+                decode_threads,
+                kv_layout,
+                attn_algo,
+                attn_tile,
+                grouped_proj,
+                residency_cfg,
+                uncached,
+                profile_mode,
+                sampling_mode,
+                warmup_runs,
+                reps,
+                load_only,
+                json,
+            )
+        }
+        "stability" => run_stability(
             model_path.ok_or("missing --model")?,
             snapshot_dir,
-            prompt_text,
             prompt_len,
             gen_tokens,
-            max_context,
-            cpu_mode,
+            requests_count,
             threads,
-            prefill_threads,
-            decode_threads,
-            profile_mode,
-            sampling_mode,
-            warmup_runs,
-            reps,
-            load_only,
             json,
         ),
         "overhead" => run_overhead(
@@ -2321,6 +4228,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             gen_tokens,
             max_context,
             threads,
+            kv_layout,
+            attn_algo,
+            attn_tile,
+            grouped_proj,
             json,
         ),
         other => Err(format!("unknown subcommand {other:?}").into()),

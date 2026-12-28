@@ -221,3 +221,83 @@ pub(crate) unsafe fn gemm_panel_single_f32_neon(
         out[(m0 + t) * n + r0] += s0;
     }
 }
+
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn add_f32_neon(a: &[f32], b: &[f32], out: &mut [f32]) {
+    let n = a.len();
+    let n4 = n & !3;
+    let a_ptr = a.as_ptr();
+    let b_ptr = b.as_ptr();
+    let o_ptr = out.as_mut_ptr();
+    let mut i = 0usize;
+    while i < n4 {
+        // SAFETY: `i + 4 <= n`.
+        unsafe {
+            vst1q_f32(
+                o_ptr.add(i),
+                vaddq_f32(vld1q_f32(a_ptr.add(i)), vld1q_f32(b_ptr.add(i))),
+            );
+        }
+        i += 4;
+    }
+    while i < n {
+        out[i] = a[i] + b[i];
+        i += 1;
+    }
+}
+
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn dot_f32_neon(a: &[f32], b: &[f32]) -> f32 {
+    let n = a.len();
+    let n4 = n & !3;
+    let a_ptr = a.as_ptr();
+    let b_ptr = b.as_ptr();
+    let mut acc = vdupq_n_f32(0.0);
+    let mut i = 0usize;
+    while i < n4 {
+        // SAFETY: `i + 4 <= n`.
+        unsafe {
+            acc = vfmaq_f32(acc, vld1q_f32(a_ptr.add(i)), vld1q_f32(b_ptr.add(i)));
+        }
+        i += 4;
+    }
+    let mut sum = vaddvq_f32(acc);
+    while i < n {
+        sum += a[i] * b[i];
+        i += 1;
+    }
+    sum
+}
+
+#[target_feature(enable = "neon")]
+pub(crate) unsafe fn pv_accum_f32_neon(
+    weights: &[f32],
+    v_head: &[f32],
+    head_dim: usize,
+    out: &mut [f32],
+    zero_init: bool,
+) {
+    if zero_init {
+        out.fill(0.0);
+    }
+    let d4 = head_dim & !3;
+    let o_ptr = out.as_mut_ptr();
+    let v_base = v_head.as_ptr();
+    for (s, &w) in weights.iter().enumerate() {
+        let vw = vdupq_n_f32(w);
+        let mut d = 0usize;
+        while d < d4 {
+            // SAFETY: `s * head_dim + d + 4 <= v_head.len()` and `d + 4 <= out.len()`.
+            unsafe {
+                let acc = vld1q_f32(o_ptr.add(d));
+                let vv = vld1q_f32(v_base.add(s * head_dim + d));
+                vst1q_f32(o_ptr.add(d), vfmaq_f32(acc, vw, vv));
+            }
+            d += 4;
+        }
+        while d < head_dim {
+            out[d] += w * v_head[s * head_dim + d];
+            d += 1;
+        }
+    }
+}

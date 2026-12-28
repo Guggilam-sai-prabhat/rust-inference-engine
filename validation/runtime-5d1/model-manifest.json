@@ -1,0 +1,224 @@
+{
+  "dhir_2b": {
+    "repository": "zenteiq-ai/Dhir-2B",
+    "revision": "7cbe444cd1e45e25197cfa0f683b2cb575858169",
+    "license": "Apache-2.0",
+    "local_source": "target/m2b/dhir",
+    "local_rif": "target/rif-2c6/dhir.rif",
+    "measured_inventory": "results/dhir-2b-inventory.json",
+    "metadata": {
+      "config.json": {
+        "bytes": 847,
+        "sha256": "194af26e3869e602474adceac7fb923814213645d0cd98c8766cd643e81275db"
+      },
+      "tokenizer.json": {
+        "bytes": 6555617,
+        "sha256": "77d9ae5333ade7988da11a2378dba673f5c225b1d3b297c7109abe42851bf8d9"
+      },
+      "tokenizer_config.json": {
+        "bytes": 251958,
+        "sha256": "adcb7ee382843d2f0e2736f58aab19a46a43712d317f8738a1befd298d88a6a3"
+      },
+      "chat_template.jinja": {
+        "bytes": 2655,
+        "sha256": "b11ae8ad2574c7749a1630fad607ece51c41691c44a169af6588fd5d73f6a556"
+      },
+      "generation_config.json": {
+        "bytes": 231,
+        "sha256": "e445439cd567a2a1a1c9bc1872c2137b10d8452887c030c58bda3bb2d605f596"
+      },
+      "model.safetensors.index.json": {
+        "bytes": 25546,
+        "sha256": "af7d4d0027a44a06dc751d0f3c8a239199c901703a683029e6184a3bdb6594d8"
+      },
+      "modeling_dhir.py": {
+        "bytes": 15055,
+        "sha256": "9836ca6d3996428bbcd7dc768e885268707dbb7d3dc04ca21df494db893bfc45"
+      }
+    }
+  },
+  "dhir_5b": {
+    "repository": "zenteiq-ai/Dhir-5B-A1.7B",
+    "revision": "b2e70cd2c335dd9758983992fcc734574dba866e",
+    "public": true,
+    "gated": false,
+    "files": {
+      "model-00001-of-00004.safetensors": {
+        "bytes": 3208452880,
+        "sha256": "53504bb385cf97e663d7e36ad46a0ec8cd6aafc2f7e34c0a6d1d784d5e9a49ce"
+      },
+      "model-00002-of-00004.safetensors": {
+        "bytes": 3220566904,
+        "sha256": "e05d6f06a165c75d76a04f38e9bfc515faa7706665f373de7fdfce1bf1db867b"
+      },
+      "model-00003-of-00004.safetensors": {
+        "bytes": 3214662896,
+        "sha256": "a97fc4a3987dedc4d4a3644cd11e7414cb8a5d2e8934c80787654004cada5cb8"
+      },
+      "model-00004-of-00004.safetensors": {
+        "bytes": 545413320,
+        "sha256": "ba1daf07c2438ed566200c98986199fffb7ea9cf13e7c57faf9ea63c9ca95a98"
+      }
+    },
+    "license": "Apache-2.0",
+    "local_metadata": "target/runtime-5d1/dhir-5b-metadata",
+    "local_weights": false,
+    "source_checkpoint_bytes": 10196018331,
+    "published_weight_inventory": {
+      "parameters": {
+        "BF16": 5094471168
+      },
+      "total": 5094471168,
+      "totalFileSize": 10189206917
+    },
+    "shard_index_tensor_count": 1263,
+    "shard_index_payload_bytes": 10188942336,
+    "downloaded_metadata": {
+      "chat_template.jinja": {
+        "bytes": 2655,
+        "sha256": "b11ae8ad2574c7749a1630fad607ece51c41691c44a169af6588fd5d73f6a556"
+      },
+      "config.json": {
+        "bytes": 956,
+        "sha256": "854392498733bb07870cfccb3c61aa0836e31045440f4273fdb7bfb793f60ced"
+      },
+      "configuration_dhir_moe.py": {
+        "bytes": 2833,
+        "sha256": "2bd84e2480d4c37e9aafd7ff048608c135414e5e87e57591cbf8f47099371115"
+      },
+      "generation_config.json": {
+        "bytes": 228,
+        "sha256": "380a0a586faf46e87966c94ec22a9c8d91e4de6cffac9eec2588d115ec14ec8d"
+      },
+      "model.safetensors.index.json": {
+        "bytes": 110917,
+        "sha256": "d6d239b6f8c11c9c4acfc5827d327e6e74df76b13bd19e7ea430e8887f0caa6a"
+      },
+      "modeling_dhir_moe.py": {
+        "bytes": 16930,
+        "sha256": "ee7643fa3fcf7dcebe7e96e4b1268ccc2276430a0391d58e2e856f3a767a9eee"
+      },
+      "tokenizer.json": {
+        "bytes": 6555617,
+        "sha256": "77d9ae5333ade7988da11a2378dba673f5c225b1d3b297c7109abe42851bf8d9"
+      },
+      "tokenizer_config.json": {
+        "bytes": 251958,
+        "sha256": "adcb7ee382843d2f0e2736f58aab19a46a43712d317f8738a1befd298d88a6a3"
+      }
+    },
+    "config": {
+      "architectures": [
+        "DhirMoeForCausalLM"
+      ],
+      "model_type": "dhir_moe",
+      "auto_map": {
+        "AutoConfig": "configuration_dhir_moe.DhirMoeConfig",
+        "AutoModel": "modeling_dhir_moe.DhirMoeModel",
+        "AutoModelForCausalLM": "modeling_dhir_moe.DhirMoeForCausalLM"
+      },
+      "vocab_size": 131072,
+      "hidden_size": 2560,
+      "moe_intermediate_size": 1536,
+      "num_hidden_layers": 28,
+      "num_attention_heads": 20,
+      "num_key_value_heads": 5,
+      "head_dim": 128,
+      "num_experts": 12,
+      "num_experts_per_tok": 2,
+      "norm_topk_prob": true,
+      "hidden_act": "silu",
+      "max_position_embeddings": 16384,
+      "initializer_range": 0.02,
+      "rms_norm_eps": 1e-06,
+      "use_cache": true,
+      "tie_word_embeddings": false,
+      "rope_theta": 10000000.0,
+      "attention_bias": false,
+      "attention_dropout": 0.0,
+      "pad_token_id": 0,
+      "bos_token_id": 2,
+      "eos_token_id": [
+        1,
+        12
+      ],
+      "torch_dtype": "bfloat16",
+      "dtype": "bfloat16",
+      "transformers_version": "5.12.1"
+    },
+    "generation_config": {
+      "bos_token_id": 2,
+      "eos_token_id": [
+        1,
+        12
+      ],
+      "pad_token_id": 0,
+      "do_sample": true,
+      "temperature": 0.27,
+      "top_p": 0.98,
+      "min_p": 0.06,
+      "repetition_penalty": 1.025,
+      "transformers_version": "5.12.1"
+    }
+  },
+  "official_quantized": [
+    {
+      "repository": "zenteiq-ai/Dhir-2B-GGUF",
+      "revision": "66f5eeb5544cc4b08ade319b3b0f0878e1d88f00",
+      "public": true,
+      "gated": false,
+      "files": {
+        "Dhir-2B-BF16.gguf": {
+          "bytes": 4066933216,
+          "sha256": "199db3b5349ca187cf00cf52d6a679877bcb2a6a9d1c27dffbfc0cb8edd4451f"
+        },
+        "Dhir-2B-Q4_0-imat-pure.gguf": {
+          "bytes": 1217952320,
+          "sha256": "ad7884039f1157b178f00690855fb5633c77733897452a5f21733b8ddb614752"
+        },
+        "Dhir-2B-Q4_0.gguf": {
+          "bytes": 1217952224,
+          "sha256": "9145ad0dba00f766b08f5458dc70f4a6d6fdd606e7089a7afac807c90666593a"
+        },
+        "Dhir-2B-Q4_K_M.gguf": {
+          "bytes": 1286077216,
+          "sha256": "c3c36fe99e06fc768eac5a441359785188d6be621f5beb7b5b12a0b55a57dfeb"
+        },
+        "Dhir-2B-Q8_0.gguf": {
+          "bytes": 2163767872,
+          "sha256": "1576cf1d75a34af6c84349dd3fdbd9db1b7af313a19f323ab380b4233725c949"
+        }
+      },
+      "q4_k_m_range_architecture": "dhir"
+    },
+    {
+      "repository": "zenteiq-ai/Dhir-5B-A1.7B-GGUF",
+      "revision": "e3c24a9354c07751693f57cadbc99037190804f6",
+      "public": true,
+      "gated": false,
+      "files": {
+        "Dhir-5B-A1.7B-BF16.gguf": {
+          "bytes": 10197323232,
+          "sha256": "f5b04c2e6794ef59d9aae0418a2d9f65fcd9617617ba8eb6dd502d4dd440e7fe"
+        },
+        "Dhir-5B-A1.7B-Q4_0-imat-pure.gguf": {
+          "bytes": 2961984768,
+          "sha256": "997222918505b5c2f4a0a66874fec5cb5bf3919211e0ab02189ea39b046954a4"
+        },
+        "Dhir-5B-A1.7B-Q4_0.gguf": {
+          "bytes": 2961984992,
+          "sha256": "4b0da81d237e4048f45ee56e5e0bb76517b1605c87bb72e3d98c4091fac7af2b"
+        },
+        "Dhir-5B-A1.7B-Q4_K_M.gguf": {
+          "bytes": 3361673024,
+          "sha256": "6e137eb3d1713419c73c9a4cad1ea6e851f6f9aa9c361c4715492c62cda5e1c9"
+        },
+        "Dhir-5B-A1.7B-Q8_0.gguf": {
+          "bytes": 5422206560,
+          "sha256": "864d24e8572c5d781272d740ca9f6b4e56343f496dc59442a44508ebcb8d1945"
+        }
+      },
+      "q4_k_m_range_architecture": "dhirmoe"
+    }
+  ]
+}

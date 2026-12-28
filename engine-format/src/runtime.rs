@@ -1,6 +1,8 @@
 //! Hardware-neutral admission checks for a validated RIF artifact.
+use crate::source::WeightSource;
 use crate::{DType, Error, Index, RifReader, TensorEncoding, TensorInfo};
 use std::io::{Read, Seek};
+use std::sync::Arc;
 
 /// The normalized architecture ID and configuration revision are resolved
 /// together. Container versions and source provenance are independent.
@@ -119,5 +121,67 @@ impl<S: Read + Seek> AdmittedModel<S> {
     /// reader. The underlying snapshot stays alive as long as the reader does.
     pub fn storage(&mut self) -> &mut RifReader<S> {
         &mut self.reader
+    }
+
+    /// Consume admission and return the resolved profile alongside the validated reader.
+    pub fn into_parts(self) -> (Profile, RifReader<S>) {
+        (self.profile, self.reader)
+    }
+}
+
+/// Carries a validated [`WeightSource`] through full admission checks into
+/// weight residency setup, keeping the immutable backing alive for the model's
+/// entire lifetime.
+#[derive(Debug)]
+pub struct AdmittedWeightSource {
+    profile: Profile,
+    source: Arc<dyn WeightSource>,
+}
+
+impl AdmittedWeightSource {
+    pub fn admit(
+        source: Arc<dyn WeightSource>,
+        backend: &impl BackendCapabilities,
+    ) -> Result<Self, AdmissionError> {
+        let index = source.index();
+        let profile = Profile::resolve(index)?;
+        backend
+            .check_model(profile, index)
+            .map_err(|reason| AdmissionError::Model { profile, reason })?;
+        for role in index.tensors() {
+            let owner_id = role.shared_with.unwrap_or(role.id);
+            let owner = index
+                .tensor(owner_id)
+                .ok_or(Error::TensorNotFound(owner_id))?;
+            let encoding = owner.storage_encoding()?;
+            backend
+                .check_tensor(
+                    profile,
+                    TensorUse {
+                        role,
+                        owner,
+                        encoding,
+                    },
+                )
+                .map_err(|reason| AdmissionError::Tensor {
+                    role: role.name.clone(),
+                    encoding: encoding.name(),
+                    dtype: owner.dtype,
+                    reason,
+                })?;
+        }
+        Ok(Self { profile, source })
+    }
+
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    pub fn source(&self) -> &Arc<dyn WeightSource> {
+        &self.source
+    }
+
+    pub fn into_parts(self) -> (Profile, Arc<dyn WeightSource>) {
+        (self.profile, self.source)
     }
 }

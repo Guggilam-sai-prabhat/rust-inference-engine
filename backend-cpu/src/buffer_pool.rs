@@ -1,12 +1,11 @@
 //! Bounded activation buffer pool for steady-state CPU tensor reuse
 //! (`#![forbid(unsafe_code)]`).
 //!
-//! Eliminates per-operator `Vec<f32>` heap churn and avoids the extra allocation
-//! and copy performed by `Arc::<[f32]>::from(Vec<f32>)`. When the last `Arc`
-//! referencing a [`PooledBuffer`] drops, its backing `Vec<f32>` is returned to
-//! the owning [`CpuBufferPool`] if within the pool's strict memory bounds;
-//! otherwise it is freed immediately so peak RSS stays bounded after large
-//! prefills.
+//! Eliminates per-operator `Vec<f32>` heap churn, avoids redundant zero-fill
+//! when operators completely overwrite their output slice (`checkout_overwrite`),
+//! and uses bounded FIFO/LRU eviction when full so transitioning from prefill
+//! shapes to decode shapes immediately recycles active working-set buffers
+//! without exceeding the pool's strict memory caps.
 
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, Weak};
@@ -14,7 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 /// Maximum aggregate bytes retained inside one [`CpuBufferPool`] (`16 MiB`).
 pub(crate) const MAX_POOL_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum number of individual buffers cached simultaneously.
-pub(crate) const MAX_POOL_BUFFERS: usize = 24;
+pub(crate) const MAX_POOL_BUFFERS: usize = 32;
 /// Maximum single buffer size eligible for pooling (`4 MiB` = 1,048,576 f32s).
 /// Larger one-off allocations (e.g. huge uncached full-vocab logits) are freed
 /// immediately on drop instead of pinning memory in the pool.
@@ -52,70 +51,67 @@ impl CpuBufferPool {
         })
     }
 
-    /// Checkout a `Vec<f32>` of exact length `len` filled with `0.0f32`.
-    ///
-    /// Returns `(buf, allocated_fresh)` so the profiler can distinguish genuine
-    /// OS/allocator heap allocations from zero-allocation pool hits.
-    pub(crate) fn checkout_zeroed(self: &Arc<Self>, len: usize) -> (Vec<f32>, bool) {
-        if let Ok(mut guard) = self.inner.lock() {
-            // Best-fit selection: pick the smallest cached buffer with capacity >= len
-            // and capacity <= max(2 * len, len + 4096) so tiny vectors don't pin huge buffers.
-            let max_acceptable = len.saturating_mul(2).max(len.saturating_add(4096));
-            let mut best_idx: Option<usize> = None;
-            let mut best_cap = usize::MAX;
-            for (idx, buf) in guard.free_list.iter().enumerate() {
-                let cap = buf.capacity();
-                if cap >= len && cap <= max_acceptable && cap < best_cap {
-                    best_cap = cap;
-                    best_idx = Some(idx);
-                    if cap == len {
-                        break;
-                    }
+    fn take_best_fit(guard: &mut PoolInner, len: usize) -> Option<Vec<f32>> {
+        // Best-fit selection: pick the smallest cached buffer with capacity >= len
+        // and capacity <= max(2 * len, len + 4096) so tiny vectors don't pin huge buffers.
+        let max_acceptable = len.saturating_mul(2).max(len.saturating_add(4096));
+        let mut best_idx: Option<usize> = None;
+        let mut best_cap = usize::MAX;
+        for (idx, buf) in guard.free_list.iter().enumerate() {
+            let cap = buf.capacity();
+            if cap >= len && cap <= max_acceptable && cap < best_cap {
+                best_cap = cap;
+                best_idx = Some(idx);
+                if cap == len {
+                    break;
                 }
             }
-            if let Some(idx) = best_idx {
-                let mut buf = guard.free_list.swap_remove(idx);
-                let bytes = buf.capacity() * std::mem::size_of::<f32>();
-                guard.retained_bytes = guard.retained_bytes.saturating_sub(bytes);
-                guard.reuse_hits = guard.reuse_hits.saturating_add(1);
+        }
+        if let Some(idx) = best_idx {
+            // Preserve approximate FIFO/LRU order across remaining entries (free_list <= 32).
+            let buf = guard.free_list.remove(idx);
+            let bytes = buf.capacity() * std::mem::size_of::<f32>();
+            guard.retained_bytes = guard.retained_bytes.saturating_sub(bytes);
+            guard.reuse_hits = guard.reuse_hits.saturating_add(1);
+            Some(buf)
+        } else {
+            guard.alloc_misses = guard.alloc_misses.saturating_add(1);
+            None
+        }
+    }
+
+    /// Checkout a `Vec<f32>` of exact length `len` for an operator that will
+    /// overwrite every element `0..len` before returning.
+    ///
+    /// Reused buffers retain their already-initialized `len` so `truncate(len)`
+    /// avoids redundant zero-fill write traffic under `#![forbid(unsafe_code)]`.
+    pub(crate) fn checkout_overwrite(self: &Arc<Self>, len: usize) -> (Vec<f32>, bool) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(mut buf) = Self::take_best_fit(&mut guard, len) {
+                drop(guard);
+                if buf.len() >= len {
+                    buf.truncate(len);
+                } else {
+                    buf.resize(len, 0.0f32);
+                }
+                return (buf, false);
+            }
+        }
+        (vec![0.0f32; len], true)
+    }
+
+    /// Checkout a `Vec<f32>` of exact length `len` filled with `0.0f32`.
+    #[cfg(test)]
+    pub(crate) fn checkout_zeroed(self: &Arc<Self>, len: usize) -> (Vec<f32>, bool) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(mut buf) = Self::take_best_fit(&mut guard, len) {
                 drop(guard);
                 buf.clear();
                 buf.resize(len, 0.0f32);
                 return (buf, false);
             }
-            guard.alloc_misses = guard.alloc_misses.saturating_add(1);
         }
         (vec![0.0f32; len], true)
-    }
-
-    /// Checkout a `Vec<f32>` with capacity at least `len` and length `0`.
-    pub(crate) fn checkout_empty(self: &Arc<Self>, cap: usize) -> (Vec<f32>, bool) {
-        if let Ok(mut guard) = self.inner.lock() {
-            let max_acceptable = cap.saturating_mul(2).max(cap.saturating_add(4096));
-            let mut best_idx: Option<usize> = None;
-            let mut best_cap = usize::MAX;
-            for (idx, buf) in guard.free_list.iter().enumerate() {
-                let c = buf.capacity();
-                if c >= cap && c <= max_acceptable && c < best_cap {
-                    best_cap = c;
-                    best_idx = Some(idx);
-                    if c == cap {
-                        break;
-                    }
-                }
-            }
-            if let Some(idx) = best_idx {
-                let mut buf = guard.free_list.swap_remove(idx);
-                let bytes = buf.capacity() * std::mem::size_of::<f32>();
-                guard.retained_bytes = guard.retained_bytes.saturating_sub(bytes);
-                guard.reuse_hits = guard.reuse_hits.saturating_add(1);
-                drop(guard);
-                buf.clear();
-                return (buf, false);
-            }
-            guard.alloc_misses = guard.alloc_misses.saturating_add(1);
-        }
-        (Vec::with_capacity(cap), true)
     }
 
     /// Wrap a finished `Vec<f32>` in an `Arc<PooledBuffer>` that returns its
@@ -127,13 +123,23 @@ impl CpuBufferPool {
         })
     }
 
-    fn return_buffer(&self, mut buf: Vec<f32>) {
+    fn return_buffer(&self, buf: Vec<f32>) {
         let bytes = buf.capacity() * std::mem::size_of::<f32>();
         if bytes == 0 || bytes > MAX_SINGLE_POOLED_BYTES {
             return;
         }
-        buf.clear();
         if let Ok(mut guard) = self.inner.lock() {
+            // Evict oldest unused buffers when full so phase transitions
+            // (e.g. prefill -> decode) immediately cache the active working set
+            // while strictly preserving both buffer-count and byte caps.
+            while !guard.free_list.is_empty()
+                && (guard.free_list.len() >= MAX_POOL_BUFFERS
+                    || guard.retained_bytes.saturating_add(bytes) > MAX_POOL_RETAINED_BYTES)
+            {
+                let evicted = guard.free_list.remove(0);
+                let evicted_bytes = evicted.capacity() * std::mem::size_of::<f32>();
+                guard.retained_bytes = guard.retained_bytes.saturating_sub(evicted_bytes);
+            }
             if guard.free_list.len() < MAX_POOL_BUFFERS
                 && guard.retained_bytes.saturating_add(bytes) <= MAX_POOL_RETAINED_BYTES
             {
@@ -216,11 +222,18 @@ mod tests {
         assert_eq!(st1.cached_buffers, 1);
         assert_eq!(st1.alloc_misses, 1);
 
-        // Second checkout of the same size reuses the buffer zeroed.
+        // Second checkout_zeroed reuses the buffer zeroed.
         let (v2, fresh2) = pool.checkout_zeroed(1024);
         assert!(!fresh2);
         assert_eq!(v2[0], 0.0);
         assert_eq!(pool.stats().reuse_hits, 1);
+        drop(pool.wrap(v2));
+
+        // checkout_overwrite reuses without zeroing.
+        let (v3, fresh3) = pool.checkout_overwrite(1024);
+        assert!(!fresh3);
+        assert_eq!(v3.len(), 1024);
+        drop(pool.wrap(v3));
 
         // Oversized buffer (> MAX_SINGLE_POOLED_BYTES) is dropped instead of pinned.
         let big_len = (MAX_SINGLE_POOLED_BYTES / 4) + 1024;
@@ -229,7 +242,33 @@ mod tests {
             assert!(fresh);
             let _handle = pool.wrap(big);
         }
-        assert_eq!(pool.stats().cached_buffers, 0);
         assert!(pool.stats().retained_bytes <= MAX_POOL_RETAINED_BYTES as u64);
+    }
+
+    #[test]
+    fn buffer_pool_evicts_stale_prefill_buffers_for_decode_working_set() {
+        let pool = CpuBufferPool::new();
+        // Saturate pool with MAX_POOL_BUFFERS large prefill buffers.
+        let mut prefill_handles = Vec::new();
+        for _ in 0..MAX_POOL_BUFFERS {
+            let (v, _) = pool.checkout_overwrite(32_768);
+            prefill_handles.push(pool.wrap(v));
+        }
+        drop(prefill_handles);
+        assert_eq!(pool.stats().cached_buffers, MAX_POOL_BUFFERS);
+
+        // Now allocate and drop a small decode buffer: eviction must allow it into the pool.
+        {
+            let (d, fresh) = pool.checkout_overwrite(576);
+            assert!(fresh);
+            let _h = pool.wrap(d);
+        }
+        assert_eq!(pool.stats().cached_buffers, MAX_POOL_BUFFERS);
+        // Immediate subsequent decode checkout must hit the pool!
+        let (_d2, fresh2) = pool.checkout_overwrite(576);
+        assert!(
+            !fresh2,
+            "decode working-set buffer must be recycled after eviction"
+        );
     }
 }

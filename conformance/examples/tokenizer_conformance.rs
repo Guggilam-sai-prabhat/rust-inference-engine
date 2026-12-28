@@ -12,6 +12,8 @@ struct InputBatch {
     prompts: Vec<String>,
     #[serde(default)]
     chats: Vec<ChatCase>,
+    #[serde(default)]
+    decode_sequences: Vec<Vec<u32>>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +39,14 @@ struct OutputBatch {
     has_chat_template: bool,
     prompts: Vec<PromptOut>,
     chats: Vec<ChatOut>,
+    decoded: Vec<DecodeOut>,
+}
+
+#[derive(Serialize)]
+struct DecodeOut {
+    decoded_skip_special: String,
+    decoded_with_special: String,
+    streamed_skip_special: String,
 }
 
 #[derive(Serialize)]
@@ -44,9 +54,8 @@ struct PromptOut {
     text: String,
     ids_with_special: Vec<u32>,
     ids_without_special: Vec<u32>,
-    decoded_skip_special: String,
-    decoded_with_special: String,
-    streamed_skip_special: String,
+    #[serde(flatten)]
+    decoded: DecodeOut,
 }
 
 #[derive(Serialize)]
@@ -54,6 +63,20 @@ struct ChatOut {
     rendered: String,
     ids: Vec<u32>,
     decoded_with_special: String,
+}
+
+fn decode(tokenizer: &Tokenizer, ids: &[u32]) -> engine_tokenizer::Result<DecodeOut> {
+    let mut streamer = tokenizer.stream_decoder(true);
+    let mut streamed = String::new();
+    for &id in ids {
+        streamed.push_str(&streamer.push(id)?);
+    }
+    streamed.push_str(&streamer.finish());
+    Ok(DecodeOut {
+        decoded_skip_special: tokenizer.decode(ids, true)?,
+        decoded_with_special: tokenizer.decode(ids, false)?,
+        streamed_skip_special: streamed,
+    })
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -89,21 +112,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for text in batch.prompts {
         let ids_with_special = tokenizer.encode(&text, true)?;
         let ids_without_special = tokenizer.encode(&text, false)?;
-        let decoded_skip_special = tokenizer.decode(&ids_with_special, true)?;
-        let decoded_with_special = tokenizer.decode(&ids_with_special, false)?;
-        let mut streamer = tokenizer.stream_decoder(true);
-        let mut streamed_skip_special = String::new();
-        for &id in &ids_with_special {
-            streamed_skip_special.push_str(&streamer.push(id)?);
-        }
-        streamed_skip_special.push_str(&streamer.finish());
+        let decoded = decode(&tokenizer, &ids_with_special)?;
         prompt_outs.push(PromptOut {
             text,
             ids_with_special,
             ids_without_special,
-            decoded_skip_special,
-            decoded_with_special,
-            streamed_skip_special,
+            decoded,
         });
     }
 
@@ -124,6 +138,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let sp = tokenizer.special_tokens();
+    let decoded = batch
+        .decode_sequences
+        .iter()
+        .map(|ids| decode(&tokenizer, ids))
+        .collect::<engine_tokenizer::Result<_>>()?;
     let output = OutputBatch {
         profile: format!("{:?}", tokenizer.profile()),
         vocab_size: tokenizer.vocab_size(),
@@ -134,6 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         has_chat_template: tokenizer.chat_template().is_some(),
         prompts: prompt_outs,
         chats: chat_outs,
+        decoded,
     };
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())

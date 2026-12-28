@@ -1,5 +1,5 @@
+use crate::snapshot::{MappedPrivateSnapshot, PrivateSnapshot};
 use engine_tensor::DType;
-use memmap2::{Mmap, MmapOptions};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::collections::{btree_map::Entry, BTreeMap};
@@ -134,7 +134,7 @@ pub struct TensorView<'a> {
 #[derive(Debug)]
 pub struct MappedSafetensors {
     index: Index,
-    map: Mmap,
+    map: MappedPrivateSnapshot,
 }
 impl MappedSafetensors {
     /// Copies into a private unnamed temporary file and maps it read-only.
@@ -162,7 +162,7 @@ impl MappedSafetensors {
         }
         let source = options.open(path)?;
         let (index, snapshot, file_len) = snapshot_file(source, limits, snapshot_dir)?;
-        let map = map_private_snapshot(snapshot, file_len)?;
+        let map = snapshot.into_readonly_map(file_len as u64)?;
         Ok(Self { index, map })
     }
 
@@ -184,7 +184,7 @@ fn snapshot_file(
     mut source: File,
     limits: LoadLimits,
     snapshot_dir: Option<&Path>,
-) -> Result<(Index, File, usize), Error> {
+) -> Result<(Index, PrivateSnapshot, usize), Error> {
     let metadata = source.metadata()?;
     if !metadata.is_file() {
         return Err(Error::NotRegularFile);
@@ -206,10 +206,7 @@ fn snapshot_file(
     let index = parse_header(&header, file_len)?;
     // Only after full header and offset validation do we reserve snapshot disk
     // space. Copy a bounded number of bytes; never allocate a weight-sized Vec.
-    let mut snapshot = match snapshot_dir {
-        Some(dir) => tempfile::tempfile_in(dir)?,
-        None => tempfile::tempfile()?,
-    };
+    let mut snapshot = PrivateSnapshot::create(snapshot_dir)?;
     snapshot.write_all(&prefix)?;
     snapshot.write_all(&header)?;
     let copied = {
@@ -240,7 +237,7 @@ pub struct SnapshotSafetensors {
 
 #[derive(Debug)]
 struct SnapshotFile {
-    input: BufReader<File>,
+    input: BufReader<PrivateSnapshot>,
     position: u64,
 }
 
@@ -435,21 +432,6 @@ fn parse_header(header: &[u8], file_len: usize) -> Result<Index, Error> {
         tensors,
         metadata: raw.metadata.unwrap_or_default().0,
     })
-}
-
-/// Deliberately isolated unsafe operation, for a newly-created unnamed file
-/// under our sole control (not a caller-supplied descriptor).
-#[allow(unsafe_code)]
-fn map_private_snapshot(snapshot: File, len: usize) -> Result<Mmap, Error> {
-    // SAFETY: the only caller creates a private unnamed/unlinked file with
-    // tempfile, writes the validated bytes, then moves the sole handle here.
-    // We don't expose or clone it and never write/truncate after mapping.
-    // The map retains the backing storage after the descriptor is dropped.
-    // As with ordinary process memory, this assumes the OS and processes
-    // with authority to access our private descriptors are trusted.
-    let map = unsafe { MmapOptions::new().len(len).map(&snapshot)? };
-    drop(snapshot);
-    Ok(map)
 }
 
 #[derive(Deserialize)]

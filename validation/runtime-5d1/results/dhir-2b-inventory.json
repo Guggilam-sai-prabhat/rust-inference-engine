@@ -1,0 +1,103 @@
+{
+  "files": {
+    "chat_template.jinja": {
+      "bytes": 2655,
+      "sha256": "b11ae8ad2574c7749a1630fad607ece51c41691c44a169af6588fd5d73f6a556"
+    },
+    "config.json": {
+      "bytes": 847,
+      "sha256": "194af26e3869e602474adceac7fb923814213645d0cd98c8766cd643e81275db"
+    },
+    "generation_config.json": {
+      "bytes": 231,
+      "sha256": "e445439cd567a2a1a1c9bc1872c2137b10d8452887c030c58bda3bb2d605f596"
+    },
+    "model-00001-of-00002.safetensors": {
+      "bytes": 3213050712,
+      "sha256": "1b843272d1eb7b045f4367c7e3fd029d49b820bcd4a5412dcc8967b5976879df"
+    },
+    "model-00002-of-00002.safetensors": {
+      "bytes": 847318896,
+      "sha256": "0f1ae6e3397a2f39133bfdba01ad23ab2ba869cdeb3a9fc95f33ce1b15822957"
+    },
+    "model.safetensors.index.json": {
+      "bytes": 25546,
+      "sha256": "af7d4d0027a44a06dc751d0f3c8a239199c901703a683029e6184a3bdb6594d8"
+    },
+    "modeling_dhir.py": {
+      "bytes": 15055,
+      "sha256": "9836ca6d3996428bbcd7dc768e885268707dbb7d3dc04ca21df494db893bfc45"
+    },
+    "tokenizer.json": {
+      "bytes": 6555617,
+      "sha256": "77d9ae5333ade7988da11a2378dba673f5c225b1d3b297c7109abe42851bf8d9"
+    },
+    "tokenizer_config.json": {
+      "bytes": 251958,
+      "sha256": "adcb7ee382843d2f0e2736f58aab19a46a43712d317f8738a1befd298d88a6a3"
+    }
+  },
+  "source_bytes": 4067221517,
+  "source_tensor_count": 310,
+  "shards": 2,
+  "unique_source_elements": 2030167040,
+  "unique_source_payload_bytes": 4060334080,
+  "tensors_by_dtype": {
+    "BF16": 310
+  },
+  "config": {
+    "architectures": [
+      "DhirForCausalLM"
+    ],
+    "model_type": "dhir",
+    "auto_map": {
+      "AutoConfig": "configuration_dhir.DhirConfig",
+      "AutoModel": "modeling_dhir.DhirModel",
+      "AutoModelForCausalLM": "modeling_dhir.DhirForCausalLM"
+    },
+    "vocab_size": 131072,
+    "hidden_size": 2048,
+    "intermediate_size": 8192,
+    "num_hidden_layers": 28,
+    "num_attention_heads": 16,
+    "num_key_value_heads": 8,
+    "head_dim": 128,
+    "hidden_act": "silu",
+    "max_position_embeddings": 16384,
+    "initializer_range": 0.02,
+    "rms_norm_eps": 1e-06,
+    "use_cache": true,
+    "tie_word_embeddings": true,
+    "rope_theta": 1000000.0,
+    "attention_bias": false,
+    "attention_dropout": 0.0,
+    "pad_token_id": 0,
+    "bos_token_id": 2,
+    "eos_token_id": [
+      1,
+      12
+    ],
+    "torch_dtype": "bfloat16",
+    "dtype": "bfloat16",
+    "transformers_version": "5.12.1"
+  },
+  "generation_config": {
+    "bos_token_id": 2,
+    "eos_token_id": [
+      1,
+      12
+    ],
+    "pad_token_id": 0,
+    "do_sample": true,
+    "temperature": 0.36,
+    "top_p": 0.93,
+    "top_k": 40,
+    "min_p": 0.0,
+    "repetition_penalty": 1.026,
+    "transformers_version": "5.12.1"
+  },
+  "retained_rif": {
+    "bytes": 4067196523,
+    "sha256": "0feb5af5be8796d6e89999afacbc14d687e1ddb07985f5f4fc76e422d5a497e5"
+  }
+}

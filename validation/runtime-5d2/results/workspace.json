@@ -1,0 +1,33 @@
+{
+  "Windows x64 MSVC": {
+    "rustc": "1.100.1 (20ddd0171 2026-11-25)",
+    "fmt": "PASS",
+    "clippy": "PASS",
+    "test": "PASS",
+    "passed": 162,
+    "failed": 0,
+    "ignored": 0,
+    "test_suites": 44,
+    "git_diff_check": "PASS"
+  },
+  "Debian WSL x64 GNU": {
+    "rustc": "1.100.1 (20ddd0171 2026-11-25)",
+    "fmt": "PASS",
+    "clippy": "PASS",
+    "test": "PASS",
+    "passed": 163,
+    "failed": 0,
+    "ignored": 0,
+    "test_suites": 44,
+    "platform_delta_note": "Includes 1 Unix-only symlink confinement test (indexed_symlinks_cannot_escape_root)"
+  },
+  "new_conformance_tests": {
+    "conformance/tests/dhir_gguf_conversion.rs": 6,
+    "conformance/tests/runtime_dhir_quantized.rs": 6
+  },
+  "golden_fixture_changes": false,
+  "dependency_changes": false,
+  "added_unsafe_outside_cpu_kernels": false,
+  "model_artifacts_committed": false,
+  "credentials_or_tokens_committed": false
+}

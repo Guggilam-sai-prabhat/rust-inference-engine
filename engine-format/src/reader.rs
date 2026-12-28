@@ -1,10 +1,23 @@
+use crate::source::{MappedRifWeightSource, RifWeightSource, SharedBytes, WeightSourceKind};
 use crate::wire::*;
 use crate::{DType, Error, Limits, ModelMetadata, Result, TensorEncoding};
+use engine_weights::PrivateSnapshot;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Breakdown of snapshot creation and full container validation time recorded
+/// when opening a RIF 1.1 artifact.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RifOpenTimings {
+    pub snapshot_creation: Duration,
+    pub validation: Duration,
+    pub total: Duration,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionInfo {
@@ -128,18 +141,20 @@ impl Index {
 
 /// A fully validated artifact backed by a private snapshot or immutable byte slice.
 #[derive(Debug)]
-pub struct RifReader<S = File> {
+pub struct RifReader<S = PrivateSnapshot> {
     index: Index,
     source: S,
     limits: Limits,
+    open_timings: RifOpenTimings,
 }
 
-impl RifReader<File> {
-    pub(crate) fn into_buffered(self) -> RifReader<BufReader<File>> {
+impl RifReader<PrivateSnapshot> {
+    pub(crate) fn into_buffered(self) -> RifReader<BufReader<PrivateSnapshot>> {
         RifReader {
             index: self.index,
             source: BufReader::with_capacity(1 << 20, self.source),
             limits: self.limits,
+            open_timings: self.open_timings,
         }
     }
 
@@ -171,14 +186,40 @@ impl RifReader<File> {
         Self::snapshot(input, None, limits, snapshot_dir)
     }
 
+    /// Convert this validated private-snapshot reader into a thread-safe
+    /// file-backed [`RifWeightSource`] suitable for streaming and hybrid residency.
+    pub fn into_file_weight_source(self) -> RifWeightSource<PrivateSnapshot> {
+        RifWeightSource::new(
+            self.index,
+            self.source,
+            WeightSourceKind::PrivateSnapshotFile,
+            self.open_timings,
+        )
+    }
+
+    /// Seal the validated private snapshot into a read-only virtual memory
+    /// mapping without copying model weights into heap buffers.
+    pub fn into_mapped_weight_source(self) -> Result<MappedRifWeightSource> {
+        let file_len = self.index.file_len();
+        let mapped = self.source.into_readonly_map(file_len)?;
+        MappedRifWeightSource::new(
+            self.index,
+            Arc::new(mapped),
+            WeightSourceKind::MappedPrivateSnapshot,
+            self.open_timings,
+        )
+    }
+
     fn snapshot(
         mut input: impl Read,
         actual_len: Option<u64>,
         limits: Limits,
         snapshot_dir: Option<&Path>,
     ) -> Result<Self> {
+        let t_total = Instant::now();
+        let t_snap = Instant::now();
         let directory = read_directory(&mut input, actual_len, limits)?;
-        let mut source = private_snapshot(snapshot_dir)?;
+        let mut source = PrivateSnapshot::create(snapshot_dir)?;
         {
             let mut output = BufWriter::with_capacity(1 << 20, &mut source);
             output.write_all(&directory.header)?;
@@ -190,28 +231,78 @@ impl RifReader<File> {
             output.flush()?;
         }
         require_eof(&mut input, "trailing file bytes")?;
+        let snapshot_creation = t_snap.elapsed();
+
+        let t_val = Instant::now();
         let index = validate(
             &mut BufReader::with_capacity(1 << 20, &mut source),
             directory,
             limits,
         )?;
+        let validation = t_val.elapsed();
         Ok(Self {
             index,
             source,
             limits,
+            open_timings: RifOpenTimings {
+                snapshot_creation,
+                validation,
+                total: t_total.elapsed(),
+            },
         })
+    }
+}
+
+impl RifReader<Cursor<SharedBytes>> {
+    /// Validate a complete RIF 1.1 artifact stored in immutable shared memory.
+    pub fn from_owned_bytes(bytes: SharedBytes, limits: Limits) -> Result<Self> {
+        let t_total = Instant::now();
+        let len = bytes.len() as u64;
+        let mut source = Cursor::new(bytes);
+        let directory = read_directory(&mut source, Some(len), limits)?;
+        let index = validate(&mut source, directory, limits)?;
+        let validation = t_total.elapsed();
+        Ok(Self {
+            index,
+            source,
+            limits,
+            open_timings: RifOpenTimings {
+                snapshot_creation: Duration::ZERO,
+                validation,
+                total: validation,
+            },
+        })
+    }
+
+    /// Expose this validated immutable in-memory artifact as a zero-copy
+    /// [`MappedRifWeightSource`].
+    pub fn into_mapped_weight_source(self) -> Result<MappedRifWeightSource> {
+        let backing = Arc::new(self.source.into_inner());
+        MappedRifWeightSource::new(
+            self.index,
+            backing,
+            WeightSourceKind::OwnedBytes,
+            self.open_timings,
+        )
     }
 }
 
 impl<'a> RifReader<Cursor<&'a [u8]>> {
     pub fn from_bytes(bytes: &'a [u8], limits: Limits) -> Result<Self> {
+        let t_total = Instant::now();
         let mut source = Cursor::new(bytes);
         let directory = read_directory(&mut source, Some(bytes.len() as u64), limits)?;
         let index = validate(&mut source, directory, limits)?;
+        let validation = t_total.elapsed();
         Ok(Self {
             index,
             source,
             limits,
+            open_timings: RifOpenTimings {
+                snapshot_creation: Duration::ZERO,
+                validation,
+                total: validation,
+            },
         })
     }
 
@@ -235,6 +326,18 @@ impl<'a> RifReader<Cursor<&'a [u8]>> {
 impl<S: Read + Seek> RifReader<S> {
     pub fn index(&self) -> &Index {
         &self.index
+    }
+
+    pub fn open_timings(&self) -> RifOpenTimings {
+        self.open_timings
+    }
+
+    /// Convert any `'static + Send` seekable reader into a validated [`RifWeightSource`].
+    pub fn into_weight_source(self, backing_kind: WeightSourceKind) -> RifWeightSource<S>
+    where
+        S: Send + 'static,
+    {
+        RifWeightSource::new(self.index, self.source, backing_kind, self.open_timings)
     }
 
     /// Read an owned copy of the encoded payload, subject to the read limit.

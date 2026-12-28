@@ -1,0 +1,43 @@
+{
+  "os": "Windows-10-10.0.19045-SP0",
+  "cpu": "Intel64 Family 6 Model 165 Stepping 2, GenuineIntel",
+  "logical_processors": 8,
+  "memory": {
+    "load_percent": 86,
+    "total_physical_bytes": 8412778496,
+    "available_physical_bytes": 1132679168,
+    "commit_limit_bytes": 21120524288,
+    "available_commit_bytes": 8249708544,
+    "total_virtual_bytes": 140737488224256,
+    "available_virtual_bytes": 140733077094400,
+    "available_extended_virtual_bytes": 0
+  },
+  "disk": {
+    "total": 1000203087872,
+    "used": 269359710208,
+    "free": 730843377664
+  },
+  "power_plan": "Power Scheme GUID: 00368731-15d8-4eb7-98fb-5544389bba0f  (Acer)",
+  "cpu_marketing_name": "Intel Core i5-10300H",
+  "physical_cores": 4,
+  "page_files": [
+    {
+      "drive": "C:",
+      "allocated_mib": 8023,
+      "current_mib": 682,
+      "peak_mib": 1128
+    },
+    {
+      "drive": "D:",
+      "allocated_mib": 4096,
+      "current_mib": 750,
+      "peak_mib": 1431
+    }
+  ],
+  "workspace_disk": {
+    "name": "ST1000LM049-2GH172",
+    "media": "HDD",
+    "reported_bus": "RAID"
+  },
+  "thermal_measurement": null
+}

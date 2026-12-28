@@ -1,19 +1,35 @@
 use crate::config::{DecoderConfig, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
+use crate::residency::{ExecutionPlan, WeightResidencyConfig, WeightResidencyPolicy};
 use engine_backend::ExecutionCapabilities;
 use engine_format::runtime::{BackendCapabilities, Profile, TensorUse};
 use engine_format::{DType, Index, TensorEncoding};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Hardware-neutral preflight adapter connecting `engine_format::runtime::AdmittedModel`
-/// to any `engine_backend::Backend`'s `ExecutionCapabilities`.
+/// to any `engine_backend::Backend`'s `ExecutionCapabilities` and active
+/// [`WeightResidencyConfig`].
 #[derive(Debug, Clone)]
 pub struct DecoderPreflight {
     capabilities: ExecutionCapabilities,
+    residency: WeightResidencyConfig,
 }
 
 impl DecoderPreflight {
     pub fn new(capabilities: ExecutionCapabilities) -> Self {
-        Self { capabilities }
+        Self {
+            capabilities,
+            residency: WeightResidencyConfig::resident(),
+        }
+    }
+
+    pub fn with_residency(
+        capabilities: ExecutionCapabilities,
+        residency: WeightResidencyConfig,
+    ) -> Self {
+        Self {
+            capabilities,
+            residency,
+        }
     }
 }
 
@@ -61,7 +77,8 @@ impl BackendCapabilities for DecoderPreflight {
             ));
         }
 
-        // Check aggregate unique weight memory budget (aliases are not double-counted).
+        // Check aggregate or policy-appropriate weight memory budget
+        // (aliases are never double-counted).
         let mut unique_owners: BTreeMap<u32, u64> = BTreeMap::new();
         for tensor in index.tensors() {
             let owner_id = tensor.shared_with.unwrap_or(tensor.id);
@@ -75,11 +92,46 @@ impl BackendCapabilities for DecoderPreflight {
             .values()
             .try_fold(0u64, |acc, &len| acc.checked_add(len))
             .ok_or_else(|| "aggregate weight byte count overflow".to_string())?;
-        if total_weight_bytes > self.capabilities.max_weight_bytes {
-            return Err(format!(
-                "unique model weight payload ({total_weight_bytes} bytes) exceeds backend budget ({} bytes)",
-                self.capabilities.max_weight_bytes
-            ));
+
+        let effective_budget = self
+            .residency
+            .weight_memory_budget
+            .unwrap_or(self.capabilities.max_weight_bytes)
+            .min(self.capabilities.max_weight_bytes);
+
+        match self.residency.policy {
+            WeightResidencyPolicy::Resident => {
+                if total_weight_bytes > effective_budget {
+                    return Err(format!(
+                        "unique model weight payload ({total_weight_bytes} bytes) exceeds backend budget ({effective_budget} bytes)"
+                    ));
+                }
+            }
+            WeightResidencyPolicy::Mapped => {
+                // Mapped mode does not allocate all unique weights on the heap;
+                // source and backend mapping support are validated by the residency manager.
+            }
+            WeightResidencyPolicy::Streaming | WeightResidencyPolicy::Hybrid => {
+                if effective_budget == 0 {
+                    return Err("configured weight memory budget must be positive".into());
+                }
+                let plan = ExecutionPlan::from_index(index, &config)
+                    .map_err(|err| format!("failed to build execution plan: {err}"))?;
+                let reqs = plan
+                    .budget_requirements(&self.residency)
+                    .map_err(|err| format!("failed to compute residency budget: {err}"))?;
+                if effective_budget < reqs.selected_min_feasible_bytes {
+                    return Err(format!(
+                        "configured {} weight budget ({effective_budget} bytes) is below minimum feasible budget ({} bytes; largest tensor {:?} = {} bytes, largest layer = {} bytes, io_buffer = {} bytes)",
+                        self.residency.policy,
+                        reqs.selected_min_feasible_bytes,
+                        reqs.largest_tensor_name,
+                        reqs.largest_tensor_bytes,
+                        reqs.largest_layer_bytes,
+                        reqs.io_buffer_bytes
+                    ));
+                }
+            }
         }
         Ok(())
     }

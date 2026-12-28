@@ -1,0 +1,432 @@
+{
+  "status": "PASS",
+  "captured_at_utc": "2026-12-27T18:55:25Z",
+  "checkpoint": "zenteiq-ai/Dhir-2B@7cbe444cd1e45e25197cfa0f683b2cb575858169",
+  "rif_sha256": "0feb5af5be8796d6e89999afacbc14d687e1ddb07985f5f4fc76e422d5a497e5",
+  "prefixes_evaluated": [
+    1,
+    4,
+    16,
+    32,
+    128
+  ],
+  "active_tier": "x86_64-avx2-fma-f16c",
+  "worker_count": 4,
+  "kv_cache_layout": "head-major",
+  "attention_algorithm": "auto",
+  "grouped_projections_enabled": true,
+  "total_unique_weight_bytes": 4060334080,
+  "configured_weight_budget_bytes": 1073741824,
+  "exceeds_configured_budget_ratio": 3.7814807891845703,
+  "explicit_allocations_within_budget": true,
+  "transformed_weight_bytes": 0,
+  "shared_output_handle": true,
+  "logits_128_vs_independent_fp32_reference": {
+    "max_abs": 6.198883056640625e-05,
+    "mean_abs": 3.5033903431624935e-06,
+    "rmse": 4.555024639784073e-06,
+    "max_rel_floor_1e_3": 4.486260038796671e-05,
+    "cosine": 0.9999999999998692,
+    "nan": 0,
+    "inf": 0,
+    "bit_exact": false,
+    "top1_matches": 128,
+    "top5_set_matches": 128,
+    "positions": 128,
+    "per_prefix": {
+      "1": {
+        "expected_top5": [
+          16087,
+          9,
+          1275,
+          1377,
+          1376
+        ],
+        "actual_top5": [
+          16087,
+          9,
+          1275,
+          1377,
+          1376
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.9063196182250977
+      },
+      "4": {
+        "expected_top5": [
+          101679,
+          98040,
+          90718,
+          3873,
+          5560
+        ],
+        "actual_top5": [
+          101679,
+          98040,
+          90718,
+          3873,
+          5560
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.18154454231262207
+      },
+      "16": {
+        "expected_top5": [
+          3590,
+          4035,
+          4722,
+          5278,
+          65391
+        ],
+        "actual_top5": [
+          3590,
+          4035,
+          4722,
+          5278,
+          65391
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.5841867923736572
+      },
+      "32": {
+        "expected_top5": [
+          1579,
+          1376,
+          1402,
+          1668,
+          1910
+        ],
+        "actual_top5": [
+          1579,
+          1376,
+          1402,
+          1668,
+          1910
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.17104244232177734
+      },
+      "128": {
+        "expected_top5": [
+          1659,
+          1664,
+          1652,
+          1635,
+          2571
+        ],
+        "actual_top5": [
+          1659,
+          1664,
+          1652,
+          1635,
+          2571
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.4932386875152588
+      }
+    }
+  },
+  "logits_32_vs_independent_fp32_reference": {
+    "max_abs": 6.198883056640625e-05,
+    "mean_abs": 3.95403745301337e-06,
+    "rmse": 5.3577260035580956e-06,
+    "max_rel_floor_1e_3": 1.0875698559713113e-05,
+    "cosine": 0.999999999999895,
+    "nan": 0,
+    "inf": 0,
+    "bit_exact": false,
+    "top1_matches": 32,
+    "top5_set_matches": 32,
+    "positions": 32,
+    "per_prefix": {
+      "1": {
+        "expected_top5": [
+          16087,
+          9,
+          1275,
+          1377,
+          1376
+        ],
+        "actual_top5": [
+          16087,
+          9,
+          1275,
+          1377,
+          1376
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.9063196182250977
+      },
+      "4": {
+        "expected_top5": [
+          101679,
+          98040,
+          90718,
+          3873,
+          5560
+        ],
+        "actual_top5": [
+          101679,
+          98040,
+          90718,
+          3873,
+          5560
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.18154454231262207
+      },
+      "16": {
+        "expected_top5": [
+          3590,
+          4035,
+          4722,
+          5278,
+          65391
+        ],
+        "actual_top5": [
+          3590,
+          4035,
+          4722,
+          5278,
+          65391
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.5841867923736572
+      },
+      "32": {
+        "expected_top5": [
+          1579,
+          1376,
+          1402,
+          1668,
+          1910
+        ],
+        "actual_top5": [
+          1579,
+          1376,
+          1402,
+          1668,
+          1910
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.17104244232177734
+      }
+    }
+  },
+  "logits_32_vs_streaming_scalar_reference": {
+    "max_abs": 0.0001735687255859375,
+    "mean_abs": 1.4988041641572636e-05,
+    "rmse": 1.9361487693987252e-05,
+    "max_rel_floor_1e_3": 2.772487018609034e-05,
+    "cosine": 0.9999999999991507,
+    "nan": 0,
+    "inf": 0,
+    "bit_exact": false,
+    "top1_matches": 32,
+    "top5_set_matches": 32,
+    "positions": 32,
+    "per_prefix": {
+      "1": {
+        "expected_top5": [
+          16087,
+          9,
+          1275,
+          1377,
+          1376
+        ],
+        "actual_top5": [
+          16087,
+          9,
+          1275,
+          1377,
+          1376
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.906315803527832
+      },
+      "4": {
+        "expected_top5": [
+          101679,
+          98040,
+          90718,
+          3873,
+          5560
+        ],
+        "actual_top5": [
+          101679,
+          98040,
+          90718,
+          3873,
+          5560
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.18154335021972656
+      },
+      "16": {
+        "expected_top5": [
+          3590,
+          4035,
+          4722,
+          5278,
+          65391
+        ],
+        "actual_top5": [
+          3590,
+          4035,
+          4722,
+          5278,
+          65391
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.5842065811157227
+      },
+      "32": {
+        "expected_top5": [
+          1579,
+          1376,
+          1402,
+          1668,
+          1910
+        ],
+        "actual_top5": [
+          1579,
+          1376,
+          1402,
+          1668,
+          1910
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.1710340976715088
+      }
+    }
+  },
+  "cached_prefill_vs_uncached_pos32": {
+    "max_abs": 9.5367431640625e-06,
+    "mean_abs": 2.0190000213915482e-06,
+    "rmse": 2.4639670479128203e-06,
+    "max_rel_floor_1e_3": 8.048944018789455e-07,
+    "cosine": 0.9999999999999932,
+    "nan": 0,
+    "inf": 0,
+    "bit_exact": false,
+    "top1_matches": 1,
+    "top5_set_matches": 1,
+    "positions": 1,
+    "per_prefix": {
+      "1": {
+        "expected_top5": [
+          1579,
+          1376,
+          1402,
+          1668,
+          1910
+        ],
+        "actual_top5": [
+          1579,
+          1376,
+          1402,
+          1668,
+          1910
+        ],
+        "top1_match": true,
+        "top5_set_match": true,
+        "top1_margin": 0.17104363441467285
+      }
+    }
+  },
+  "greedy_4_token_ids": [
+    1579,
+    1080,
+    1825,
+    1579
+  ],
+  "greedy_4_matches_scalar": true,
+  "kv_invariants": {
+    "allocated_bytes": 7340032,
+    "context_limit_error": "KV cache context limit exceeded: requested 6 token(s), max_seq_len is 2",
+    "context_limit_rejected_and_clean": true,
+    "logical_bytes_per_token": 229376,
+    "memory_budget_error": "KV cache memory budget exceeded: 6 token(s) require 1376256 bytes, budget is 458752 bytes",
+    "memory_budget_rejected_and_clean": true,
+    "reset_reuse_bit_exact": true,
+    "reset_seq_len": 0,
+    "rollback_bit_exact": true,
+    "rollback_error": "token id 132071 out of bounds for vocab size 131072",
+    "rollback_len_preserved": true,
+    "sequence_isolation_bit_exact": true,
+    "utilized_bytes_at_seq_len": 1605632
+  },
+  "residency": {
+    "acquisitions": 3110,
+    "background_io_ms": 62861.4824,
+    "cache_hit_bytes": 0,
+    "cache_hits": 0,
+    "cache_miss_bytes": 40604004352,
+    "cache_misses": 3110,
+    "coalesced_read_runs": 0,
+    "configured_budget_bytes": 1073741824,
+    "effective_prefetch_depth": 1,
+    "evicted_bytes": 47125935616,
+    "evictions": 3667,
+    "foreground_load_ms": 16879.1063,
+    "hybrid_cache_policy": "pinned",
+    "io_read_ops": 3842,
+    "layer_granularity": "full-layer",
+    "mapped_virtual_bytes": 0,
+    "minimum_feasible_budget_bytes": 33816576,
+    "model_prepare_s": 0.0010044,
+    "overlapped_io_ms": 40611.899152,
+    "peak_active_lease_bytes": 536870912,
+    "peak_explicitly_resident_bytes": 1073741824,
+    "peak_in_flight_bytes": 1073741824,
+    "peak_io_buffer_bytes": 0,
+    "permanently_resident_bytes": 0,
+    "pinned_layer_count": 0,
+    "pinned_owner_count": 0,
+    "prefetch_hit_rate_pct": 78.87096774193549,
+    "prefetch_hits": 2445,
+    "prefetch_misses": 655,
+    "prefetch_requests_completed": 292,
+    "prefetch_requests_scheduled": 292,
+    "prefetch_wait_ms": 31725.9733,
+    "prefetch_wasted_bytes": 6648436736,
+    "range_embedding_enabled": true,
+    "requested_policy": "streaming",
+    "requested_weight_bytes": 40604004352,
+    "selected_policy": "streaming",
+    "snapshot_creation_s": 25.7304917,
+    "source_kind": "private-snapshot-file",
+    "tiled_vocab_active": false,
+    "total_model_weight_bytes": 4060334080,
+    "user_space_bytes_read": 47789312000,
+    "validation_s": 11.8396222,
+    "vocab_tile_rows": 0
+  },
+  "timings": {
+    "rif_open_s": 37.5705537,
+    "model_prepare_s": 0.0563716,
+    "forward_128_s": 10.9801652,
+    "total_wall_128_s": 109.09552050000639,
+    "prefill_32_plus_4greedy_wall_s": 68.61403860000428
+  },
+  "process_metrics": {
+    "peak_working_set_bytes": 1100156928,
+    "peak_pagefile_bytes": 1120960512,
+    "page_fault_count": 11838776,
+    "io_read_transfer_bytes": 55923934473,
+    "avail_phys_before_bytes": 2684751872
+  }
+}

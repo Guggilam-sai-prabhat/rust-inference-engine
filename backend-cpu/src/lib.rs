@@ -17,17 +17,21 @@ pub mod thread_pool;
 pub use buffer_pool::BufferPoolStats;
 pub use dispatch::{CpuExecutionMode, CpuKernelReport, ParallelWorkload};
 pub use features::{Aarch64Features, CpuArch, CpuCapabilities, SimdTier, X86Features};
-pub use kvcache::CpuKvCache;
+pub use kvcache::{
+    CpuAttentionAlgorithm, CpuKvCache, CpuKvCacheLayout, CpuKvCacheMemoryDetails,
+    DEFAULT_ATTENTION_TILE_SIZE, MAX_ATTENTION_TILE_SIZE,
+};
 pub use profiler::{
     CpuProfileSnapshot, CpuProfiler, EncodingOpStats, OpTimingStats, ProfileOp, ProfilingMode,
 };
 pub use thread_pool::{CpuThreadPool, ThreadCount, ThreadPoolStats, MAX_CPU_THREADS};
 
 use buffer_pool::{CpuBufferPool, PooledBuffer};
-use dispatch::CpuKernelDispatcher;
+use dispatch::{CpuKernelDispatcher, RopeTrigSnapshot};
 use engine_backend::{
     Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCache, KvCacheConfig,
-    KvCacheSpec, Result, WeightEncoding, DEFAULT_MAX_KV_CACHE_BYTES,
+    KvCacheSpec, LinearProjection, Result, SharedWeightBytes, WeightEncoding,
+    DEFAULT_MAX_KV_CACHE_BYTES,
 };
 use engine_tensor::{bf16_bits_to_f32, f16_bits_to_f32, DType};
 use std::collections::HashMap;
@@ -78,6 +82,16 @@ pub struct CpuBackendConfig {
     pub decode_threads: Option<usize>,
     /// Optional explicit thread cap for multi-token prompt prefill.
     pub prefill_threads: Option<usize>,
+    /// Private CPU KV cache storage layout (`HeadMajor` default for Auto/Optimized,
+    /// `TokenMajor` always used for `ScalarReference`).
+    pub kv_cache_layout: CpuKvCacheLayout,
+    /// CPU attention algorithm selection policy (`Auto` selects `SimdTiled` on
+    /// longer contexts and `SimdStandard` on short contexts, independent of thread count).
+    pub attention_algorithm: CpuAttentionAlgorithm,
+    /// KV block tile length `BC` (`1..=128`, default `64`) for online tiled softmax.
+    pub attention_tile_size: usize,
+    /// Enable coordinated grouped same-input linear projections (`Q/K/V`, `Gate/Up`).
+    pub grouped_projections: bool,
 }
 
 impl Default for CpuBackendConfig {
@@ -92,6 +106,10 @@ impl Default for CpuBackendConfig {
             threads: ThreadCount::Auto,
             decode_threads: None,
             prefill_threads: None,
+            kv_cache_layout: CpuKvCacheLayout::HeadMajor,
+            attention_algorithm: CpuAttentionAlgorithm::Auto,
+            attention_tile_size: DEFAULT_ATTENTION_TILE_SIZE,
+            grouped_projections: true,
         }
     }
 }
@@ -107,6 +125,10 @@ impl From<CpuReferenceConfig> for CpuBackendConfig {
             threads: ThreadCount::Fixed(1),
             decode_threads: Some(1),
             prefill_threads: Some(1),
+            kv_cache_layout: CpuKvCacheLayout::TokenMajor,
+            attention_algorithm: CpuAttentionAlgorithm::ScalarBaseline,
+            attention_tile_size: DEFAULT_ATTENTION_TILE_SIZE,
+            grouped_projections: false,
         }
     }
 }
@@ -148,9 +170,48 @@ impl CpuBackendConfig {
         self.prefill_threads = Some(count);
         self
     }
+
+    pub const fn with_kv_cache_layout(mut self, layout: CpuKvCacheLayout) -> Self {
+        self.kv_cache_layout = layout;
+        self
+    }
+
+    pub const fn with_attention_algorithm(mut self, algo: CpuAttentionAlgorithm) -> Self {
+        self.attention_algorithm = algo;
+        self
+    }
+
+    pub const fn with_attention_tile_size(mut self, tile_size: usize) -> Self {
+        self.attention_tile_size = tile_size;
+        self
+    }
+
+    pub const fn with_grouped_projections(mut self, enabled: bool) -> Self {
+        self.grouped_projections = enabled;
+        self
+    }
 }
 
-type RopeFreqCache = Arc<Mutex<HashMap<(u32, usize), Arc<[f32]>>>>;
+/// Hard memory cap for cached RoPE `(cos, sin)` tables per `CpuBackend` (`8 MiB`).
+pub const MAX_ROPE_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// Lazy position chunk increment when extending cached RoPE `(cos, sin)` tables.
+const ROPE_GROWTH_CHUNK_POSITIONS: usize = 64;
+
+#[derive(Debug)]
+struct RopeTrigEntry {
+    inv_freq: Arc<[f32]>,
+    cached_positions: usize,
+    cos: Arc<Vec<f32>>,
+    sin: Arc<Vec<f32>>,
+}
+
+#[derive(Debug, Default)]
+struct RopeTrigCacheState {
+    entries: HashMap<(u32, usize), RopeTrigEntry>,
+    total_bytes: usize,
+}
+
+type RopeTrigCache = Arc<Mutex<RopeTrigCacheState>>;
 
 /// Runtime-dispatching CPU backend supporting both multithreaded/single-threaded
 /// `ExactFp32Simd` optimized kernels (`AVX2 + FMA + F16C` / `AVX2 + FMA` /
@@ -165,7 +226,8 @@ pub struct CpuBackend {
     buffer_pool: Arc<CpuBufferPool>,
     profiler: Option<Arc<CpuProfiler>>,
     peak_temp_buffer_bytes: Arc<AtomicU64>,
-    rope_inv_freq_cache: RopeFreqCache,
+    rope_table_bytes: Arc<AtomicU64>,
+    rope_trig_cache: RopeTrigCache,
 }
 
 impl Default for CpuBackend {
@@ -304,7 +366,8 @@ impl CpuBackend {
             buffer_pool: CpuBufferPool::new(),
             profiler,
             peak_temp_buffer_bytes: Arc::new(AtomicU64::new(0)),
-            rope_inv_freq_cache: Arc::new(Mutex::new(HashMap::new())),
+            rope_table_bytes: Arc::new(AtomicU64::new(0)),
+            rope_trig_cache: Arc::new(Mutex::new(RopeTrigCacheState::default())),
         })
     }
 
@@ -359,14 +422,42 @@ impl CpuBackend {
     /// per-encoding/per-operation kernel implementations, transformed-weight
     /// memory (0 bytes), per-worker scratch memory, and activation buffer pool stats.
     pub fn kernel_report(&self) -> CpuKernelReport {
+        let effective_layout = self.effective_kv_cache_layout();
+        let effective_algo = if self.dispatcher.mode() == CpuExecutionMode::ScalarReference {
+            CpuAttentionAlgorithm::ScalarBaseline
+        } else {
+            self.config.attention_algorithm
+        };
+        let effective_grouped = self.config.grouped_projections
+            && self.dispatcher.mode() != CpuExecutionMode::ScalarReference;
         self.dispatcher.report(
             self.config.threads,
             self.decode_threads,
             self.prefill_threads,
+            effective_layout,
+            effective_algo,
+            self.config
+                .attention_tile_size
+                .clamp(1, MAX_ATTENTION_TILE_SIZE),
+            effective_grouped,
             self.peak_temp_buffer_bytes(),
+            self.rope_table_bytes(),
             self.thread_pool.stats(),
             self.buffer_pool.stats(),
         )
+    }
+
+    pub fn effective_kv_cache_layout(&self) -> CpuKvCacheLayout {
+        if self.dispatcher.mode() == CpuExecutionMode::ScalarReference {
+            CpuKvCacheLayout::TokenMajor
+        } else {
+            self.config.kv_cache_layout
+        }
+    }
+
+    /// Peak aggregate attention score scratch memory across all workers.
+    pub fn peak_attention_scratch_bytes(&self) -> u64 {
+        self.thread_pool.peak_attention_scratch_bytes()
     }
 
     /// Peak per-worker activation packing buffer memory (`A_pack`, bounded `<= 66 KiB`).
@@ -394,12 +485,13 @@ impl CpuBackend {
             .fetch_max(bytes, Ordering::Relaxed);
     }
 
-    fn alloc_zeroed(&self, len: usize) -> (Vec<f32>, bool) {
-        self.buffer_pool.checkout_zeroed(len)
+    /// Current aggregate bytes retained in this backend's bounded RoPE `(cos, sin)` tables.
+    pub fn rope_table_bytes(&self) -> u64 {
+        self.rope_table_bytes.load(Ordering::Relaxed)
     }
 
-    fn alloc_empty(&self, cap: usize) -> (Vec<f32>, bool) {
-        self.buffer_pool.checkout_empty(cap)
+    fn alloc_overwrite(&self, len: usize) -> (Vec<f32>, bool) {
+        self.buffer_pool.checkout_overwrite(len)
     }
 
     fn wrap_tensor(&self, shape: Vec<usize>, data: Vec<f32>) -> CpuTensor {
@@ -409,23 +501,110 @@ impl CpuBackend {
         }
     }
 
-    fn get_or_compute_rope_inv_freq(&self, theta: f32, head_dim: usize) -> Arc<[f32]> {
+    fn get_or_extend_rope_table(
+        &self,
+        theta: f32,
+        head_dim: usize,
+        needed_end_pos: usize,
+    ) -> (Arc<[f32]>, Option<RopeTrigSnapshot>) {
         let key = (theta.to_bits(), head_dim);
-        if let Ok(guard) = self.rope_inv_freq_cache.lock() {
-            if let Some(existing) = guard.get(&key) {
-                return Arc::clone(existing);
+        let half = head_dim / 2;
+        let use_trig_table = self.dispatcher.mode() != CpuExecutionMode::ScalarReference;
+
+        let Ok(mut guard) = self.rope_trig_cache.lock() else {
+            let inv_freq = compute_rope_inv_freq(theta, head_dim);
+            return (inv_freq, None);
+        };
+
+        // Ensure entry exists with precomputed `inv_freq`.
+        if !guard.entries.contains_key(&key) {
+            let inv_freq = compute_rope_inv_freq(theta, head_dim);
+            let inv_bytes = half.saturating_mul(std::mem::size_of::<f32>());
+            guard.total_bytes = guard.total_bytes.saturating_add(inv_bytes);
+            guard.entries.insert(
+                key,
+                RopeTrigEntry {
+                    inv_freq,
+                    cached_positions: 0,
+                    cos: Arc::new(Vec::new()),
+                    sin: Arc::new(Vec::new()),
+                },
+            );
+            self.rope_table_bytes
+                .store(guard.total_bytes as u64, Ordering::Relaxed);
+        }
+
+        if !use_trig_table {
+            let inv = Arc::clone(&guard.entries.get(&key).expect("inserted above").inv_freq);
+            return (inv, None);
+        }
+
+        // Compute bounded lazy growth target respecting both `max_context_len` and `MAX_ROPE_CACHE_BYTES`.
+        let bytes_per_pos = half
+            .checked_mul(2)
+            .and_then(|v| v.checked_mul(std::mem::size_of::<f32>()));
+        let current_total = guard.total_bytes;
+        let current_cached = guard
+            .entries
+            .get(&key)
+            .expect("inserted above")
+            .cached_positions;
+        if let Some(bpp) = bytes_per_pos.filter(|&b| b > 0) {
+            if needed_end_pos > current_cached && current_cached < self.config.max_context_len {
+                let remaining_budget = MAX_ROPE_CACHE_BYTES.saturating_sub(current_total);
+                let max_add_pos = remaining_budget / bpp;
+                let max_allowed_pos = current_cached
+                    .saturating_add(max_add_pos)
+                    .min(self.config.max_context_len);
+                if max_allowed_pos > current_cached {
+                    let chunked = needed_end_pos
+                        .div_ceil(ROPE_GROWTH_CHUNK_POSITIONS)
+                        .saturating_mul(ROPE_GROWTH_CHUNK_POSITIONS);
+                    let target_pos = chunked.min(max_allowed_pos);
+                    if let Some(target_elems) = target_pos.checked_mul(half) {
+                        if let Some(entry) = guard.entries.get_mut(&key) {
+                            let mut new_cos = Vec::new();
+                            let mut new_sin = Vec::new();
+                            if new_cos.try_reserve_exact(target_elems).is_ok()
+                                && new_sin.try_reserve_exact(target_elems).is_ok()
+                            {
+                                new_cos.extend_from_slice(&entry.cos);
+                                new_sin.extend_from_slice(&entry.sin);
+                                let inv = &entry.inv_freq;
+                                for pos in current_cached..target_pos {
+                                    let pos_f = pos as f32;
+                                    for i in 0..half {
+                                        let angle = pos_f * inv[i];
+                                        new_cos.push(angle.cos());
+                                        new_sin.push(angle.sin());
+                                    }
+                                }
+                                let added_bytes = (target_pos - current_cached).saturating_mul(bpp);
+                                entry.cos = Arc::new(new_cos);
+                                entry.sin = Arc::new(new_sin);
+                                entry.cached_positions = target_pos;
+                                guard.total_bytes = guard.total_bytes.saturating_add(added_bytes);
+                                self.rope_table_bytes
+                                    .store(guard.total_bytes as u64, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
             }
         }
-        let half = head_dim / 2;
-        let mut inv_freq = Vec::with_capacity(half);
-        for i in 0..half {
-            inv_freq.push(1.0f32 / theta.powf((2 * i) as f32 / (head_dim as f32)));
-        }
-        let arc: Arc<[f32]> = Arc::from(inv_freq);
-        if let Ok(mut guard) = self.rope_inv_freq_cache.lock() {
-            guard.insert(key, Arc::clone(&arc));
-        }
-        arc
+
+        let entry = guard.entries.get(&key).expect("inserted above");
+        let inv = Arc::clone(&entry.inv_freq);
+        let trig = if entry.cached_positions > 0 {
+            Some((
+                Arc::clone(&entry.cos),
+                Arc::clone(&entry.sin),
+                entry.cached_positions,
+            ))
+        } else {
+            None
+        };
+        (inv, trig)
     }
 }
 
@@ -489,7 +668,7 @@ impl CpuReferenceBackend {
 struct CpuWeightInner {
     encoding: WeightEncoding,
     shape: Vec<usize>,
-    data: Vec<u8>,
+    data: SharedWeightBytes,
 }
 
 /// Shared handle to an immutable CPU weight stored in canonical little-endian
@@ -529,7 +708,13 @@ impl CpuWeight {
 
     /// Read-only view of the preserved canonical weight bytes (dense or packed).
     pub fn packed_bytes(&self) -> &[u8] {
-        &self.inner.data
+        self.inner.data.as_slice()
+    }
+
+    /// Returns `true` when this weight borrows a validated shared/mapped backing
+    /// rather than owning a dedicated heap `Vec<u8>` buffer.
+    pub fn is_shared_backing(&self) -> bool {
+        self.inner.data.is_shared_backing()
     }
 
     /// Returns `true` when two weight handles point to the same underlying
@@ -609,13 +794,18 @@ impl Backend for CpuBackend {
     }
 
     fn create_kv_cache(&self, spec: KvCacheSpec, config: KvCacheConfig) -> Result<Self::KvCache> {
-        CpuKvCache::new(spec, config, self.config.max_kv_cache_bytes)
+        CpuKvCache::new(
+            spec,
+            config,
+            self.config.max_kv_cache_bytes,
+            self.effective_kv_cache_layout(),
+        )
     }
 
     fn reserve_kv_cache(&self, cache: &mut Self::KvCache, target_tokens: usize) -> Result<()> {
         let t0 = self.profiler.as_ref().map(|_| Instant::now());
         let before_cap = cache.capacity_tokens();
-        let res = cache.reserve(target_tokens);
+        let res = cache.reserve_tracked(target_tokens);
         if let Some(p) = self.profiler.as_deref() {
             let ns = t0.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let after_cap = cache.capacity_tokens();
@@ -626,10 +816,25 @@ impl Backend for CpuBackend {
                 0
             };
             let (alloc_ns, alloc_count) = if grown_bytes > 0 {
-                (ns, (cache.spec().layer_count * 2) as u64)
+                let allocs = match cache.layout() {
+                    CpuKvCacheLayout::HeadMajor => {
+                        (cache.spec().layer_count * cache.spec().kv_heads * 2) as u64
+                    }
+                    CpuKvCacheLayout::TokenMajor => (cache.spec().layer_count * 2) as u64,
+                };
+                (ns, allocs)
             } else {
                 (0, 0)
             };
+            if let Ok((true, copied_bytes, growth_ns)) = res {
+                p.record_substage(
+                    ProfileOp::KvCacheGrowth,
+                    1,
+                    growth_ns,
+                    after_cap as u64,
+                    copied_bytes,
+                );
+            }
             p.record_op(
                 ProfileOp::KvCacheReserve,
                 ns,
@@ -641,7 +846,7 @@ impl Backend for CpuBackend {
                 grown_bytes,
             );
         }
-        res
+        res.map(|_| ())
     }
 
     fn cached_causal_gqa(
@@ -669,6 +874,9 @@ impl Backend for CpuBackend {
             v,
             start_pos,
             scale,
+            &self.dispatcher,
+            self.config.attention_algorithm,
+            self.config.attention_tile_size,
             &self.thread_pool,
             max_workers,
             &self.buffer_pool,
@@ -736,7 +944,7 @@ impl Backend for CpuBackend {
             inner: Arc::new(CpuWeightInner {
                 encoding: WeightEncoding::Dense(dtype),
                 shape,
-                data: raw_le_bytes,
+                data: SharedWeightBytes::from_vec(raw_le_bytes),
             }),
         })
     }
@@ -779,9 +987,86 @@ impl Backend for CpuBackend {
             inner: Arc::new(CpuWeightInner {
                 encoding: WeightEncoding::Block(encoding),
                 shape,
-                data: packed_bytes,
+                data: SharedWeightBytes::from_vec(packed_bytes),
             }),
         })
+    }
+
+    fn upload_shared_weight(
+        &self,
+        encoding: WeightEncoding,
+        shape: Vec<usize>,
+        payload_bytes: SharedWeightBytes,
+    ) -> Result<Self::Weight> {
+        match encoding {
+            WeightEncoding::Dense(dtype) => {
+                if !dtype.is_dense_float() {
+                    return Err(BackendError::UnsupportedDType {
+                        op: "upload_shared_weight",
+                        dtype,
+                    });
+                }
+                let expected_bytes = dtype.checked_storage_bytes(&shape).ok_or_else(|| {
+                    BackendError::ShapeMismatch {
+                        op: "upload_shared_weight",
+                        message: format!("shape {shape:?} overflows byte size for {dtype}"),
+                    }
+                })?;
+                if payload_bytes.len() != expected_bytes {
+                    return Err(BackendError::ShapeMismatch {
+                        op: "upload_shared_weight",
+                        message: format!(
+                            "shape {shape:?} ({dtype}) expects {expected_bytes} bytes, got {}",
+                            payload_bytes.len()
+                        ),
+                    });
+                }
+            }
+            WeightEncoding::Block(block_enc) => {
+                let spec = block_enc.spec();
+                let expected_bytes = block_enc.checked_payload_bytes(&shape).ok_or_else(|| {
+                    BackendError::ShapeMismatch {
+                        op: "upload_shared_weight",
+                        message: format!(
+                            "shape {shape:?} is invalid or not aligned to {} block size {}",
+                            spec.name, spec.elements
+                        ),
+                    }
+                })?;
+                if payload_bytes.len() != expected_bytes {
+                    return Err(BackendError::ShapeMismatch {
+                        op: "upload_shared_weight",
+                        message: format!(
+                            "shape {shape:?} ({}) expects {expected_bytes} packed bytes, got {}",
+                            spec.name,
+                            payload_bytes.len()
+                        ),
+                    });
+                }
+                for (block_idx, block) in payload_bytes
+                    .as_slice()
+                    .chunks_exact(spec.bytes)
+                    .enumerate()
+                {
+                    spec.validate_block(block)
+                        .map_err(|err| BackendError::InvalidArgument {
+                            op: "upload_shared_weight",
+                            message: format!("invalid {} block {block_idx}: {err}", spec.name),
+                        })?;
+                }
+            }
+        }
+        Ok(CpuWeight {
+            inner: Arc::new(CpuWeightInner {
+                encoding,
+                shape,
+                data: payload_bytes,
+            }),
+        })
+    }
+
+    fn supports_zero_copy_shared_weights(&self) -> bool {
+        true
     }
 
     fn weight_encoding(&self, weight: &Self::Weight) -> WeightEncoding {
@@ -840,7 +1125,7 @@ impl Backend for CpuBackend {
             }
         })?;
         let t_alloc = profiler.map(|_| Instant::now());
-        let (mut out, alloc_fresh) = self.alloc_zeroed(total);
+        let (mut out, alloc_fresh) = self.alloc_overwrite(total);
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
         let mut decode_ns = 0u64;
         let mut blocks_decoded = 0u64;
@@ -864,7 +1149,7 @@ impl Backend for CpuBackend {
                             vocab_size,
                         });
                     }
-                    let src = &table.inner.data[idx * row_bytes..(idx + 1) * row_bytes];
+                    let src = &table.packed_bytes()[idx * row_bytes..(idx + 1) * row_bytes];
                     let dst = &mut out[pos * hidden_size..(pos + 1) * hidden_size];
                     decode_slice(dtype, src, dst);
                 }
@@ -891,7 +1176,7 @@ impl Backend for CpuBackend {
                             vocab_size,
                         });
                     }
-                    let src = &table.inner.data[idx * row_bytes..(idx + 1) * row_bytes];
+                    let src = &table.packed_bytes()[idx * row_bytes..(idx + 1) * row_bytes];
                     let dst = &mut out[pos * hidden_size..(pos + 1) * hidden_size];
                     if time_blocks {
                         let (blks, ns) = quant::decode_row_timed(block_enc, src, dst);
@@ -982,62 +1267,32 @@ impl Backend for CpuBackend {
             });
         };
         let t_alloc = profiler.map(|_| Instant::now());
-        let (mut out, alloc_fresh) = self.alloc_zeroed(input.data.len());
+        let (mut out, alloc_fresh) = self.alloc_overwrite(input.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        let w_bytes = &weight.inner.data;
-        for (src_row, dst_row) in input
-            .data
-            .chunks_exact(last_dim)
-            .zip(out.chunks_exact_mut(last_dim))
-        {
-            let mut sum_sq = 0.0f32;
-            for &x in src_row {
-                sum_sq += x * x;
-            }
-            let inv_rms = 1.0f32 / (sum_sq / (last_dim as f32) + eps).sqrt();
-            match dtype {
-                DType::F32 => {
-                    for ((&x, w), y) in src_row
-                        .iter()
-                        .zip(w_bytes.chunks_exact(4))
-                        .zip(dst_row.iter_mut())
-                    {
-                        let g = f32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-                        *y = (x * inv_rms) * g;
-                    }
-                }
-                DType::F16 => {
-                    for ((&x, w), y) in src_row
-                        .iter()
-                        .zip(w_bytes.chunks_exact(2))
-                        .zip(dst_row.iter_mut())
-                    {
-                        let g = f16_bits_to_f32(u16::from_le_bytes([w[0], w[1]]));
-                        *y = (x * inv_rms) * g;
-                    }
-                }
-                DType::BF16 => {
-                    for ((&x, w), y) in src_row
-                        .iter()
-                        .zip(w_bytes.chunks_exact(2))
-                        .zip(dst_row.iter_mut())
-                    {
-                        let g = bf16_bits_to_f32(u16::from_le_bytes([w[0], w[1]]));
-                        *y = (x * inv_rms) * g;
-                    }
-                }
-                other => {
-                    return Err(BackendError::UnsupportedDType {
-                        op: "rms_norm",
-                        dtype: other,
-                    });
-                }
-            }
-        }
+        let w_bytes = weight.packed_bytes();
+        let max_workers = if input.data.len() / last_dim <= 1 {
+            self.decode_threads
+        } else {
+            self.prefill_threads
+        };
+        let sync_ns = self.dispatcher.rms_norm_parallel(
+            &self.thread_pool,
+            max_workers,
+            input,
+            weight,
+            dtype,
+            eps,
+            last_dim,
+            &mut out,
+            profiler.is_some(),
+        )?;
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let elem_bytes = (out.len() * 4) as u64;
             let alloc_bytes = if alloc_fresh { elem_bytes } else { 0 };
+            if sync_ns > 0 {
+                p.record_substage(ProfileOp::ThreadPoolSync, 1, sync_ns, out.len() as u64, 0);
+            }
             p.record_op(
                 ProfileOp::RmsNorm,
                 inclusive_ns,
@@ -1081,9 +1336,9 @@ impl Backend for CpuBackend {
         }
         let (n, k) = (*n, *k);
         let t_alloc = profiler.map(|_| Instant::now());
-        let (mut out, alloc_fresh) = self.alloc_zeroed(n);
+        let (mut out, alloc_fresh) = self.alloc_overwrite(n);
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        let w_data = &weight.inner.data;
+        let w_data = weight.packed_bytes();
         let is_quant = weight.is_quantized();
         let time_blocks =
             profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
@@ -1179,9 +1434,9 @@ impl Backend for CpuBackend {
                 message: "output size overflow".into(),
             })?;
         let t_alloc = profiler.map(|_| Instant::now());
-        let (mut out, alloc_fresh) = self.alloc_zeroed(total);
+        let (mut out, alloc_fresh) = self.alloc_overwrite(total);
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        let w_data = &weight.inner.data;
+        let w_data = weight.packed_bytes();
         let is_quant = weight.is_quantized();
         let blocked_dense = self.dispatcher.uses_blocked_dense_matmul();
         let time_blocks =
@@ -1279,6 +1534,29 @@ impl Backend for CpuBackend {
                 message: format!("expected rank-2 input [m, k], got {:?}", input.shape),
             });
         };
+        if let Some(bias) = bias {
+            let WeightEncoding::Dense(_) = bias.encoding() else {
+                return Err(BackendError::UnsupportedEncoding {
+                    op: "linear",
+                    encoding: bias.encoding(),
+                });
+            };
+            let [n, _] = weight.shape() else {
+                return Err(BackendError::ShapeMismatch {
+                    op: "linear",
+                    message: format!("expected rank-2 weight [n, k], got {:?}", weight.shape()),
+                });
+            };
+            if bias.shape() != [*n] {
+                return Err(BackendError::ShapeMismatch {
+                    op: "linear",
+                    message: format!(
+                        "bias shape {:?} does not match output width [{n}]",
+                        bias.shape()
+                    ),
+                });
+            }
+        }
         let mut out = if *m == 1 {
             self.matvec(input, weight)?
         } else {
@@ -1288,47 +1566,271 @@ impl Backend for CpuBackend {
             let profiler = self.profiler.as_deref();
             let t_bias = profiler.map(|_| Instant::now());
             let WeightEncoding::Dense(bias_dtype) = bias.encoding() else {
-                return Err(BackendError::UnsupportedEncoding {
-                    op: "linear",
-                    encoding: bias.encoding(),
-                });
+                unreachable!();
             };
             let n = out.shape[1];
-            if bias.shape() != [n] {
-                return Err(BackendError::ShapeMismatch {
-                    op: "linear",
-                    message: format!(
-                        "bias shape {:?} does not match output width [{n}]",
-                        bias.shape()
-                    ),
-                });
-            }
             let t_alloc = profiler.map(|_| Instant::now());
-            let mut decoded_bias = vec![0.0f32; n];
-            let mut out_vec = out.data.to_vec();
+            let (mut decoded_bias, bias_fresh) = self.alloc_overwrite(n);
+            let (mut out_vec, out_fresh) = self.alloc_overwrite(out.data.len());
             let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            decode_slice(bias_dtype, &bias.inner.data, &mut decoded_bias);
+            out_vec.copy_from_slice(out.as_slice());
+            decode_slice(bias_dtype, bias.packed_bytes(), &mut decoded_bias);
             for row in out_vec.chunks_exact_mut(n) {
                 for (y, &b) in row.iter_mut().zip(decoded_bias.iter()) {
                     *y += b;
                 }
             }
+            drop(self.buffer_pool.wrap(decoded_bias));
             out.data = self.buffer_pool.wrap(out_vec);
             if let Some(p) = profiler {
                 let ns = t_bias.map_or(0, |t| t.elapsed().as_nanos() as u64);
+                let alloc_cnt = u64::from(bias_fresh) + u64::from(out_fresh);
+                let alloc_b = (if bias_fresh { n * 4 } else { 0 }
+                    + if out_fresh { out.data.len() * 4 } else { 0 })
+                    as u64;
                 p.record_op(
                     ProfileOp::LinearBiasAdd,
                     ns,
                     0,
                     alloc_ns,
-                    1,
-                    (n * 4) as u64,
+                    alloc_cnt,
+                    alloc_b,
                     out.data.len() as u64,
                     bias.inner.data.len() as u64,
                 );
             }
         }
         Ok(out)
+    }
+
+    fn linear_grouped(
+        &self,
+        input: &Self::Tensor,
+        projections: &[LinearProjection<'_, Self::Weight>],
+    ) -> Result<Vec<Self::Tensor>> {
+        if projections.is_empty() {
+            return Ok(Vec::new());
+        }
+        if projections.len() == 1 {
+            return Ok(vec![self.linear(
+                input,
+                projections[0].weight,
+                projections[0].bias,
+            )?]);
+        }
+
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
+
+        let [m, k] = input.shape.as_slice() else {
+            return Err(BackendError::ShapeMismatch {
+                op: "linear_grouped",
+                message: format!("expected rank-2 input [m, k], got {:?}", input.shape),
+            });
+        };
+        let (m, k) = (*m, *k);
+
+        // Upfront validation across ALL projections so any shape/encoding error
+        // fails atomically without returning partial results.
+        let mut out_widths = Vec::with_capacity(projections.len());
+        for proj in projections {
+            let [n_p, wk_p] = proj.weight.shape() else {
+                return Err(BackendError::ShapeMismatch {
+                    op: "linear_grouped",
+                    message: format!(
+                        "expected rank-2 weight [n, k], got {:?}",
+                        proj.weight.shape()
+                    ),
+                });
+            };
+            if *wk_p != k {
+                return Err(BackendError::ShapeMismatch {
+                    op: "linear_grouped",
+                    message: format!("inner dimension mismatch: input k={k}, weight k={wk_p}"),
+                });
+            }
+            let _ = m
+                .checked_mul(*n_p)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op: "linear_grouped",
+                    message: "output size overflow".into(),
+                })?;
+            if let Some(bias) = proj.bias {
+                let WeightEncoding::Dense(_) = bias.encoding() else {
+                    return Err(BackendError::UnsupportedEncoding {
+                        op: "linear_grouped",
+                        encoding: bias.encoding(),
+                    });
+                };
+                if bias.shape() != [*n_p] {
+                    return Err(BackendError::ShapeMismatch {
+                        op: "linear_grouped",
+                        message: format!(
+                            "bias shape {:?} does not match output width [{n_p}]",
+                            bias.shape()
+                        ),
+                    });
+                }
+            }
+            out_widths.push(*n_p);
+        }
+
+        let time_blocks =
+            profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
+        if self.dispatcher.mode() == CpuExecutionMode::ScalarReference
+            || !self.config.grouped_projections
+            || time_blocks
+        {
+            let mut results = Vec::with_capacity(projections.len());
+            for proj in projections {
+                results.push(self.linear(input, proj.weight, proj.bias)?);
+            }
+            return Ok(results);
+        }
+
+        let weights: Vec<CpuWeight> = projections.iter().map(|p| p.weight.clone()).collect();
+        let t_alloc = profiler.map(|_| Instant::now());
+        let mut outs: Vec<Vec<f32>> = Vec::with_capacity(projections.len());
+        let mut alloc_count = 0u64;
+        let mut alloc_bytes = 0u64;
+        for &n_p in &out_widths {
+            let len = m * n_p;
+            let (buf, fresh) = self.alloc_overwrite(len);
+            if fresh {
+                alloc_count += 1;
+                alloc_bytes += (len * 4) as u64;
+            }
+            outs.push(buf);
+        }
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
+
+        let (q_metrics_list, _used_workers, sync_ns) = if m == 1 {
+            self.dispatcher.matvec_grouped_parallel(
+                &self.thread_pool,
+                self.decode_threads,
+                &weights,
+                input,
+                &mut outs,
+                k,
+                profiler.is_some(),
+            )?
+        } else {
+            let res = self.dispatcher.matmul_grouped_parallel(
+                &self.thread_pool,
+                self.prefill_threads,
+                &weights,
+                input,
+                &mut outs,
+                m,
+                k,
+                profiler.is_some(),
+            )?;
+            let temp_bytes = self.thread_pool.peak_a_pack_bytes_per_worker();
+            self.record_temp_buffer_bytes(temp_bytes);
+            res
+        };
+
+        // Apply optional biases directly in-place BEFORE wrapping into pooled tensors (zero clone!).
+        for (proj, (out_vec, &n_p)) in projections
+            .iter()
+            .zip(outs.iter_mut().zip(out_widths.iter()))
+        {
+            if let Some(bias) = proj.bias {
+                let WeightEncoding::Dense(bias_dtype) = bias.encoding() else {
+                    unreachable!();
+                };
+                let (mut decoded_bias, _) = self.alloc_overwrite(n_p);
+                decode_slice(bias_dtype, bias.packed_bytes(), &mut decoded_bias);
+                for row in out_vec.chunks_exact_mut(n_p) {
+                    for (y, &b) in row.iter_mut().zip(decoded_bias.iter()) {
+                        *y += b;
+                    }
+                }
+                drop(self.buffer_pool.wrap(decoded_bias));
+            }
+        }
+
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let mut total_macs = 0u64;
+            let mut total_w_bytes = 0u64;
+            let mut total_blocks = 0u64;
+            let role_kind = if m == 1 {
+                "grouped_matvec"
+            } else {
+                "grouped_matmul"
+            };
+            let m_passes = if m == 1 {
+                1u64
+            } else {
+                m.div_ceil(engine_cpu_kernels::GEMM_MC) as u64
+            };
+            for ((w, &n_p), qm) in weights
+                .iter()
+                .zip(out_widths.iter())
+                .zip(q_metrics_list.iter())
+            {
+                let macs = (m as u64) * (n_p as u64) * (k as u64);
+                let wb = (w.byte_len() as u64).saturating_mul(m_passes);
+                total_macs = total_macs.saturating_add(macs);
+                total_w_bytes = total_w_bytes.saturating_add(wb);
+                total_blocks = total_blocks.saturating_add(qm.blocks_decoded);
+            }
+            // Attribute encoding shares proportionally by MACs for per-encoding visibility.
+            for ((w, &n_p), qm) in weights
+                .iter()
+                .zip(out_widths.iter())
+                .zip(q_metrics_list.iter())
+            {
+                let macs = (m as u64) * (n_p as u64) * (k as u64);
+                let wb = (w.byte_len() as u64).saturating_mul(m_passes);
+                let share_ns = if total_macs > 0 {
+                    ((inclusive_ns as u128) * (macs as u128) / (total_macs as u128)) as u64
+                } else {
+                    0
+                };
+                p.record_encoding(
+                    role_kind,
+                    w.encoding(),
+                    share_ns,
+                    qm.decode_ns,
+                    0,
+                    qm.blocks_decoded,
+                    wb,
+                    macs,
+                );
+            }
+            if total_blocks > 0 {
+                p.record_substage(
+                    ProfileOp::QuantizedBlockDecode,
+                    total_blocks,
+                    0,
+                    total_macs,
+                    total_w_bytes,
+                );
+            }
+            if sync_ns > 0 {
+                let total_out_elems: u64 = out_widths.iter().map(|&n_p| (m * n_p) as u64).sum();
+                p.record_substage(ProfileOp::ThreadPoolSync, 1, sync_ns, total_out_elems, 0);
+            }
+            p.record_op(
+                ProfileOp::GroupedLinearProjection,
+                inclusive_ns,
+                0,
+                alloc_ns,
+                alloc_count,
+                alloc_bytes,
+                total_macs,
+                total_w_bytes,
+            );
+        }
+
+        let tensors = outs
+            .into_iter()
+            .zip(out_widths)
+            .map(|(data, n_p)| self.wrap_tensor(vec![m, n_p], data))
+            .collect();
+        Ok(tensors)
     }
 
     fn reshape(&self, input: &Self::Tensor, shape: Vec<usize>) -> Result<Self::Tensor> {
@@ -1383,56 +1885,48 @@ impl Backend for CpuBackend {
                 message: format!("head_dim must be positive and even, got {head_dim}"),
             });
         }
-        start_pos
-            .checked_add(seq_len)
-            .ok_or_else(|| BackendError::InvalidArgument {
-                op: "rope_split_half",
-                message: format!("start_pos ({start_pos}) + seq_len ({seq_len}) overflows usize"),
-            })?;
-        let half = head_dim / 2;
-        let inv_freq = self.get_or_compute_rope_inv_freq(theta, head_dim);
+        let end_pos =
+            start_pos
+                .checked_add(seq_len)
+                .ok_or_else(|| BackendError::InvalidArgument {
+                    op: "rope_split_half",
+                    message: format!(
+                        "start_pos ({start_pos}) + seq_len ({seq_len}) overflows usize"
+                    ),
+                })?;
+        let (inv_freq, cached_trig) = self.get_or_extend_rope_table(theta, head_dim, end_pos);
         let t_alloc = profiler.map(|_| Instant::now());
-        let mut cos_stack = [0.0f32; 128];
-        let mut sin_stack = [0.0f32; 128];
-        let mut cos_heap = Vec::new();
-        let mut sin_heap = Vec::new();
-        let (cos, sin): (&mut [f32], &mut [f32]) = if half <= cos_stack.len() {
-            (&mut cos_stack[..half], &mut sin_stack[..half])
-        } else {
-            cos_heap.resize(half, 0.0f32);
-            sin_heap.resize(half, 0.0f32);
-            (cos_heap.as_mut_slice(), sin_heap.as_mut_slice())
-        };
-        let (mut out, alloc_fresh) = self.alloc_zeroed(input.data.len());
+        let (mut out, alloc_fresh) = self.alloc_overwrite(input.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        let token_stride = num_heads * head_dim;
-        for t in 0..seq_len {
-            let pos = (start_pos + t) as f32;
-            for i in 0..half {
-                let angle = pos * inv_freq[i];
-                cos[i] = angle.cos();
-                sin[i] = angle.sin();
-            }
-            for h in 0..num_heads {
-                let base = t * token_stride + h * head_dim;
-                let src = &input.data[base..base + head_dim];
-                let dst = &mut out[base..base + head_dim];
-                for i in 0..half {
-                    let x0 = src[i];
-                    let x1 = src[i + half];
-                    let c = cos[i];
-                    let s = sin[i];
-                    dst[i] = x0 * c - x1 * s;
-                    dst[i + half] = x1 * c + x0 * s;
-                }
-            }
-        }
+        let max_workers = if seq_len <= 1 {
+            self.decode_threads
+        } else {
+            self.prefill_threads
+        };
+        let sync_ns = self.dispatcher.rope_parallel(
+            &self.thread_pool,
+            max_workers,
+            input,
+            &inv_freq,
+            cached_trig,
+            seq_len,
+            num_heads,
+            head_dim,
+            start_pos,
+            &mut out,
+            profiler.is_some(),
+        )?;
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
-            let heap_extra = if half > 128 { 2 } else { 0 };
-            let alloc_count = u64::from(alloc_fresh) + heap_extra;
-            let alloc_bytes = (if alloc_fresh { out.len() * 4 } else { 0 }
-                + if half > 128 { 2 * half * 4 } else { 0 }) as u64;
+            let alloc_count = u64::from(alloc_fresh);
+            let alloc_bytes = if alloc_fresh {
+                (out.len() * 4) as u64
+            } else {
+                0
+            };
+            if sync_ns > 0 {
+                p.record_substage(ProfileOp::ThreadPoolSync, 1, sync_ns, out.len() as u64, 0);
+            }
             p.record_op(
                 ProfileOp::RopeSplitHalf,
                 inclusive_ns,
@@ -1516,18 +2010,10 @@ impl Backend for CpuBackend {
                 message: format!("q_heads ({q_heads}) must be divisible by kv_heads ({kv_heads})"),
             });
         }
-        let group_size = q_heads / kv_heads;
-        let q_stride = q_heads * head_dim;
-        let kv_stride = kv_heads * head_dim;
         let t_alloc = profiler.map(|_| Instant::now());
-        let (mut out, alloc_fresh) = self.alloc_zeroed(q.data.len());
+        let (mut out, alloc_fresh) = self.alloc_overwrite(q.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
 
-        let avg_attend = seq_len.div_ceil(2);
-        let attn_macs = q_heads
-            .saturating_mul(seq_len)
-            .saturating_mul(avg_attend)
-            .saturating_mul(head_dim);
         let max_workers = if self.dispatcher.mode() == CpuExecutionMode::ScalarReference {
             1
         } else if seq_len <= 1 {
@@ -1537,153 +2023,74 @@ impl Backend for CpuBackend {
         }
         .min(self.thread_pool.worker_count());
 
-        let mut extra_alloc_count = u64::from(alloc_fresh);
-        let mut extra_alloc_bytes = if alloc_fresh {
-            (q.data.len() * 4) as u64
-        } else {
-            0
-        };
-
-        if max_workers >= 2 && attn_macs >= 24_576 && q_heads * seq_len >= 2 {
-            let total_tasks = q_heads * seq_len;
-            let plan_workers = max_workers.min(total_tasks);
-            let bounds = kvcache::build_causal_task_bounds(q_heads, seq_len, 0, plan_workers);
-            let bounds_bg = bounds.clone();
-            let q_arc = q.data_arc();
-            let k_arc = k.data_arc();
-            let v_arc = v.data_arc();
-            let q_sl = q.as_slice();
-            let k_sl = k.as_slice();
-            let v_sl = v.as_slice();
-
-            let (_, sync_ns) = self.thread_pool.execute_split(
-                plan_workers,
-                profiler.is_some(),
-                out.as_mut_slice(),
-                |out, actual_w, scratch| {
-                    let (task0, task1) = if actual_w == 1 {
-                        (0, total_tasks)
-                    } else {
-                        (bounds[0], bounds[1])
-                    };
-                    if scratch.scores_buf.len() < seq_len {
-                        scratch.scores_buf.resize(seq_len, 0.0f32);
-                    }
-                    let scores = &mut scratch.scores_buf[..seq_len];
-                    for task_idx in task0..task1 {
-                        let qh = task_idx / seq_len;
-                        let t = task_idx % seq_len;
-                        let kvh = qh / group_size;
-                        let q_base = t * q_stride + qh * head_dim;
-                        kvcache::attend_single_vector(
-                            &q_sl[q_base..q_base + head_dim],
-                            k_sl,
-                            v_sl,
-                            kv_stride,
-                            kvh * head_dim,
-                            t + 1,
-                            head_dim,
-                            scale,
-                            &mut scores[..t + 1],
-                            &mut out[q_base..q_base + head_dim],
-                        );
-                    }
-                    Ok(())
-                },
-                move |wid, _actual_w, scratch| {
-                    let task0 = bounds_bg[wid];
-                    let task1 = bounds_bg[wid + 1];
-                    let count = task1 - task0;
-                    if count == 0 {
-                        return Ok(());
-                    }
-                    if scratch.scores_buf.len() < seq_len {
-                        scratch.scores_buf.resize(seq_len, 0.0f32);
-                    }
-                    scratch.out_buf.clear();
-                    scratch.out_buf.resize(count * head_dim, 0.0f32);
-                    let scores = &mut scratch.scores_buf[..seq_len];
-                    let q_ref = q_arc.as_slice();
-                    let k_ref = k_arc.as_slice();
-                    let v_ref = v_arc.as_slice();
-                    for (local_idx, task_idx) in (task0..task1).enumerate() {
-                        let qh = task_idx / seq_len;
-                        let t = task_idx % seq_len;
-                        let kvh = qh / group_size;
-                        let q_base = t * q_stride + qh * head_dim;
-                        let dst_base = local_idx * head_dim;
-                        kvcache::attend_single_vector(
-                            &q_ref[q_base..q_base + head_dim],
-                            k_ref,
-                            v_ref,
-                            kv_stride,
-                            kvh * head_dim,
-                            t + 1,
-                            head_dim,
-                            scale,
-                            &mut scores[..t + 1],
-                            &mut scratch.out_buf[dst_base..dst_base + head_dim],
-                        );
-                    }
-                    Ok(())
-                },
-                |out, wid, _actual_w, scratch| {
-                    let task0 = bounds[wid];
-                    let task1 = bounds[wid + 1];
-                    for (local_idx, task_idx) in (task0..task1).enumerate() {
-                        let qh = task_idx / seq_len;
-                        let t = task_idx % seq_len;
-                        let q_base = t * q_stride + qh * head_dim;
-                        let src_base = local_idx * head_dim;
-                        out[q_base..q_base + head_dim]
-                            .copy_from_slice(&scratch.out_buf[src_base..src_base + head_dim]);
-                    }
-                    Ok(())
-                },
-            )?;
-            if let Some(p) = profiler {
-                if sync_ns > 0 {
-                    p.record_substage(
-                        ProfileOp::ThreadPoolSync,
-                        1,
-                        sync_ns,
-                        q.data.len() as u64,
-                        0,
-                    );
-                }
-            }
-        } else {
-            let mut scores = vec![0.0f32; seq_len];
-            extra_alloc_count += 1;
-            extra_alloc_bytes += (seq_len * 4) as u64;
-            for qh in 0..q_heads {
-                let kvh = qh / group_size;
-                for t in 0..seq_len {
-                    let q_base = t * q_stride + qh * head_dim;
-                    kvcache::attend_single_vector(
-                        &q.data[q_base..q_base + head_dim],
-                        &k.data,
-                        &v.data,
-                        kv_stride,
-                        kvh * head_dim,
-                        t + 1,
-                        head_dim,
-                        scale,
-                        &mut scores[..t + 1],
-                        &mut out[q_base..q_base + head_dim],
-                    );
-                }
-            }
-        }
+        let (stage_ns, sync_ns) = kvcache::execute_uncached_causal_gqa(
+            q,
+            k,
+            v,
+            seq_len,
+            q_heads,
+            kv_heads,
+            head_dim,
+            scale,
+            self.effective_kv_cache_layout(),
+            self.config.attention_algorithm,
+            self.config.attention_tile_size,
+            &self.dispatcher,
+            &self.thread_pool,
+            max_workers,
+            profiler.is_some(),
+            &mut out,
+        )?;
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let [qk_ns, sm_ns, pv_ns] = stage_ns;
+            if qk_ns > 0 || sm_ns > 0 || pv_ns > 0 {
+                let stage_calls = (q_heads * seq_len) as u64;
+                let total_score_elems = (q_heads * seq_len * (seq_len + 1) / 2) as u64;
+                let total_kv_bytes = total_score_elems * (head_dim as u64) * 4 * 2;
+                p.record_substage(
+                    ProfileOp::AttentionQkScores,
+                    stage_calls,
+                    qk_ns,
+                    total_score_elems * (head_dim as u64),
+                    total_kv_bytes / 2,
+                );
+                p.record_substage(
+                    ProfileOp::AttentionSoftmax,
+                    stage_calls,
+                    sm_ns,
+                    total_score_elems,
+                    0,
+                );
+                p.record_substage(
+                    ProfileOp::AttentionPvAccum,
+                    stage_calls,
+                    pv_ns,
+                    total_score_elems * (head_dim as u64),
+                    total_kv_bytes / 2,
+                );
+            }
+            if sync_ns > 0 {
+                p.record_substage(
+                    ProfileOp::ThreadPoolSync,
+                    1,
+                    sync_ns,
+                    q.data.len() as u64,
+                    0,
+                );
+            }
+            let child_ns = qk_ns + sm_ns + pv_ns;
             p.record_op(
                 ProfileOp::CausalGqa,
                 inclusive_ns,
-                0,
+                child_ns,
                 alloc_ns,
-                extra_alloc_count,
-                extra_alloc_bytes,
+                u64::from(alloc_fresh),
+                if alloc_fresh {
+                    (q.data.len() * 4) as u64
+                } else {
+                    0
+                },
                 q.data.len() as u64,
                 ((q.data.len() + seq_len) * 4) as u64,
             );
@@ -1701,12 +2108,27 @@ impl Backend for CpuBackend {
             });
         }
         let t_alloc = profiler.map(|_| Instant::now());
-        let (mut data, alloc_fresh) = self.alloc_empty(a.data.len());
+        let (mut data, alloc_fresh) = self.alloc_overwrite(a.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        data.extend(a.data.iter().zip(b.data.iter()).map(|(&x, &y)| x + y));
+        let max_workers = if a.shape.first().copied().unwrap_or(1) <= 1 {
+            self.decode_threads
+        } else {
+            self.prefill_threads
+        };
+        let sync_ns = self.dispatcher.add_parallel(
+            &self.thread_pool,
+            max_workers,
+            a,
+            b,
+            &mut data,
+            profiler.is_some(),
+        )?;
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let elem_bytes = (data.len() * 4) as u64;
+            if sync_ns > 0 {
+                p.record_substage(ProfileOp::ThreadPoolSync, 1, sync_ns, data.len() as u64, 0);
+            }
             p.record_op(
                 ProfileOp::ResidualAdd,
                 inclusive_ns,
@@ -1731,15 +2153,29 @@ impl Backend for CpuBackend {
             });
         }
         let t_alloc = profiler.map(|_| Instant::now());
-        let (mut data, alloc_fresh) = self.alloc_empty(gate.data.len());
+        let (mut data, alloc_fresh) = self.alloc_overwrite(gate.data.len());
         let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
-        data.extend(gate.data.iter().zip(up.data.iter()).map(|(&g, &u)| {
-            let silu = g / (1.0f32 + (-g).exp());
-            silu * u
-        }));
+        let rows = gate.shape.first().copied().unwrap_or(1);
+        let max_workers = if rows <= 1 {
+            self.decode_threads
+        } else {
+            self.prefill_threads
+        };
+        let sync_ns = self.dispatcher.swiglu_parallel(
+            &self.thread_pool,
+            max_workers,
+            gate,
+            up,
+            rows,
+            &mut data,
+            profiler.is_some(),
+        )?;
         if let Some(p) = profiler {
             let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let elem_bytes = (data.len() * 4) as u64;
+            if sync_ns > 0 {
+                p.record_substage(ProfileOp::ThreadPoolSync, 1, sync_ns, data.len() as u64, 0);
+            }
             p.record_op(
                 ProfileOp::Swiglu,
                 inclusive_ns,
@@ -1770,8 +2206,8 @@ impl Backend for CpuBackend {
             });
         }
         let start = (*rows - 1) * (*cols);
-        let (mut data, alloc_fresh) = self.alloc_empty(*cols);
-        data.extend_from_slice(&input.data[start..start + *cols]);
+        let (mut data, alloc_fresh) = self.alloc_overwrite(*cols);
+        data.copy_from_slice(&input.data[start..start + *cols]);
         if let Some(p) = profiler {
             let ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
             let bytes = (data.len() * 4) as u64;
@@ -1848,6 +2284,20 @@ impl Backend for CpuReferenceBackend {
             .upload_quantized_weight(encoding, shape, packed_bytes)
     }
 
+    fn upload_shared_weight(
+        &self,
+        encoding: WeightEncoding,
+        shape: Vec<usize>,
+        payload_bytes: SharedWeightBytes,
+    ) -> Result<Self::Weight> {
+        self.inner
+            .upload_shared_weight(encoding, shape, payload_bytes)
+    }
+
+    fn supports_zero_copy_shared_weights(&self) -> bool {
+        self.inner.supports_zero_copy_shared_weights()
+    }
+
     fn weight_encoding(&self, weight: &Self::Weight) -> WeightEncoding {
         self.inner.weight_encoding(weight)
     }
@@ -1898,6 +2348,14 @@ impl Backend for CpuReferenceBackend {
         self.inner.linear(input, weight, bias)
     }
 
+    fn linear_grouped(
+        &self,
+        input: &Self::Tensor,
+        projections: &[LinearProjection<'_, Self::Weight>],
+    ) -> Result<Vec<Self::Tensor>> {
+        self.inner.linear_grouped(input, projections)
+    }
+
     fn reshape(&self, input: &Self::Tensor, shape: Vec<usize>) -> Result<Self::Tensor> {
         self.inner.reshape(input, shape)
     }
@@ -1932,6 +2390,15 @@ impl Backend for CpuReferenceBackend {
     fn slice_last_row(&self, input: &Self::Tensor) -> Result<Self::Tensor> {
         self.inner.slice_last_row(input)
     }
+}
+
+fn compute_rope_inv_freq(theta: f32, head_dim: usize) -> Arc<[f32]> {
+    let half = head_dim / 2;
+    let mut inv_freq = Vec::with_capacity(half);
+    for i in 0..half {
+        inv_freq.push(1.0f32 / theta.powf((2 * i) as f32 / (head_dim as f32)));
+    }
+    Arc::from(inv_freq)
 }
 
 fn checked_numel(shape: &[usize], op: &'static str) -> Result<usize> {

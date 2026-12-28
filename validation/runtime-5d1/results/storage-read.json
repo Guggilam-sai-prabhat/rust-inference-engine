@@ -1,0 +1,9 @@
+{
+  "source": "target\\m2b\\dhir\\model-00001-of-00002.safetensors",
+  "bytes": 268435456,
+  "block_bytes": 4194304,
+  "seconds": 6.057558500004234,
+  "MB_per_second": 44.314133491209766,
+  "mode": "Win32 sequential unbuffered read",
+  "concurrent_disk_activity": true
+}

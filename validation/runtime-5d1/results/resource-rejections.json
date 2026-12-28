@@ -1,0 +1,22 @@
+{
+  "invalid_context": {
+    "status": "PASS",
+    "exit_code": 2,
+    "diagnostic": "engine: --max-context requires a positive integer",
+    "flags": [
+      "--max-context",
+      "0"
+    ]
+  },
+  "constrained_weight_budget": {
+    "status": "PASS",
+    "exit_code": 1,
+    "diagnostic": "engine: \"backend rejected DhirV1: unique model weight payload (4060334080 bytes) exceeds backend budget (1 bytes)\"",
+    "flags": [
+      "--max-weight-bytes",
+      "1",
+      "--cpu-mode",
+      "scalar"
+    ]
+  }
+}

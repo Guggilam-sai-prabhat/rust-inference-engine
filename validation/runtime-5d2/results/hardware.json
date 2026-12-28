@@ -1,0 +1,21 @@
+{
+  "os": "Windows-10-10.0.19045-SP0",
+  "cpu": "Intel64 Family 6 Model 165 Stepping 2, GenuineIntel",
+  "logical_processors": 8,
+  "memory": {
+    "load_percent": 87,
+    "total_physical_bytes": 8412778496,
+    "available_physical_bytes": 1043152896,
+    "commit_limit_bytes": 21120524288,
+    "available_commit_bytes": 6650789888,
+    "total_virtual_bytes": 140737488224256,
+    "available_virtual_bytes": 140733074931712,
+    "available_extended_virtual_bytes": 0
+  },
+  "disk": {
+    "total": 1000203087872,
+    "used": 270731681792,
+    "free": 729471406080
+  },
+  "power_plan": "Power Scheme GUID: 00368731-15d8-4eb7-98fb-5544389bba0f  (Acer)"
+}

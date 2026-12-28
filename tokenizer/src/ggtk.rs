@@ -2,7 +2,7 @@
 //!
 //! Only explicitly qualified GGUF tokenizer profiles are executable:
 //! - `tokenizer.ggml.model == "gpt2"` (ByteLevel BPE) with `tokenizer.ggml.pre` in
-//!   `{"smollm", "gpt-2", "gpt2", "default", "llama3", "llama-bpe"}` (or omitted,
+//!   `{"smollm", "gpt-2", "gpt2", "default", "llama3", "llama-bpe", "dhir"}` (or omitted,
 //!   defaulting to standard GPT-2 ByteLevel regex).
 //!
 //! All other GGUF tokenizer families (such as `tokenizer.ggml.model == "llama"`
@@ -10,13 +10,14 @@
 //! rejected explicitly with a descriptive diagnostic.
 
 use crate::bpe::{
-    AddedToken, BpeEngine, PostProcessor, PreTokenizerStep, SplitBehavior, LLAMA3_REGEX,
+    AddedToken, BpeEngine, MissingSymbol, PostProcessor, PreTokenizerStep, SplitBehavior,
+    LLAMA3_REGEX,
 };
 use crate::bundle::{GgtkBundle, GgtkValue};
 use crate::chat::{ChatTemplate, ChatTemplateSource};
 use crate::{Result, SpecialTokens, TokenizerError, TokenizerProfile};
 use fancy_regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const GGUF_TOKEN_TYPE_CONTROL: i32 = 3;
 const GGUF_TOKEN_TYPE_USER_DEFINED: i32 = 4;
@@ -46,7 +47,15 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
         .get_bool("tokenizer.ggml.add_space_prefix")?
         .unwrap_or(false);
 
+    let dhir = pre_name == "dhir";
+    if dhir && add_prefix_space {
+        return Err(TokenizerError::Unsupported("GGUF Dhir space prefix".into()));
+    }
     let pre_tokenizer = match pre_name {
+        "dhir" => vec![PreTokenizerStep::ByteLevel {
+            add_prefix_space,
+            use_regex: false,
+        }],
         "smollm" => vec![
             PreTokenizerStep::Digits {
                 individual_digits: true,
@@ -76,7 +85,7 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
         }
         other => {
             return Err(TokenizerError::Unsupported(format!(
-                "unsupported GGUF tokenizer.ggml.pre {other:?}; qualified profiles are \"smollm\", \"gpt-2\"/\"default\", and \"llama3\"/\"llama-bpe\""
+                "unsupported GGUF tokenizer.ggml.pre {other:?}; qualified profiles are smollm, gpt-2, gpt2, default, llama3, llama-bpe, and dhir"
             )));
         }
     };
@@ -162,6 +171,50 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
             .or_insert((rank as u32, merged_id));
     }
 
+    let mut single_word = HashSet::new();
+    if dhir {
+        if bundle
+            .get_bool("tokenizer.ggml.clean_spaces")?
+            .unwrap_or(false)
+        {
+            return Err(TokenizerError::Unsupported(
+                "GGUF Dhir space cleanup".into(),
+            ));
+        }
+        for key in [
+            "tokenizer.ggml.byte_fallback",
+            "tokenizer.ggml.ignore_merges",
+        ] {
+            if bundle.get_bool(key)?.unwrap_or(false) {
+                return Err(TokenizerError::Unsupported(format!(
+                    "GGUF Dhir {key} = true"
+                )));
+            }
+        }
+        if let Some(value) = bundle.entries.get("tokenizer.ggml.single_word_token_ids") {
+            let GgtkValue::I32Array(ids) = value else {
+                return Err(TokenizerError::MalformedAsset(
+                    "GGTK tokenizer.ggml.single_word_token_ids must be an i32 array".into(),
+                ));
+            };
+            for &id in ids {
+                let id = u32::try_from(id)
+                    .ok()
+                    .filter(|&id| (id as usize) < model_vocab_size);
+                let Some(id) = id else {
+                    return Err(TokenizerError::Validation(
+                        "GGTK single-word token ID is out of bounds".into(),
+                    ));
+                };
+                if !single_word.insert(id) {
+                    return Err(TokenizerError::Validation(
+                        "duplicate GGTK single-word token ID".into(),
+                    ));
+                }
+            }
+        }
+    }
+
     // Build added/special tokens from tokenizer.ggml.token_type.
     let mut added_tokens = Vec::new();
     if let Some(tt_val) = bundle.entries.get("tokenizer.ggml.token_type") {
@@ -184,7 +237,7 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
                 added_tokens.push(AddedToken {
                     id: idx as u32,
                     content: tokens[idx].clone(),
-                    single_word: false,
+                    single_word: single_word.remove(&(idx as u32)),
                     lstrip: false,
                     rstrip: false,
                     normalized: false,
@@ -192,6 +245,12 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
                 });
             }
         }
+    }
+
+    if !single_word.is_empty() {
+        return Err(TokenizerError::Validation(
+            "GGTK single-word IDs must refer to control or user-defined tokens".into(),
+        ));
     }
 
     let check_id = |key: &str| -> Result<Option<u32>> {
@@ -210,7 +269,15 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
     let eos_primary = check_id("tokenizer.ggml.eos_token_id")?;
     let eot_token_id = check_id("tokenizer.ggml.eot_token_id")?;
     let unk_token_id = check_id("tokenizer.ggml.unknown_token_id")?;
+    if dhir && unk_token_id.is_some() {
+        return Err(TokenizerError::Unsupported(
+            "GGUF Dhir unknown-token fallback".into(),
+        ));
+    }
     let pad_token_id = check_id("tokenizer.ggml.padding_token_id")?;
+    if dhir {
+        check_id("tokenizer.ggml.mask_token_id")?;
+    }
 
     let mut eos_token_ids = Vec::new();
     if let Some(id) = eos_primary {
@@ -294,6 +361,11 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
         unk_token_id,
         false,
         false,
+        if dhir {
+            MissingSymbol::Skip
+        } else {
+            MissingSymbol::Reject
+        },
         added_tokens,
         pre_tokenizer,
         post_processor,
@@ -301,7 +373,11 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
     )?;
 
     Ok(LoadedGgtk {
-        engine,
+        engine: if dhir {
+            engine.with_gguf_dhir_added_matching()
+        } else {
+            engine
+        },
         profile: TokenizerProfile::GgtkGpt2Bpe {
             pre_type: pre_name.to_string(),
         },
@@ -314,4 +390,58 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
         chat_template,
         add_bos_by_default: add_bos,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn dhir_keeps_crlf_and_skips_missing_cr_before_merging() {
+        use GgtkValue::{Bool, I32Array, String as Text, StringArray, U32};
+        let tokens = [
+            "A", "B", "AB", "\r\n", "<bos>", "x", "foo", "f", "o", "Ġ", "AĠ",
+        ];
+        let merges = ["A B", "A Ġ"];
+        let bundle = GgtkBundle {
+            entries: BTreeMap::from([
+                ("tokenizer.ggml.model".into(), Text("gpt2".into())),
+                ("tokenizer.ggml.pre".into(), Text("dhir".into())),
+                (
+                    "tokenizer.ggml.tokens".into(),
+                    StringArray(tokens.map(str::to_string).to_vec()),
+                ),
+                (
+                    "tokenizer.ggml.merges".into(),
+                    StringArray(merges.map(str::to_string).to_vec()),
+                ),
+                (
+                    "tokenizer.ggml.token_type".into(),
+                    I32Array(vec![1, 1, 1, 4, 3, 1, 4, 1, 1, 1, 1]),
+                ),
+                ("tokenizer.ggml.bos_token_id".into(), U32(4)),
+                ("tokenizer.ggml.add_bos_token".into(), Bool(true)),
+                (
+                    "tokenizer.ggml.single_word_token_ids".into(),
+                    I32Array(vec![6]),
+                ),
+            ]),
+        };
+        let loaded = load_ggtk(&bundle, tokens.len()).unwrap();
+        let engine = loaded.engine;
+        for (input, expected) in [
+            ("\r", &[][..]),
+            ("A\rB", &[2]),
+            ("\r\n", &[3]),
+            ("A ", &[10]),
+            ("foo", &[6]),
+            ("xfoo", &[5, 7, 8, 8]),
+        ] {
+            assert_eq!(engine.encode(input, false).unwrap(), expected, "{input:?}");
+        }
+        assert_eq!(engine.encode("A\rB", true).unwrap(), [4, 2]);
+        assert_eq!(engine.decode(&[4, 2, 3], true).unwrap(), "AB\r\n");
+        assert_eq!(engine.decode(&[4, 2, 3], false).unwrap(), "<bos>AB\r\n");
+    }
 }

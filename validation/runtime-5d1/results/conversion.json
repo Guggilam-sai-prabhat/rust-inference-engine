@@ -1,0 +1,46 @@
+{
+  "model": "Dhir-2B BF16",
+  "source_checkpoint_bytes": 4067206462,
+  "local_source_bytes_including_model_code": 4067221517,
+  "logical_rif_tensors": 311,
+  "stored_unique_tensors": 310,
+  "source_shards": 2,
+  "unique_payload_bytes": 4060334080,
+  "logical_payload_bytes_including_alias": 4597204992,
+  "artifact_bytes": 4067196523,
+  "artifact_sha256": "0feb5af5be8796d6e89999afacbc14d687e1ddb07985f5f4fc76e422d5a497e5",
+  "matches_retained_sha256": true,
+  "fresh_conversion": {
+    "destination_and_snapshots": "SSD",
+    "converter_seconds": 196.015,
+    "process_seconds": 198.327,
+    "peak_working_set_bytes": 20090880,
+    "exact_staged_readback": true,
+    "artifact_mb_per_second": 20.749414702956408,
+    "temporary_disk_bytes_estimate": 8127566131
+  },
+  "retained_inspect": {
+    "process_seconds": 480.716,
+    "peak_working_set_bytes": 5931008
+  },
+  "retained_validate_against": {
+    "process_seconds": 845.735,
+    "peak_working_set_bytes": 20185088,
+    "exact_comparison": true
+  },
+  "retained_no_clobber": {
+    "exit_code": 1,
+    "stderr": "engine: \"output already exists: \\\"target/rif-2c6/dhir.rif\\\"\""
+  },
+  "fresh_validate_against": {
+    "process_seconds": 306.973,
+    "peak_working_set_bytes": 19542016,
+    "exact_comparison": true
+  },
+  "supplemental_python_comparison": {
+    "status": "stopped under memory pressure",
+    "observed_working_set_bytes": 3563884544,
+    "available_physical_bytes_before_stop": 340144128,
+    "independent_baseline": "validation/rif-consolidation/report.md"
+  }
+}

@@ -7,7 +7,8 @@ use engine_backend_cpu::{
 };
 use engine_format::{checkpoint, RifReader, CHAT_TEMPLATES, GENERATION_DEFAULTS, TOKENIZER};
 use engine_models::{
-    generate_streaming, DecoderModel, GenerationConfig, GenerationExecutionMode, PromptInput,
+    generate_streaming, DecoderModel, GenerationConfig, GenerationExecutionMode, HybridCachePolicy,
+    PromptInput, WeightResidencyConfig, WeightResidencyPolicy, MAX_PREFETCH_DEPTH,
 };
 use engine_sampler::{SamplingConfig, StopConfig};
 use engine_tokenizer::{ChatMessage, Tokenizer};
@@ -24,7 +25,10 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
                       [--max-file-bytes <N>] [--source <ID>] [--source-revision <REV>]
        engine generate --model <RIF> --prompt <TEXT> [--system <TEXT>] [--chat]
                        [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]
-                       [--max-weight-bytes <N>] [--max-kv-cache-bytes <N>] [--uncached]
+                       [--weight-residency <resident|mapped|streaming|hybrid>]
+                       [--weight-memory-budget <N> | --max-weight-bytes <N>]
+                       [--weight-prefetch-depth <N>] [--hybrid-cache-policy <pinned|lru>]
+                       [--max-kv-cache-bytes <N>] [--uncached]
                        [--cpu-mode <auto|scalar|optimized>]
                        [--threads <auto|N>] [--threads-prefill <N>] [--threads-decode <N>]
                        [--temperature <F>] [--top-k <N>] [--top-p <F>]
@@ -39,7 +43,11 @@ struct GenerateOptions {
     force_bos: Option<bool>,
     max_new_tokens: usize,
     max_context: Option<usize>,
+    weight_residency: WeightResidencyPolicy,
+    weight_prefetch_depth: Option<usize>,
+    hybrid_cache_policy: HybridCachePolicy,
     max_weight_bytes: u64,
+    weight_budget_explicit: bool,
     max_kv_cache_bytes: u64,
     uncached: bool,
     cpu_mode: CpuExecutionMode,
@@ -67,7 +75,11 @@ impl Default for GenerateOptions {
             force_bos: None,
             max_new_tokens: 64,
             max_context: None,
+            weight_residency: WeightResidencyPolicy::Resident,
+            weight_prefetch_depth: None,
+            hybrid_cache_policy: HybridCachePolicy::StablePinned,
             max_weight_bytes: cpu_defaults.max_weight_bytes,
+            weight_budget_explicit: false,
             max_kv_cache_bytes: cpu_defaults.max_kv_cache_bytes,
             uncached: false,
             cpu_mode: CpuExecutionMode::Auto,
@@ -117,6 +129,9 @@ fn parse() -> Result<Option<Arguments>, String> {
     let mut max_new_set = false;
     let mut max_ctx_set = false;
     let mut max_weight_set = false;
+    let mut residency_set = false;
+    let mut prefetch_set = false;
+    let mut hybrid_cache_set = false;
     let mut max_kv_cache_set = false;
     let mut cpu_mode_set = false;
     let mut threads_set = false;
@@ -182,6 +197,10 @@ fn parse() -> Result<Option<Arguments>, String> {
                 | "--system"
                 | "--max-new-tokens"
                 | "--max-context"
+                | "--weight-residency"
+                | "--weight-memory-budget"
+                | "--weight-prefetch-depth"
+                | "--hybrid-cache-policy"
                 | "--max-weight-bytes"
                 | "--max-kv-cache-bytes"
                 | "--cpu-mode"
@@ -248,12 +267,35 @@ fn parse() -> Result<Option<Arguments>, String> {
                 gen.max_context = Some(ctx);
                 max_ctx_set = true;
             }
-            "--max-weight-bytes" if !max_weight_set => {
+            "--weight-residency" if !residency_set => {
+                gen.weight_residency = WeightResidencyPolicy::parse_str(utf8()?).ok_or(
+                    "--weight-residency requires one of: resident, mapped, streaming, hybrid",
+                )?;
+                residency_set = true;
+            }
+            "--weight-prefetch-depth" if !prefetch_set => {
+                let d = utf8()?
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|&n| n <= MAX_PREFETCH_DEPTH)
+                    .ok_or_else(|| {
+                        format!("--weight-prefetch-depth requires an integer in 0..={MAX_PREFETCH_DEPTH}")
+                    })?;
+                gen.weight_prefetch_depth = Some(d);
+                prefetch_set = true;
+            }
+            "--hybrid-cache-policy" if !hybrid_cache_set => {
+                gen.hybrid_cache_policy = HybridCachePolicy::parse_str(utf8()?)
+                    .ok_or("--hybrid-cache-policy requires one of: pinned, lru")?;
+                hybrid_cache_set = true;
+            }
+            "--max-weight-bytes" | "--weight-memory-budget" if !max_weight_set => {
                 gen.max_weight_bytes = utf8()?
                     .parse::<u64>()
                     .ok()
                     .filter(|&n| n > 0)
-                    .ok_or("--max-weight-bytes requires a positive byte count (u64)")?;
+                    .ok_or_else(|| format!("{name} requires a positive byte count (u64)"))?;
+                gen.weight_budget_explicit = true;
                 max_weight_set = true;
             }
             "--max-kv-cache-bytes" if !max_kv_cache_set => {
@@ -416,6 +458,15 @@ fn run(args: Arguments) -> Result<(), Box<dyn std::error::Error>> {
             report.elapsed.as_secs_f64(),
         )?;
         if let Some(io) = report.gguf_io {
+            let source_architecture = report
+                .architecture
+                .strip_prefix("org.rif.")
+                .expect("native GGUF profile");
+            writeln!(
+                out,
+                "GGUF architecture {source_architecture}, RIF profile {} revision {}",
+                report.architecture, report.configuration_version,
+            )?;
             writeln!(
                 out,
                 "GGUF snapshot {} bytes read and written; snapshot planning {} bytes/{} seeks, write {} bytes/{} seeks, verification {} bytes/{} seeks; staged RIF {} bytes written and read",
@@ -562,8 +613,22 @@ fn run_generate(
         threads: gen.threads,
         decode_threads: gen.decode_threads,
         prefill_threads: gen.prefill_threads,
+        ..CpuBackendConfig::default()
     })?;
-    let model = DecoderModel::load_from_reader(reader, backend)?;
+    let mut residency_cfg = match gen.weight_residency {
+        WeightResidencyPolicy::Resident => WeightResidencyConfig::resident(),
+        WeightResidencyPolicy::Mapped => WeightResidencyConfig::mapped(),
+        WeightResidencyPolicy::Streaming => WeightResidencyConfig::streaming(gen.max_weight_bytes),
+        WeightResidencyPolicy::Hybrid => WeightResidencyConfig::hybrid(gen.max_weight_bytes)
+            .with_hybrid_cache_policy(gen.hybrid_cache_policy),
+    };
+    if gen.weight_budget_explicit {
+        residency_cfg = residency_cfg.with_budget(gen.max_weight_bytes);
+    }
+    if let Some(depth) = gen.weight_prefetch_depth {
+        residency_cfg = residency_cfg.with_prefetch_depth(depth);
+    }
+    let model = DecoderModel::load_from_reader_with_residency(reader, &residency_cfg, backend)?;
     let weight_prep_s = t_weights.elapsed().as_secs_f64();
     let prep_s = t_prep.elapsed().as_secs_f64();
 
@@ -651,7 +716,7 @@ fn run_generate(
     };
     writeln!(
         stderr,
-        "[engine] cpu: arch={} mode={} tier={} best_hw_tier={} threads_cfg={} workers={} bg_threads={} decode_threads={} prefill_threads={} physical_cores={}({}) logical_threads={} features=[{}] transformed_weight_bytes={} peak_temp_buffer_bytes={} peak_worker_scratch_bytes={} buffer_pool_peak_bytes={}",
+        "[engine] cpu: arch={} mode={} tier={} best_hw_tier={} threads_cfg={} workers={} bg_threads={} decode_threads={} prefill_threads={} physical_cores={}({}) logical_threads={} kv_layout={} attn_algo={} attn_tile={} grouped_proj={} features=[{}] transformed_weight_bytes={} peak_temp_buffer_bytes={} peak_worker_scratch_bytes={} peak_attn_scratch_bytes={} rope_table_bytes={} buffer_pool_peak_bytes={}",
         krep.capabilities.arch,
         krep.execution_mode,
         krep.active_tier,
@@ -664,10 +729,16 @@ fn run_generate(
         krep.capabilities.physical_cores,
         phys_kind,
         krep.capabilities.logical_threads,
+        krep.kv_cache_layout,
+        krep.attention_algorithm,
+        krep.attention_tile_size,
+        krep.grouped_projections_enabled,
         krep.capabilities.runtime_feature_names().join(","),
         krep.transformed_weight_bytes,
         krep.peak_temp_buffer_bytes,
         krep.peak_worker_scratch_bytes,
+        krep.peak_attention_scratch_bytes,
+        krep.rope_table_bytes,
         krep.buffer_pool_peak_bytes,
     )?;
     writeln!(
@@ -694,6 +765,41 @@ fn run_generate(
         model.dense_weight_bytes(),
         model.quantized_weight_bytes(),
         model.config().tied_embeddings,
+    )?;
+    let rstats = model.residency_stats();
+    writeln!(
+        stderr,
+        "[engine] residency: requested={} selected={} cache_policy={} source={} granularity={} range_emb={} tiled_vocab={} vocab_tile_rows={} prefetch_depth={} total_weight_bytes={} min_feasible_budget={} budget_bytes={} peak_resident_bytes={} pinned_bytes={} pinned_layers={} cached_bytes={} prefetched_bytes={} peak_io_buf_bytes={} mapped_virtual_bytes={} bytes_read={} cache_hits={} cache_misses={} evictions={} prefetch_hits={} prefetch_hit_rate={:.1}% fg_load_ms={:.2} prefetch_wait_ms={:.2} overlapped_io_ms={:.2} snapshot_s={:.4} validate_s={:.4}",
+        rstats.requested_policy,
+        rstats.selected_policy,
+        rstats.hybrid_cache_policy,
+        rstats.source_kind,
+        rstats.layer_granularity,
+        rstats.range_embedding_enabled,
+        rstats.tiled_vocab_active,
+        rstats.vocab_tile_rows,
+        rstats.effective_prefetch_depth,
+        rstats.total_model_weight_bytes,
+        rstats.minimum_feasible_budget_bytes,
+        rstats.configured_budget_bytes,
+        rstats.peak_explicitly_resident_bytes,
+        rstats.permanently_resident_bytes,
+        rstats.pinned_layer_count,
+        rstats.evictable_cached_bytes,
+        rstats.prefetched_bytes,
+        rstats.peak_io_buffer_bytes,
+        rstats.mapped_virtual_bytes,
+        rstats.user_space_bytes_read,
+        rstats.cache_hits,
+        rstats.cache_misses,
+        rstats.evictions,
+        rstats.prefetch_hits,
+        rstats.prefetch_hit_rate_pct(),
+        rstats.foreground_load_ns as f64 / 1e6,
+        rstats.prefetch_wait_ns as f64 / 1e6,
+        rstats.overlapped_io_ns as f64 / 1e6,
+        rstats.open_timings.snapshot_creation.as_secs_f64(),
+        rstats.open_timings.validation.as_secs_f64(),
     )?;
     if let Some(stats) = result.kv_cache_stats {
         writeln!(

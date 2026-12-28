@@ -1,0 +1,27 @@
+{
+  "dhir_5b_hf": {
+    "revision": "b2e70cd2c335dd9758983992fcc734574dba866e",
+    "exit_code": 1,
+    "stderr": "unsupported checkpoint architecture: model_type=Some(\"dhir_moe\"), architecture=Some(\"DhirMoeForCausalLM\")",
+    "input": "Pinned config, tokenizer assets and shard index; weight shards remain remote",
+    "status": "BLOCKED: unsupported architecture"
+  },
+  "official_gguf": [
+    {
+      "model": "Dhir-2B",
+      "revision": "66f5eeb5544cc4b08ade319b3b0f0878e1d88f00",
+      "read_range": "0-4095",
+      "encoding": "Q4_K_M",
+      "general.architecture": "dhir",
+      "status": "BLOCKED: incompatible quantized artifact"
+    },
+    {
+      "model": "Dhir-5B-A1.7B",
+      "revision": "e3c24a9354c07751693f57cadbc99037190804f6",
+      "read_range": "0-4095",
+      "encoding": "Q4_K_M",
+      "general.architecture": "dhirmoe",
+      "status": "BLOCKED: unsupported architecture"
+    }
+  ]
+}

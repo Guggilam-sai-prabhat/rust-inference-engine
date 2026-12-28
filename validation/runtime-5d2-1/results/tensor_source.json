@@ -1,0 +1,37 @@
+{
+  "status": "PASS",
+  "captured_at_utc": "2026-12-27T20:03:53Z",
+  "conformance_suite": {
+    "package": "engine-conformance",
+    "test_binary": "runtime_weight_residency",
+    "elapsed_s": 6.368888199998764,
+    "passed": 3,
+    "failed": 0,
+    "cases": [
+      {
+        "name": "tensor_source_validates_ranges_aliases_reordered_sections_and_mutation",
+        "status": "ok"
+      },
+      {
+        "name": "tensor_source_handles_short_reads_interrupted_io_and_detects_truncation",
+        "status": "ok"
+      },
+      {
+        "name": "residency_budget_boundaries_aliases_eviction_and_pinned_vs_lru",
+        "status": "ok"
+      }
+    ]
+  },
+  "verified_contracts": [
+    "validated_range_reads_and_overflow_rejection",
+    "alias_canonical_owner_resolution",
+    "reordered_rif_sections_and_tensor_descriptors",
+    "source_mutation_and_deletion_isolation_file_and_mapped",
+    "short_reads_and_eintr_interrupted_io_recovery",
+    "truncated_artifact_detection",
+    "dense_and_all_10_packed_encodings_preserved",
+    "budget_exact_boundary_and_one_byte_below_minimum_rejection",
+    "active_lease_eviction_protection_and_alias_accounting",
+    "pinned_vs_lru_retention_and_eviction"
+  ]
+}

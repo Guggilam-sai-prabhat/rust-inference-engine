@@ -1,0 +1,51 @@
+{
+  "captured_at_utc": "2026-12-27T17:50:52Z",
+  "os": "Windows-10-10.0.19045-SP0",
+  "machine": "AMD64",
+  "processor": "Intel64 Family 6 Model 165 Stepping 2, GenuineIntel",
+  "logical_processors": 8,
+  "memory": {
+    "load_percent": 92,
+    "total_physical_bytes": 8412778496,
+    "available_physical_bytes": 619266048,
+    "commit_limit_bytes": 21120524288,
+    "available_commit_bytes": 4563902464,
+    "total_virtual_bytes": 140737488224256,
+    "available_virtual_bytes": 140733077372928
+  },
+  "disks": [
+    {
+      "Model": "WDC PC SN530 SDBPNPZ-256G-1014",
+      "MediaType": "Fixed hard disk media",
+      "InterfaceType": "SCSI",
+      "Size": 256052966400
+    },
+    {
+      "Model": "ST1000LM049-2GH172",
+      "MediaType": "Fixed hard disk media",
+      "InterfaceType": "SCSI",
+      "Size": 1000202273280
+    }
+  ],
+  "volumes": [
+    {
+      "DeviceID": "C:",
+      "VolumeName": "Acer",
+      "FreeSpace": 10023559168,
+      "Size": 254855344128
+    },
+    {
+      "DeviceID": "D:",
+      "VolumeName": "Data",
+      "FreeSpace": 725345501184,
+      "Size": 1000203087872
+    }
+  ],
+  "storage_probes": {
+    "d_drive_256mib_buffered_read_mb_s": 71.29,
+    "d_drive_256mib_read_s": 3.5911,
+    "c_temp_64mib_fsync_write_mb_s": 466.23,
+    "c_temp_64mib_cached_read_mb_s": 573.07,
+    "note": "Buffered reads may reflect OS file cache; cold-cache vs warm-cache effects are evaluated separately in storage_io.json"
+  }
+}

@@ -9,6 +9,7 @@
 
 use crate::buffer_pool::BufferPoolStats;
 use crate::features::{CpuCapabilities, SimdTier};
+use crate::kvcache::{CpuAttentionAlgorithm, CpuKvCacheLayout};
 use crate::quant::{self, QuantKernelMetrics};
 use crate::thread_pool::{
     partition_range, CpuThreadPool, ThreadCount, ThreadPoolStats, MAX_RETAINED_WORKER_OUT_FLOATS,
@@ -16,7 +17,8 @@ use crate::thread_pool::{
 use crate::{CpuTensor, CpuWeight};
 use engine_backend::{BackendError, BlockEncoding, Result, WeightEncoding};
 use engine_cpu_kernels::{
-    pack_activation_panel, Avx2FmaF16cToken, Avx2FmaToken, NeonToken, GEMM_KC, GEMM_MC, GEMM_NC,
+    pack_activation_panel, Avx2FmaF16cToken, Avx2FmaToken, NeonToken, PackedActivationStrip,
+    GEMM_KC, GEMM_MC, GEMM_NC,
 };
 use engine_tensor::quant::{
     decode_q2_k_block, decode_q3_k_block, decode_q4_0_block, decode_q4_1_block, decode_q4_k_block,
@@ -28,6 +30,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Precomputed `(cos_table, sin_table, cached_positions)` snapshot for RoPE.
+pub(crate) type RopeTrigSnapshot = (Arc<Vec<f32>>, Arc<Vec<f32>>, usize);
+
 /// Minimum output-row width above which a `matvec` is classified as a large
 /// vocabulary output projection (`output.weight`) with DRAM-streaming alignment.
 pub(crate) const VOCAB_PROJ_MIN_ROWS: usize = 16_384;
@@ -38,6 +43,27 @@ const MATVEC_MIN_PARALLEL_MACS: usize = 65_536;
 
 /// Minimum MACs (`M * N * K`) required before parallelizing a prefill `matmul`.
 const MATMUL_MIN_PARALLEL_MACS: usize = 131_072;
+
+/// Minimum row count before considering parallel prefill elementwise dispatch.
+const ELEM_MIN_PARALLEL_ROWS: usize = 16;
+
+/// Minimum total elements for parallel RMSNorm / RoPE prefill dispatch
+/// (empirically tuned: AVX2 RMSNorm/RoPE process 2.5–3.7 Gelem/s on 1 core,
+/// so tensors < 131,072 elements take < 45 us and lose to a 4T barrier).
+const ELEM_NORM_ROPE_MIN_PARALLEL_ELEMS: usize = 131_072;
+
+/// Minimum total elements for parallel SwiGLU prefill dispatch (exp/div compute-heavy;
+/// empirically 2.28x faster at 4T on 34x1536 = 52,224 elements).
+const ELEM_SWIGLU_MIN_PARALLEL_ELEMS: usize = 24_576;
+
+/// Minimum total elements for parallel residual add dispatch (memory-bandwidth bound;
+/// empirically 1T beats 4T on 34x2048 = 69,632 elements).
+const ELEM_ADD_MIN_PARALLEL_ELEMS: usize = 262_144;
+
+/// Maximum input strip byte footprint for eager shared `PackedActivationStrip`
+/// prepacking across grouped projections (`128 KiB`, half of per-core 256 KiB L2).
+/// Larger strips keep per-worker L1/L2 `kc=256` packing hot in private caches.
+const GROUPED_SHARED_PREPACK_MAX_BYTES: usize = 128 * 1024;
 
 /// Workload class used by the parallel dispatcher to select task granularity
 /// and thread counts separately for decode, large vocab heads, and prefill.
@@ -214,6 +240,19 @@ pub struct CpuKernelReport {
     pub dense_matmul: [(DType, &'static str); 3],
     pub quant_matvec: [(BlockEncoding, &'static str); 10],
     pub quant_matmul: [(BlockEncoding, &'static str); 10],
+    /// Selected elementwise kernel names (`rms_norm` for F32/F16/BF16, `swiglu`, `rope`, `add`).
+    pub rms_norm_kernels: [(DType, &'static str); 3],
+    pub swiglu_kernel: &'static str,
+    pub rope_kernel: &'static str,
+    pub add_kernel: &'static str,
+    /// Selected private CPU KV cache layout (`head-major` vs `token-major`).
+    pub kv_cache_layout: CpuKvCacheLayout,
+    /// Configured CPU attention algorithm policy (`auto`, `scalar-baseline`, `simd-standard`, `simd-tiled`).
+    pub attention_algorithm: CpuAttentionAlgorithm,
+    /// Configured KV tile size `BC` for online tiled softmax attention.
+    pub attention_tile_size: usize,
+    /// Whether grouped independent linear projections (`Q/K/V`, `Gate/Up`) are enabled.
+    pub grouped_projections_enabled: bool,
     /// Additional memory used for transformed/repacked weights (always 0;
     /// canonical packed RIF 1.1 weights are consumed directly in-place).
     pub transformed_weight_bytes: u64,
@@ -222,10 +261,18 @@ pub struct CpuKernelReport {
     /// Aggregate peak per-worker scratch memory across all workers (`a_pack` +
     /// private output/attention scratch).
     pub peak_worker_scratch_bytes: u64,
+    /// Aggregate peak attention score scratch memory across all workers.
+    pub peak_attention_scratch_bytes: u64,
+    /// Bytes currently retained in bounded per-backend RoPE `(cos, sin)` tables.
+    pub rope_table_bytes: u64,
     /// Currently retained activation buffer pool memory.
     pub buffer_pool_retained_bytes: u64,
     /// Peak activation buffer pool memory.
     pub buffer_pool_peak_bytes: u64,
+    /// Cumulative activation buffer pool reuse hits.
+    pub buffer_pool_reuse_hits: u64,
+    /// Cumulative activation buffer pool fresh heap allocation misses.
+    pub buffer_pool_alloc_misses: u64,
     /// Cumulative number of parallel multi-worker dispatches executed.
     pub parallel_dispatches: u64,
     /// Cumulative number of inline single-threaded executions.
@@ -344,6 +391,64 @@ impl CpuKernelDispatcher {
         self.active_tier
     }
 
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn avx2_fma_token(&self) -> Option<Avx2FmaToken> {
+        self.avx2_fma
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    pub(crate) fn neon_token(&self) -> Option<NeonToken> {
+        self.neon
+    }
+
+    pub(crate) fn rms_norm_kernel_name(&self, dtype: DType) -> &'static str {
+        if self.mode == CpuExecutionMode::ScalarReference {
+            return "scalar-ref";
+        }
+        match (self.avx2_fma_f16c, self.avx2_fma, dtype) {
+            (Some(_), _, DType::F16) => "avx2-fma-f16c",
+            (_, Some(_), DType::F32) => "avx2-fma",
+            (_, Some(_), DType::BF16) => "avx2-fma-bf16",
+            (None, Some(_), DType::F16) => "avx2-fma-f16soft",
+            _ => "scalar-ref",
+        }
+    }
+
+    pub(crate) fn swiglu_kernel_name(&self) -> &'static str {
+        if self.mode == CpuExecutionMode::ScalarReference {
+            return "scalar-ref";
+        }
+        if self.avx2_fma.is_some() {
+            "avx2-fma-poly7"
+        } else {
+            "scalar-ref"
+        }
+    }
+
+    pub(crate) fn rope_kernel_name(&self) -> &'static str {
+        if self.mode == CpuExecutionMode::ScalarReference {
+            return "scalar-ref";
+        }
+        if self.avx2_fma.is_some() {
+            "avx2-fma-trig-cache"
+        } else {
+            "scalar-trig-cache"
+        }
+    }
+
+    pub(crate) fn add_kernel_name(&self) -> &'static str {
+        if self.mode == CpuExecutionMode::ScalarReference {
+            return "scalar-ref";
+        }
+        if self.avx2_fma.is_some() {
+            "avx2"
+        } else if self.neon.is_some() {
+            "neon"
+        } else {
+            "scalar-ref"
+        }
+    }
+
     /// True when dense `matmul` uses cache-blocked weight reuse instead of the
     /// unblocked token-major scalar reference loop.
     pub(crate) fn uses_blocked_dense_matmul(&self) -> bool {
@@ -356,7 +461,12 @@ impl CpuKernelDispatcher {
         configured_threads: ThreadCount,
         decode_threads: usize,
         prefill_threads: usize,
+        kv_cache_layout: CpuKvCacheLayout,
+        attention_algorithm: CpuAttentionAlgorithm,
+        attention_tile_size: usize,
+        grouped_projections_enabled: bool,
         peak_temp_buffer_bytes: u64,
+        rope_table_bytes: u64,
         pool_stats: ThreadPoolStats,
         buf_stats: BufferPoolStats,
     ) -> CpuKernelReport {
@@ -442,11 +552,27 @@ impl CpuKernelDispatcher {
             ],
             quant_matvec: BlockEncoding::ALL.map(|enc| (enc, quant_mv(enc))),
             quant_matmul: BlockEncoding::ALL.map(|enc| (enc, quant_mm(enc))),
+            rms_norm_kernels: [
+                (DType::F32, self.rms_norm_kernel_name(DType::F32)),
+                (DType::F16, self.rms_norm_kernel_name(DType::F16)),
+                (DType::BF16, self.rms_norm_kernel_name(DType::BF16)),
+            ],
+            swiglu_kernel: self.swiglu_kernel_name(),
+            rope_kernel: self.rope_kernel_name(),
+            add_kernel: self.add_kernel_name(),
+            kv_cache_layout,
+            attention_algorithm,
+            attention_tile_size,
+            grouped_projections_enabled,
             transformed_weight_bytes: 0,
             peak_temp_buffer_bytes,
             peak_worker_scratch_bytes: pool_stats.peak_worker_scratch_bytes,
+            peak_attention_scratch_bytes: pool_stats.peak_attention_scratch_bytes,
+            rope_table_bytes,
             buffer_pool_retained_bytes: buf_stats.retained_bytes,
             buffer_pool_peak_bytes: buf_stats.peak_retained_bytes,
+            buffer_pool_reuse_hits: buf_stats.reuse_hits,
+            buffer_pool_alloc_misses: buf_stats.alloc_misses,
             parallel_dispatches: pool_stats.parallel_dispatches,
             serial_executions: pool_stats.serial_executions,
         }
@@ -531,7 +657,7 @@ impl CpuKernelDispatcher {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn dense_matmul(
+    pub(crate) fn dense_matmul_prepacked(
         &self,
         dtype: DType,
         w_data: &[u8],
@@ -541,6 +667,7 @@ impl CpuKernelDispatcher {
         n: usize,
         k: usize,
         a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
     ) -> Result<()> {
         if self.mode == CpuExecutionMode::ScalarReference {
             return dense_matmul_scalar_ref(dtype, w_data, x, out, m, n, k);
@@ -551,26 +678,30 @@ impl CpuKernelDispatcher {
             match dtype {
                 DType::F32 => {
                     if let Some(tok) = self.avx2_fma {
-                        engine_cpu_kernels::avx2::matmul_f32(tok, w_data, x, out, m, n, k, a_pack);
+                        engine_cpu_kernels::avx2::matmul_f32_prepacked(
+                            tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                        );
                         return Ok(());
                     }
                 }
                 DType::F16 => {
                     if let Some(tok) = self.avx2_fma_f16c {
-                        engine_cpu_kernels::avx2::matmul_f16_f16c(
-                            tok, w_data, x, out, m, n, k, a_pack,
+                        engine_cpu_kernels::avx2::matmul_f16_f16c_prepacked(
+                            tok, w_data, x, out, m, n, k, a_pack, prepacked,
                         );
                         return Ok(());
                     } else if let Some(tok) = self.avx2_fma {
-                        engine_cpu_kernels::avx2::matmul_f16_no_f16c(
-                            tok, w_data, x, out, m, n, k, a_pack,
+                        engine_cpu_kernels::avx2::matmul_f16_no_f16c_prepacked(
+                            tok, w_data, x, out, m, n, k, a_pack, prepacked,
                         );
                         return Ok(());
                     }
                 }
                 DType::BF16 => {
                     if let Some(tok) = self.avx2_fma {
-                        engine_cpu_kernels::avx2::matmul_bf16(tok, w_data, x, out, m, n, k, a_pack);
+                        engine_cpu_kernels::avx2::matmul_bf16_prepacked(
+                            tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                        );
                         return Ok(());
                     }
                 }
@@ -583,7 +714,7 @@ impl CpuKernelDispatcher {
             }
         }
 
-        dense_matmul_blocked_portable(dtype, w_data, x, out, m, n, k, a_pack, self.neon)
+        dense_matmul_blocked_portable(dtype, w_data, x, out, m, n, k, a_pack, prepacked, self.neon)
     }
 
     // ------------------------------------------------------------------------
@@ -686,7 +817,7 @@ impl CpuKernelDispatcher {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn quant_matmul(
+    pub(crate) fn quant_matmul_prepacked(
         &self,
         encoding: BlockEncoding,
         w_data: &[u8],
@@ -696,6 +827,7 @@ impl CpuKernelDispatcher {
         n: usize,
         k: usize,
         a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
         time_scratch_alloc: bool,
         time_blocks: bool,
     ) -> Result<QuantKernelMetrics> {
@@ -738,28 +870,36 @@ impl CpuKernelDispatcher {
         if let Some(tok) = self.avx2_fma {
             match encoding {
                 BlockEncoding::Q8_0 => {
-                    engine_cpu_kernels::avx2::matmul_q8_0(tok, w_data, x, out, m, n, k, a_pack);
+                    engine_cpu_kernels::avx2::matmul_q8_0_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
                     return Ok(QuantKernelMetrics {
                         blocks_decoded,
                         ..QuantKernelMetrics::default()
                     });
                 }
                 BlockEncoding::Q5_0 => {
-                    engine_cpu_kernels::avx2::matmul_q5_0(tok, w_data, x, out, m, n, k, a_pack);
+                    engine_cpu_kernels::avx2::matmul_q5_0_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
                     return Ok(QuantKernelMetrics {
                         blocks_decoded,
                         ..QuantKernelMetrics::default()
                     });
                 }
                 BlockEncoding::Q4_K => {
-                    engine_cpu_kernels::avx2::matmul_q4_k(tok, w_data, x, out, m, n, k, a_pack);
+                    engine_cpu_kernels::avx2::matmul_q4_k_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
                     return Ok(QuantKernelMetrics {
                         blocks_decoded,
                         ..QuantKernelMetrics::default()
                     });
                 }
                 BlockEncoding::Q6_K => {
-                    engine_cpu_kernels::avx2::matmul_q6_k(tok, w_data, x, out, m, n, k, a_pack);
+                    engine_cpu_kernels::avx2::matmul_q6_k_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
                     return Ok(QuantKernelMetrics {
                         blocks_decoded,
                         ..QuantKernelMetrics::default()
@@ -784,6 +924,7 @@ impl CpuKernelDispatcher {
             k,
             row_bytes,
             a_pack,
+            prepacked,
             self.avx2_fma,
             self.neon,
         );
@@ -804,6 +945,495 @@ impl CpuKernelDispatcher {
                 0
             },
         })
+    }
+
+    // ------------------------------------------------------------------------
+    // Runtime 5D: Elementwise SIMD + Parallel Dispatch (RMSNorm, SwiGLU, RoPE, Add)
+    // ------------------------------------------------------------------------
+
+    pub(crate) fn rms_norm_slice(
+        &self,
+        dtype: DType,
+        src: &[f32],
+        w_bytes: &[u8],
+        eps: f32,
+        last_dim: usize,
+        dst: &mut [f32],
+    ) -> Result<()> {
+        if self.mode == CpuExecutionMode::ScalarReference {
+            return rms_norm_scalar_ref(dtype, src, w_bytes, eps, last_dim, dst);
+        }
+
+        #[cfg(target_arch = "x86_64")]
+        {
+            match dtype {
+                DType::F32 => {
+                    if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::rms_norm_f32(
+                            tok, src, w_bytes, eps, last_dim, dst,
+                        );
+                        return Ok(());
+                    }
+                }
+                DType::F16 => {
+                    if let Some(tok) = self.avx2_fma_f16c {
+                        engine_cpu_kernels::avx2::rms_norm_f16_f16c(
+                            tok, src, w_bytes, eps, last_dim, dst,
+                        );
+                        return Ok(());
+                    } else if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::rms_norm_f16_no_f16c(
+                            tok, src, w_bytes, eps, last_dim, dst,
+                        );
+                        return Ok(());
+                    }
+                }
+                DType::BF16 => {
+                    if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::rms_norm_bf16(
+                            tok, src, w_bytes, eps, last_dim, dst,
+                        );
+                        return Ok(());
+                    }
+                }
+                other => {
+                    return Err(BackendError::UnsupportedDType {
+                        op: "rms_norm",
+                        dtype: other,
+                    });
+                }
+            }
+        }
+
+        rms_norm_scalar_ref(dtype, src, w_bytes, eps, last_dim, dst)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rms_norm_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        input: &CpuTensor,
+        weight: &CpuWeight,
+        dtype: DType,
+        eps: f32,
+        last_dim: usize,
+        out: &mut [f32],
+        measure_sync: bool,
+    ) -> Result<u64> {
+        let total = out.len();
+        let rows = total / last_dim;
+        let eff_workers = if self.mode == CpuExecutionMode::ScalarReference {
+            1
+        } else {
+            max_workers.min(pool.worker_count()).min(rows)
+        };
+        if eff_workers <= 1
+            || rows < ELEM_MIN_PARALLEL_ROWS
+            || total < ELEM_NORM_ROPE_MIN_PARALLEL_ELEMS
+        {
+            self.rms_norm_slice(
+                dtype,
+                input.as_slice(),
+                weight.packed_bytes(),
+                eps,
+                last_dim,
+                out,
+            )?;
+            return Ok(0);
+        }
+
+        let src_sl = input.as_slice();
+        let w_sl = weight.packed_bytes();
+        let src_arc = input.data_arc();
+        let w_handle = weight.clone();
+        let disp = self.clone();
+
+        let (_, sync_ns) = pool.execute_split(
+            eff_workers,
+            measure_sync,
+            out,
+            |out, actual_w, _scratch| {
+                let (r0, r1) = partition_range(rows, 0, actual_w, 1);
+                let s0 = r0 * last_dim;
+                let s1 = r1 * last_dim;
+                self.rms_norm_slice(
+                    dtype,
+                    &src_sl[s0..s1],
+                    w_sl,
+                    eps,
+                    last_dim,
+                    &mut out[s0..s1],
+                )
+            },
+            move |wid, actual_w, scratch| {
+                let (r0, r1) = partition_range(rows, wid, actual_w, 1);
+                let elems = (r1 - r0) * last_dim;
+                if elems == 0 {
+                    return Ok(());
+                }
+                scratch.ensure_out_len(elems);
+                let s0 = r0 * last_dim;
+                let s1 = r1 * last_dim;
+                disp.rms_norm_slice(
+                    dtype,
+                    &src_arc.as_slice()[s0..s1],
+                    w_handle.packed_bytes(),
+                    eps,
+                    last_dim,
+                    &mut scratch.out_buf[..elems],
+                )
+            },
+            |out, wid, actual_w, scratch| {
+                let (r0, r1) = partition_range(rows, wid, actual_w, 1);
+                let elems = (r1 - r0) * last_dim;
+                if elems > 0 {
+                    let s0 = r0 * last_dim;
+                    out[s0..s0 + elems].copy_from_slice(&scratch.out_buf[..elems]);
+                }
+                Ok(())
+            },
+        )?;
+        Ok(sync_ns)
+    }
+
+    pub(crate) fn swiglu_slice(&self, gate: &[f32], up: &[f32], out: &mut [f32]) {
+        if self.mode != CpuExecutionMode::ScalarReference {
+            #[cfg(target_arch = "x86_64")]
+            if let Some(tok) = self.avx2_fma {
+                engine_cpu_kernels::avx2::swiglu_f32(tok, gate, up, out);
+                return;
+            }
+        }
+        swiglu_scalar_ref(gate, up, out);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn swiglu_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        gate: &CpuTensor,
+        up: &CpuTensor,
+        rows: usize,
+        out: &mut [f32],
+        measure_sync: bool,
+    ) -> Result<u64> {
+        let total = out.len();
+        let eff_workers = if self.mode == CpuExecutionMode::ScalarReference {
+            1
+        } else {
+            max_workers.min(pool.worker_count())
+        };
+        if eff_workers <= 1
+            || rows < ELEM_MIN_PARALLEL_ROWS
+            || total < ELEM_SWIGLU_MIN_PARALLEL_ELEMS
+        {
+            self.swiglu_slice(gate.as_slice(), up.as_slice(), out);
+            return Ok(0);
+        }
+
+        // Partition on 16-element boundaries (multiple of AVX2 8-lane width and 64 B cache line)
+        // so every element runs in the exact same SIMD lane/tail path regardless of thread count.
+        let align = 16usize;
+        let plan_workers = eff_workers.min((total / align).max(1));
+        if plan_workers <= 1 {
+            self.swiglu_slice(gate.as_slice(), up.as_slice(), out);
+            return Ok(0);
+        }
+
+        let g_sl = gate.as_slice();
+        let u_sl = up.as_slice();
+        let g_arc = gate.data_arc();
+        let u_arc = up.data_arc();
+        let disp = self.clone();
+
+        let (_, sync_ns) = pool.execute_split(
+            plan_workers,
+            measure_sync,
+            out,
+            |out, actual_w, _scratch| {
+                let (c0, c1) = partition_range(total, 0, actual_w, align);
+                self.swiglu_slice(&g_sl[c0..c1], &u_sl[c0..c1], &mut out[c0..c1]);
+                Ok(())
+            },
+            move |wid, actual_w, scratch| {
+                let (c0, c1) = partition_range(total, wid, actual_w, align);
+                let len = c1 - c0;
+                if len == 0 {
+                    return Ok(());
+                }
+                scratch.ensure_out_len(len);
+                disp.swiglu_slice(
+                    &g_arc.as_slice()[c0..c1],
+                    &u_arc.as_slice()[c0..c1],
+                    &mut scratch.out_buf[..len],
+                );
+                Ok(())
+            },
+            |out, wid, actual_w, scratch| {
+                let (c0, c1) = partition_range(total, wid, actual_w, align);
+                let len = c1 - c0;
+                if len > 0 {
+                    out[c0..c1].copy_from_slice(&scratch.out_buf[..len]);
+                }
+                Ok(())
+            },
+        )?;
+        Ok(sync_ns)
+    }
+
+    pub(crate) fn rope_apply_heads(
+        &self,
+        src: &[f32],
+        cos: &[f32],
+        sin: &[f32],
+        num_heads: usize,
+        head_dim: usize,
+        dst: &mut [f32],
+    ) {
+        if self.mode != CpuExecutionMode::ScalarReference {
+            #[cfg(target_arch = "x86_64")]
+            if let Some(tok) = self.avx2_fma {
+                engine_cpu_kernels::avx2::rope_apply_heads_f32(
+                    tok, src, cos, sin, num_heads, head_dim, dst,
+                );
+                return;
+            }
+        }
+        rope_apply_heads_scalar(src, cos, sin, num_heads, head_dim, dst);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rope_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        input: &CpuTensor,
+        inv_freq: &Arc<[f32]>,
+        cached_trig: Option<RopeTrigSnapshot>,
+        seq_len: usize,
+        num_heads: usize,
+        head_dim: usize,
+        start_pos: usize,
+        out: &mut [f32],
+        measure_sync: bool,
+    ) -> Result<u64> {
+        let total = out.len();
+        let token_stride = num_heads * head_dim;
+        let half = head_dim / 2;
+        let eff_workers = if self.mode == CpuExecutionMode::ScalarReference {
+            1
+        } else {
+            max_workers.min(pool.worker_count()).min(seq_len)
+        };
+
+        let run_tokens = move |disp: &Self,
+                               src_all: &[f32],
+                               dst_all: &mut [f32],
+                               t0: usize,
+                               t1: usize,
+                               dst_offset_tokens: usize,
+                               inv_f: &[f32],
+                               trig: Option<(&[f32], &[f32], usize)>| {
+            let mut cos_stack = [0.0f32; 128];
+            let mut sin_stack = [0.0f32; 128];
+            let mut cos_heap = Vec::new();
+            let mut sin_heap = Vec::new();
+            for t in t0..t1 {
+                let abs_pos = start_pos + t;
+                let src_tok = &src_all[t * token_stride..(t + 1) * token_stride];
+                let dst_t = t - dst_offset_tokens;
+                let dst_tok = &mut dst_all[dst_t * token_stride..(dst_t + 1) * token_stride];
+                if let Some((cos_tab, sin_tab, cached_pos)) = trig {
+                    if abs_pos < cached_pos {
+                        let off = abs_pos * half;
+                        disp.rope_apply_heads(
+                            src_tok,
+                            &cos_tab[off..off + half],
+                            &sin_tab[off..off + half],
+                            num_heads,
+                            head_dim,
+                            dst_tok,
+                        );
+                        continue;
+                    }
+                }
+                let (cos_buf, sin_buf): (&mut [f32], &mut [f32]) = if half <= cos_stack.len() {
+                    (&mut cos_stack[..half], &mut sin_stack[..half])
+                } else {
+                    if cos_heap.len() < half {
+                        cos_heap.resize(half, 0.0f32);
+                        sin_heap.resize(half, 0.0f32);
+                    }
+                    (&mut cos_heap[..half], &mut sin_heap[..half])
+                };
+                let pos_f = abs_pos as f32;
+                for i in 0..half {
+                    let angle = pos_f * inv_f[i];
+                    cos_buf[i] = angle.cos();
+                    sin_buf[i] = angle.sin();
+                }
+                disp.rope_apply_heads(src_tok, cos_buf, sin_buf, num_heads, head_dim, dst_tok);
+            }
+        };
+
+        if eff_workers <= 1
+            || seq_len < ELEM_MIN_PARALLEL_ROWS
+            || total < ELEM_NORM_ROPE_MIN_PARALLEL_ELEMS
+        {
+            let trig_ref = cached_trig
+                .as_ref()
+                .map(|(c, s, n)| (c.as_slice(), s.as_slice(), *n));
+            run_tokens(
+                self,
+                input.as_slice(),
+                out,
+                0,
+                seq_len,
+                0,
+                inv_freq,
+                trig_ref,
+            );
+            return Ok(0);
+        }
+
+        let src_sl = input.as_slice();
+        let src_arc = input.data_arc();
+        let inv_bg = Arc::clone(inv_freq);
+        let trig_bg = cached_trig.clone();
+        let disp = self.clone();
+
+        let (_, sync_ns) = pool.execute_split(
+            eff_workers,
+            measure_sync,
+            out,
+            |out, actual_w, _scratch| {
+                let (t0, t1) = partition_range(seq_len, 0, actual_w, 1);
+                let trig_ref = cached_trig
+                    .as_ref()
+                    .map(|(c, s, n)| (c.as_slice(), s.as_slice(), *n));
+                run_tokens(self, src_sl, out, t0, t1, 0, inv_freq, trig_ref);
+                Ok(())
+            },
+            move |wid, actual_w, scratch| {
+                let (t0, t1) = partition_range(seq_len, wid, actual_w, 1);
+                let elems = (t1 - t0) * token_stride;
+                if elems == 0 {
+                    return Ok(());
+                }
+                scratch.ensure_out_len(elems);
+                let trig_ref = trig_bg
+                    .as_ref()
+                    .map(|(c, s, n)| (c.as_slice(), s.as_slice(), *n));
+                run_tokens(
+                    &disp,
+                    src_arc.as_slice(),
+                    &mut scratch.out_buf[..elems],
+                    t0,
+                    t1,
+                    t0,
+                    &inv_bg,
+                    trig_ref,
+                );
+                Ok(())
+            },
+            |out, wid, actual_w, scratch| {
+                let (t0, t1) = partition_range(seq_len, wid, actual_w, 1);
+                let elems = (t1 - t0) * token_stride;
+                if elems > 0 {
+                    let s0 = t0 * token_stride;
+                    out[s0..s0 + elems].copy_from_slice(&scratch.out_buf[..elems]);
+                }
+                Ok(())
+            },
+        )?;
+        Ok(sync_ns)
+    }
+
+    pub(crate) fn add_slice(&self, a: &[f32], b: &[f32], out: &mut [f32]) {
+        if self.mode != CpuExecutionMode::ScalarReference {
+            #[cfg(target_arch = "x86_64")]
+            if let Some(tok) = self.avx2_fma {
+                engine_cpu_kernels::avx2::add_f32(tok, a, b, out);
+                return;
+            }
+            #[cfg(target_arch = "aarch64")]
+            if let Some(tok) = self.neon {
+                engine_cpu_kernels::neon::add_f32(tok, a, b, out);
+                return;
+            }
+        }
+        for ((&x, &y), dst) in a.iter().zip(b.iter()).zip(out.iter_mut()) {
+            *dst = x + y;
+        }
+    }
+
+    pub(crate) fn add_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        a: &CpuTensor,
+        b: &CpuTensor,
+        out: &mut [f32],
+        measure_sync: bool,
+    ) -> Result<u64> {
+        let total = out.len();
+        let eff_workers = if self.mode == CpuExecutionMode::ScalarReference {
+            1
+        } else {
+            max_workers.min(pool.worker_count())
+        };
+        if eff_workers <= 1 || total < ELEM_ADD_MIN_PARALLEL_ELEMS {
+            self.add_slice(a.as_slice(), b.as_slice(), out);
+            return Ok(0);
+        }
+        let align = 16usize;
+        let plan_workers = eff_workers.min((total / align).max(1));
+        if plan_workers <= 1 {
+            self.add_slice(a.as_slice(), b.as_slice(), out);
+            return Ok(0);
+        }
+
+        let a_sl = a.as_slice();
+        let b_sl = b.as_slice();
+        let a_arc = a.data_arc();
+        let b_arc = b.data_arc();
+        let disp = self.clone();
+
+        let (_, sync_ns) = pool.execute_split(
+            plan_workers,
+            measure_sync,
+            out,
+            |out, actual_w, _scratch| {
+                let (c0, c1) = partition_range(total, 0, actual_w, align);
+                self.add_slice(&a_sl[c0..c1], &b_sl[c0..c1], &mut out[c0..c1]);
+                Ok(())
+            },
+            move |wid, actual_w, scratch| {
+                let (c0, c1) = partition_range(total, wid, actual_w, align);
+                let len = c1 - c0;
+                if len == 0 {
+                    return Ok(());
+                }
+                scratch.ensure_out_len(len);
+                disp.add_slice(
+                    &a_arc.as_slice()[c0..c1],
+                    &b_arc.as_slice()[c0..c1],
+                    &mut scratch.out_buf[..len],
+                );
+                Ok(())
+            },
+            |out, wid, actual_w, scratch| {
+                let (c0, c1) = partition_range(total, wid, actual_w, align);
+                let len = c1 - c0;
+                if len > 0 {
+                    out[c0..c1].copy_from_slice(&scratch.out_buf[..len]);
+                }
+                Ok(())
+            },
+        )?;
+        Ok(sync_ns)
     }
 
     // ------------------------------------------------------------------------
@@ -1365,12 +1995,42 @@ impl CpuKernelDispatcher {
         time_scratch_alloc: bool,
         time_blocks: bool,
     ) -> Result<QuantKernelMetrics> {
+        self.run_matmul_chunk_prepacked(
+            encoding,
+            w_data,
+            x,
+            out,
+            m,
+            n,
+            k,
+            a_pack,
+            None,
+            time_scratch_alloc,
+            time_blocks,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_matmul_chunk_prepacked(
+        &self,
+        encoding: WeightEncoding,
+        w_data: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
+        time_scratch_alloc: bool,
+        time_blocks: bool,
+    ) -> Result<QuantKernelMetrics> {
         match encoding {
             WeightEncoding::Dense(dtype) => {
-                self.dense_matmul(dtype, w_data, x, out, m, n, k, a_pack)?;
+                self.dense_matmul_prepacked(dtype, w_data, x, out, m, n, k, a_pack, prepacked)?;
                 Ok(QuantKernelMetrics::default())
             }
-            WeightEncoding::Block(block_enc) => self.quant_matmul(
+            WeightEncoding::Block(block_enc) => self.quant_matmul_prepacked(
                 block_enc,
                 w_data,
                 x,
@@ -1379,10 +2039,525 @@ impl CpuKernelDispatcher {
                 n,
                 k,
                 a_pack,
+                prepacked,
                 time_scratch_alloc,
                 time_blocks,
             ),
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Runtime 5D: Grouped Same-Input Linear Projection Dispatcher
+    // ------------------------------------------------------------------------
+
+    /// Execute multiple independent single-token (`M = 1`) linear projections
+    /// sharing the same input `x` (`[1, k]`) inside ONE coordinated worker-pool
+    /// dispatch using dynamic aligned tile work-stealing across all projections.
+    ///
+    /// Guarantees bit-for-bit equality with independent `matvec` execution and
+    /// across `1T`, `2T`, `4T`, and `8T`, with zero weight concatenation or copying.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn matvec_grouped_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        weights: &[CpuWeight],
+        x: &CpuTensor,
+        outs: &mut [Vec<f32>],
+        k: usize,
+        measure_sync: bool,
+    ) -> Result<(Vec<QuantKernelMetrics>, usize, u64)> {
+        let num_proj = weights.len();
+        let mut row_bytes_list = Vec::with_capacity(num_proj);
+        let mut total_rows = 0usize;
+        let mut any_quant = false;
+        for (w, out) in weights.iter().zip(outs.iter()) {
+            row_bytes_list.push(weight_row_bytes(w.encoding(), k, "linear_grouped")?);
+            total_rows = total_rows.saturating_add(out.len());
+            if w.is_quantized() {
+                any_quant = true;
+            }
+        }
+
+        let x_slice = x.as_slice();
+        let total_macs = total_rows.saturating_mul(k);
+        let eff_workers = if self.mode == CpuExecutionMode::ScalarReference {
+            1
+        } else {
+            max_workers.min(pool.worker_count())
+        };
+        let min_macs_per_worker = if any_quant { 32_768 } else { 49_152 };
+        let planned_workers =
+            if eff_workers <= 1 || total_macs < MATVEC_MIN_PARALLEL_MACS || total_rows < 16 {
+                1
+            } else {
+                eff_workers
+                    .min((total_macs / min_macs_per_worker).max(1))
+                    .min((total_rows / 16).max(1))
+            };
+
+        let n_list: Vec<usize> = outs.iter().map(Vec::len).collect();
+        let make_metrics = || -> Vec<QuantKernelMetrics> {
+            weights
+                .iter()
+                .zip(n_list.iter())
+                .map(|(w, &n_p)| match w.encoding() {
+                    WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
+                    WeightEncoding::Block(enc) => QuantKernelMetrics {
+                        blocks_decoded: (n_p as u64) * ((k / enc.block_elements()) as u64),
+                        ..QuantKernelMetrics::default()
+                    },
+                })
+                .collect()
+        };
+
+        if planned_workers <= 1 {
+            for (w, out) in weights.iter().zip(outs.iter_mut()) {
+                match w.encoding() {
+                    WeightEncoding::Dense(dtype) => {
+                        self.dense_matvec(dtype, w.packed_bytes(), x_slice, out, k)?;
+                    }
+                    WeightEncoding::Block(enc) => {
+                        let _ = self.quant_matvec(enc, w.packed_bytes(), x_slice, out, k, false)?;
+                    }
+                }
+            }
+            return Ok((make_metrics(), 1, 0));
+        }
+
+        // Partition the virtual concatenated row space `0..total_rows` statically
+        // (16-row aligned) across workers so every worker streams contiguous
+        // projection slices with zero `AtomicUsize` stealing, zero `tiles` Vec
+        // allocation, and full hardware prefetching. Because each output row's
+        // dot product is independent, results remain bit-identical across 1/2/4/8T.
+        let weights_arc: Arc<Vec<CpuWeight>> = Arc::new(weights.to_vec());
+        let x_arc = x.data_arc();
+        let disp = self.clone();
+        let run_workers = planned_workers.min(total_rows.div_ceil(16).max(1));
+        let proj_meta: Arc<Vec<(usize, usize)>> = Arc::new(
+            n_list
+                .iter()
+                .copied()
+                .zip(row_bytes_list.iter().copied())
+                .collect(),
+        );
+        let proj_meta_bg = Arc::clone(&proj_meta);
+
+        let (used_workers, sync_ns) = pool.execute_split(
+            run_workers,
+            measure_sync,
+            outs,
+            |outs, actual_w, _scratch| {
+                let (v0, v1) = partition_range(total_rows, 0, actual_w, 16);
+                let mut base = 0usize;
+                for (p_idx, out) in outs.iter_mut().enumerate() {
+                    let (n_p, rb) = proj_meta[p_idx];
+                    let p_end = base + n_p;
+                    if v1 > base && v0 < p_end {
+                        let r0 = v0.saturating_sub(base);
+                        let r1 = v1.min(p_end) - base;
+                        let w = &weights[p_idx];
+                        let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
+                        match w.encoding() {
+                            WeightEncoding::Dense(dtype) => {
+                                self.dense_matvec(dtype, w_sub, x_slice, &mut out[r0..r1], k)?;
+                            }
+                            WeightEncoding::Block(enc) => {
+                                let _ = self.quant_matvec(
+                                    enc,
+                                    w_sub,
+                                    x_slice,
+                                    &mut out[r0..r1],
+                                    k,
+                                    false,
+                                )?;
+                            }
+                        }
+                    }
+                    base = p_end;
+                }
+                Ok(())
+            },
+            move |wid, actual_w, scratch| {
+                let (v0, v1) = partition_range(total_rows, wid, actual_w, 16);
+                let chunk_total = v1 - v0;
+                if chunk_total == 0 {
+                    return Ok(());
+                }
+                scratch.ensure_out_len(chunk_total);
+                let x_sl = x_arc.as_slice();
+                let mut base = 0usize;
+                let mut cursor = 0usize;
+                for (p_idx, &(n_p, rb)) in proj_meta_bg.iter().enumerate() {
+                    let p_end = base + n_p;
+                    if v1 > base && v0 < p_end {
+                        let r0 = v0.saturating_sub(base);
+                        let r1 = v1.min(p_end) - base;
+                        let cn = r1 - r0;
+                        let w = &weights_arc[p_idx];
+                        let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
+                        match w.encoding() {
+                            WeightEncoding::Dense(dtype) => {
+                                disp.dense_matvec(
+                                    dtype,
+                                    w_sub,
+                                    x_sl,
+                                    &mut scratch.out_buf[cursor..cursor + cn],
+                                    k,
+                                )?;
+                            }
+                            WeightEncoding::Block(enc) => {
+                                let _ = disp.quant_matvec(
+                                    enc,
+                                    w_sub,
+                                    x_sl,
+                                    &mut scratch.out_buf[cursor..cursor + cn],
+                                    k,
+                                    false,
+                                )?;
+                            }
+                        }
+                        cursor += cn;
+                    }
+                    base = p_end;
+                }
+                Ok(())
+            },
+            |outs, wid, actual_w, scratch| {
+                let (v0, v1) = partition_range(total_rows, wid, actual_w, 16);
+                if v1 <= v0 {
+                    return Ok(());
+                }
+                let mut base = 0usize;
+                let mut cursor = 0usize;
+                for (p_idx, out) in outs.iter_mut().enumerate() {
+                    let (n_p, _) = proj_meta[p_idx];
+                    let p_end = base + n_p;
+                    if v1 > base && v0 < p_end {
+                        let r0 = v0.saturating_sub(base);
+                        let r1 = v1.min(p_end) - base;
+                        let cn = r1 - r0;
+                        out[r0..r1].copy_from_slice(&scratch.out_buf[cursor..cursor + cn]);
+                        cursor += cn;
+                    }
+                    base = p_end;
+                }
+                Ok(())
+            },
+        )?;
+
+        Ok((make_metrics(), used_workers, sync_ns))
+    }
+
+    /// Execute multiple independent multi-token (`M > 1`) linear projections
+    /// sharing the same input `x` (`[m, k]`) inside ONE coordinated worker-pool
+    /// dispatch per `m`-strip (`<= GEMM_MC`), reusing a shared pre-packed
+    /// [`PackedActivationStrip`] across all workers and projections!
+    ///
+    /// Guarantees bit-for-bit equality with independent `matmul` execution and
+    /// across `1T`, `2T`, `4T`, and `8T`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn matmul_grouped_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        weights: &[CpuWeight],
+        x: &CpuTensor,
+        outs: &mut [Vec<f32>],
+        m: usize,
+        k: usize,
+        measure_sync: bool,
+    ) -> Result<(Vec<QuantKernelMetrics>, usize, u64)> {
+        if m == 0 {
+            return Ok((vec![QuantKernelMetrics::default(); weights.len()], 1, 0));
+        }
+        if m == 1 {
+            return self.matvec_grouped_parallel(
+                pool,
+                max_workers,
+                weights,
+                x,
+                outs,
+                k,
+                measure_sync,
+            );
+        }
+
+        let num_proj = weights.len();
+        let mut n_list = Vec::with_capacity(num_proj);
+        let mut row_bytes_list = Vec::with_capacity(num_proj);
+        let mut total_rows = 0usize;
+        for w in weights {
+            let n_p = w.shape()[0];
+            n_list.push(n_p);
+            row_bytes_list.push(weight_row_bytes(w.encoding(), k, "linear_grouped")?);
+            total_rows = total_rows.saturating_add(n_p);
+        }
+
+        let make_metrics = || -> Vec<QuantKernelMetrics> {
+            let m_tiles = m.div_ceil(GEMM_MC) as u64;
+            weights
+                .iter()
+                .zip(n_list.iter())
+                .map(|(w, &n_p)| match w.encoding() {
+                    WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
+                    WeightEncoding::Block(enc) => QuantKernelMetrics {
+                        blocks_decoded: m_tiles
+                            * (n_p as u64)
+                            * ((k / enc.block_elements()) as u64),
+                        ..QuantKernelMetrics::default()
+                    },
+                })
+                .collect()
+        };
+
+        let x_slice = x.as_slice();
+        let total_macs = m.saturating_mul(total_rows).saturating_mul(k);
+        let eff_workers = if self.mode == CpuExecutionMode::ScalarReference {
+            1
+        } else {
+            max_workers.min(pool.worker_count())
+        };
+        let planned_workers = if eff_workers <= 1 || total_macs < MATMUL_MIN_PARALLEL_MACS {
+            1
+        } else {
+            eff_workers.min((total_macs / MATMUL_MIN_PARALLEL_MACS).max(1))
+        };
+
+        // Even on 1T, reuse a shared `PackedActivationStrip` per `GEMM_MC` strip across
+        // all independent projections sharing the same input `x`!
+        if planned_workers <= 1 {
+            let mut m_start = 0usize;
+            while m_start < m {
+                let ms = (m - m_start).min(GEMM_MC);
+                let x_strip = &x_slice[m_start * k..(m_start + ms) * k];
+                let prepacked = PackedActivationStrip::try_pack(x_strip, ms, k);
+                let (_, _) = pool.execute_split(
+                    1,
+                    false,
+                    outs,
+                    |outs, _w, scratch| {
+                        for (p_idx, (w, out)) in weights.iter().zip(outs.iter_mut()).enumerate() {
+                            let n_p = n_list[p_idx];
+                            if n_p == 0 {
+                                continue;
+                            }
+                            let _ = self.run_matmul_chunk_prepacked(
+                                w.encoding(),
+                                w.packed_bytes(),
+                                x_strip,
+                                &mut out[m_start * n_p..(m_start + ms) * n_p],
+                                ms,
+                                n_p,
+                                k,
+                                &mut scratch.a_pack,
+                                prepacked.as_ref(),
+                                false,
+                                false,
+                            )?;
+                        }
+                        Ok(())
+                    },
+                    |_, _, _| unreachable!(),
+                    |_, _, _, _| unreachable!(),
+                )?;
+                m_start += ms;
+            }
+            return Ok((make_metrics(), 1, 0));
+        }
+
+        // Build unified aligned tile queue across all projections (NR=2 aligned -> bit-exact!).
+        // Finer dynamic tiles (6x workers) eliminate coarse-tile barrier stalls on wide layers.
+        let target_tiles = (planned_workers * 6).max(16);
+        let base_tile = total_rows.div_ceil(target_tiles).max(16);
+        let mut tiles: Vec<(usize, usize, usize)> = Vec::new();
+        let mut max_tile_cols = 0usize;
+        for (p_idx, &n_p) in n_list.iter().enumerate() {
+            if n_p == 0 {
+                continue;
+            }
+            let align = if n_p >= 16 {
+                16
+            } else if n_p >= 2 {
+                2
+            } else {
+                1
+            };
+            let step = base_tile
+                .min(n_p)
+                .div_ceil(align)
+                .saturating_mul(align)
+                .max(align);
+            let mut r0 = 0usize;
+            while r0 < n_p {
+                let r1 = (r0 + step).min(n_p);
+                max_tile_cols = max_tile_cols.max(r1 - r0);
+                tiles.push((p_idx, r0, r1));
+                r0 = r1;
+            }
+        }
+        let num_tiles = tiles.len();
+        let run_workers = planned_workers.min(num_tiles.max(1));
+
+        // Bound per-worker output scratch <= MAX_RETAINED_WORKER_OUT_FLOATS (1 MiB)
+        // without artificially splitting moderate prompts (e.g. M=34 on 1.7B Gate/Up)
+        // into multiple m-strips that would double weight reads from DRAM.
+        let est_max_worker_n = total_rows
+            .div_ceil(run_workers)
+            .saturating_add(max_tile_cols)
+            .min(total_rows);
+        let max_ms_by_buf = MAX_RETAINED_WORKER_OUT_FLOATS
+            .checked_div(est_max_worker_n)
+            .map_or(GEMM_MC, |v| v.max(1));
+        let m_strip = max_ms_by_buf.min(GEMM_MC);
+
+        let tiles_arc = Arc::new(tiles);
+        let n_arc = Arc::new(n_list.clone());
+        let row_bytes_arc = Arc::new(row_bytes_list);
+        let weights_arc: Arc<Vec<CpuWeight>> = Arc::new(weights.to_vec());
+
+        let mut total_sync_ns = 0u64;
+        let mut last_workers = 1usize;
+        let mut m_start = 0usize;
+        while m_start < m {
+            let ms = (m - m_start).min(m_strip);
+            let x_strip_start = m_start * k;
+            let x_strip_end = (m_start + ms) * k;
+            let x_strip_slice = &x_slice[x_strip_start..x_strip_end];
+            // Pre-pack shared strip only when it fits comfortably in per-core L2 cache;
+            // larger strips keep per-worker L1/L2 `kc=256` panels hotter privately.
+            let prepacked: Option<Arc<PackedActivationStrip>> =
+                if x_strip_slice.len().saturating_mul(4) <= GROUPED_SHARED_PREPACK_MAX_BYTES {
+                    PackedActivationStrip::try_pack(x_strip_slice, ms, k).map(Arc::new)
+                } else {
+                    None
+                };
+            let prepacked_bg = prepacked.clone();
+            let tiles_bg = Arc::clone(&tiles_arc);
+            let row_bytes_bg = Arc::clone(&row_bytes_arc);
+            let weights_bg = Arc::clone(&weights_arc);
+            let x_arc = x.data_arc();
+            let disp = self.clone();
+            let next_tile = Arc::new(AtomicUsize::new(0));
+            let next_tile_bg = Arc::clone(&next_tile);
+
+            let (used, sync_ns) = pool.execute_split(
+                run_workers,
+                measure_sync,
+                outs,
+                |outs, actual_w, scratch| {
+                    if actual_w == 1 {
+                        for (p_idx, (w, out)) in weights.iter().zip(outs.iter_mut()).enumerate() {
+                            let n_p = n_arc[p_idx];
+                            if n_p == 0 {
+                                continue;
+                            }
+                            let _ = self.run_matmul_chunk_prepacked(
+                                w.encoding(),
+                                w.packed_bytes(),
+                                x_strip_slice,
+                                &mut out[m_start * n_p..(m_start + ms) * n_p],
+                                ms,
+                                n_p,
+                                k,
+                                &mut scratch.a_pack,
+                                prepacked.as_deref(),
+                                false,
+                                false,
+                            )?;
+                        }
+                        return Ok(());
+                    }
+                    loop {
+                        let t_idx = next_tile.fetch_add(1, Ordering::Relaxed);
+                        if t_idx >= num_tiles {
+                            break;
+                        }
+                        let (p_idx, r0, r1) = tiles_arc[t_idx];
+                        let cn = r1 - r0;
+                        let n_p = n_arc[p_idx];
+                        let rb = row_bytes_arc[p_idx];
+                        let chunk_elems = ms * cn;
+                        scratch.ensure_out_len(chunk_elems);
+                        let w = &weights[p_idx];
+                        let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
+                        let _ = self.run_matmul_chunk_prepacked(
+                            w.encoding(),
+                            w_sub,
+                            x_strip_slice,
+                            &mut scratch.out_buf[..chunk_elems],
+                            ms,
+                            cn,
+                            k,
+                            &mut scratch.a_pack,
+                            prepacked.as_deref(),
+                            false,
+                            false,
+                        )?;
+                        let dst_out = &mut outs[p_idx];
+                        for t in 0..ms {
+                            let dst = (m_start + t) * n_p + r0;
+                            dst_out[dst..dst + cn]
+                                .copy_from_slice(&scratch.out_buf[t * cn..(t + 1) * cn]);
+                        }
+                    }
+                    Ok(())
+                },
+                move |_wid, _actual_w, scratch| {
+                    scratch.grouped_tile_spans.clear();
+                    let mut buf_cursor = 0usize;
+                    let x_sub = &x_arc.as_slice()[x_strip_start..x_strip_end];
+                    loop {
+                        let t_idx = next_tile_bg.fetch_add(1, Ordering::Relaxed);
+                        if t_idx >= num_tiles {
+                            break;
+                        }
+                        let (p_idx, r0, r1) = tiles_bg[t_idx];
+                        let cn = r1 - r0;
+                        let rb = row_bytes_bg[p_idx];
+                        let chunk_elems = ms * cn;
+                        let end_cursor = buf_cursor + chunk_elems;
+                        scratch.ensure_out_len(end_cursor);
+                        let w = &weights_bg[p_idx];
+                        let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
+                        let _ = disp.run_matmul_chunk_prepacked(
+                            w.encoding(),
+                            w_sub,
+                            x_sub,
+                            &mut scratch.out_buf[buf_cursor..end_cursor],
+                            ms,
+                            cn,
+                            k,
+                            &mut scratch.a_pack,
+                            prepacked_bg.as_deref(),
+                            false,
+                            false,
+                        )?;
+                        scratch.grouped_tile_spans.push((p_idx, r0, r1, buf_cursor));
+                        buf_cursor = end_cursor;
+                    }
+                    Ok(())
+                },
+                |outs, _wid, _actual_w, scratch| {
+                    for &(p_idx, r0, r1, off) in &scratch.grouped_tile_spans {
+                        let cn = r1 - r0;
+                        let n_p = n_arc[p_idx];
+                        let dst_out = &mut outs[p_idx];
+                        for t in 0..ms {
+                            let dst = (m_start + t) * n_p + r0;
+                            let src = off + t * cn;
+                            dst_out[dst..dst + cn].copy_from_slice(&scratch.out_buf[src..src + cn]);
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+            last_workers = used;
+            total_sync_ns = total_sync_ns.saturating_add(sync_ns);
+            m_start += ms;
+        }
+
+        Ok((make_metrics(), last_workers, total_sync_ns))
     }
 }
 
@@ -1680,6 +2855,7 @@ fn dense_matmul_blocked_portable(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
     #[allow(unused_variables)] neon: Option<NeonToken>,
 ) -> Result<()> {
     let elem_bytes = elem_byte_width(dtype, "matmul")?;
@@ -1701,7 +2877,13 @@ fn dense_matmul_blocked_portable(
         let mut k0 = 0usize;
         while k0 < k {
             let kc = (k - k0).min(GEMM_KC);
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -1716,7 +2898,7 @@ fn dense_matmul_blocked_portable(
                     if let Some(tok) = neon {
                         engine_cpu_kernels::neon::gemm_panel_pair_f32(
                             tok,
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -1730,7 +2912,7 @@ fn dense_matmul_blocked_portable(
                         continue;
                     }
                     gemm_panel_pair_scalar(
-                        a_pack,
+                        panel,
                         kc_stride,
                         &w0_buf[..kc],
                         &w1_buf[..kc],
@@ -1749,7 +2931,7 @@ fn dense_matmul_blocked_portable(
                     if let Some(tok) = neon {
                         engine_cpu_kernels::neon::gemm_panel_single_f32(
                             tok,
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1760,7 +2942,7 @@ fn dense_matmul_blocked_portable(
                         );
                     } else {
                         gemm_panel_single_scalar(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1771,7 +2953,7 @@ fn dense_matmul_blocked_portable(
                         );
                     }
                     #[cfg(not(target_arch = "aarch64"))]
-                    gemm_panel_single_scalar(a_pack, kc_stride, &w0_buf[..kc], out, m0, mc, n, r);
+                    gemm_panel_single_scalar(panel, kc_stride, &w0_buf[..kc], out, m0, mc, n, r);
                 }
                 n0 += nc;
             }
@@ -1820,6 +3002,7 @@ fn quant_matmul_blocked_generic(
     k: usize,
     row_bytes: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
     #[allow(unused_variables)] avx2_fma: Option<Avx2FmaToken>,
     #[allow(unused_variables)] neon: Option<NeonToken>,
 ) {
@@ -1838,7 +3021,13 @@ fn quant_matmul_blocked_generic(
             let blk0 = k0 / b_elems;
             let blks = kc / b_elems;
             let tile_bytes = blks * b_bytes;
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
 
             let mut n0 = 0usize;
             while n0 < n {
@@ -1854,7 +3043,7 @@ fn quant_matmul_blocked_generic(
                     if let Some(tok) = avx2_fma {
                         engine_cpu_kernels::avx2::gemm_panel_pair_f32(
                             tok,
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -1871,7 +3060,7 @@ fn quant_matmul_blocked_generic(
                     if let Some(tok) = neon {
                         engine_cpu_kernels::neon::gemm_panel_pair_f32(
                             tok,
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -1885,7 +3074,7 @@ fn quant_matmul_blocked_generic(
                         continue;
                     }
                     gemm_panel_pair_scalar(
-                        a_pack,
+                        panel,
                         kc_stride,
                         &w0_buf[..kc],
                         &w1_buf[..kc],
@@ -1904,7 +3093,7 @@ fn quant_matmul_blocked_generic(
                     if let Some(tok) = avx2_fma {
                         engine_cpu_kernels::avx2::gemm_panel_single_f32(
                             tok,
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1915,7 +3104,7 @@ fn quant_matmul_blocked_generic(
                         );
                     } else {
                         gemm_panel_single_scalar(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1929,7 +3118,7 @@ fn quant_matmul_blocked_generic(
                     if let Some(tok) = neon {
                         engine_cpu_kernels::neon::gemm_panel_single_f32(
                             tok,
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1940,7 +3129,7 @@ fn quant_matmul_blocked_generic(
                         );
                     } else {
                         gemm_panel_single_scalar(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1951,7 +3140,7 @@ fn quant_matmul_blocked_generic(
                         );
                     }
                     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-                    gemm_panel_single_scalar(a_pack, kc_stride, &w0_buf[..kc], out, m0, mc, n, r);
+                    gemm_panel_single_scalar(panel, kc_stride, &w0_buf[..kc], out, m0, mc, n, r);
                 }
                 n0 += nc;
             }
@@ -1980,6 +3169,96 @@ fn weight_row_bytes(encoding: WeightEncoding, k: usize, op: &'static str) -> Res
             block_enc
                 .checked_row_bytes(k)
                 .ok_or(BackendError::ShapeMismatch { op, message: msg })
+        }
+    }
+}
+
+fn rms_norm_scalar_ref(
+    dtype: DType,
+    src: &[f32],
+    w_bytes: &[u8],
+    eps: f32,
+    last_dim: usize,
+    dst: &mut [f32],
+) -> Result<()> {
+    for (src_row, dst_row) in src
+        .chunks_exact(last_dim)
+        .zip(dst.chunks_exact_mut(last_dim))
+    {
+        let mut sum_sq = 0.0f32;
+        for &x in src_row {
+            sum_sq += x * x;
+        }
+        let inv_rms = 1.0f32 / (sum_sq / (last_dim as f32) + eps).sqrt();
+        match dtype {
+            DType::F32 => {
+                for ((&x, w), y) in src_row
+                    .iter()
+                    .zip(w_bytes.chunks_exact(4))
+                    .zip(dst_row.iter_mut())
+                {
+                    let g = f32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                    *y = (x * inv_rms) * g;
+                }
+            }
+            DType::F16 => {
+                for ((&x, w), y) in src_row
+                    .iter()
+                    .zip(w_bytes.chunks_exact(2))
+                    .zip(dst_row.iter_mut())
+                {
+                    let g = f16_bits_to_f32(u16::from_le_bytes([w[0], w[1]]));
+                    *y = (x * inv_rms) * g;
+                }
+            }
+            DType::BF16 => {
+                for ((&x, w), y) in src_row
+                    .iter()
+                    .zip(w_bytes.chunks_exact(2))
+                    .zip(dst_row.iter_mut())
+                {
+                    let g = bf16_bits_to_f32(u16::from_le_bytes([w[0], w[1]]));
+                    *y = (x * inv_rms) * g;
+                }
+            }
+            other => {
+                return Err(BackendError::UnsupportedDType {
+                    op: "rms_norm",
+                    dtype: other,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn swiglu_scalar_ref(gate: &[f32], up: &[f32], out: &mut [f32]) {
+    for ((&g, &u), dst) in gate.iter().zip(up.iter()).zip(out.iter_mut()) {
+        let silu = g / (1.0f32 + (-g).exp());
+        *dst = silu * u;
+    }
+}
+
+fn rope_apply_heads_scalar(
+    src: &[f32],
+    cos: &[f32],
+    sin: &[f32],
+    num_heads: usize,
+    head_dim: usize,
+    dst: &mut [f32],
+) {
+    let half = head_dim / 2;
+    for h in 0..num_heads {
+        let base = h * head_dim;
+        let s_row = &src[base..base + head_dim];
+        let d_row = &mut dst[base..base + head_dim];
+        for i in 0..half {
+            let x0 = s_row[i];
+            let x1 = s_row[i + half];
+            let c = cos[i];
+            let s = sin[i];
+            d_row[i] = x0 * c - x1 * s;
+            d_row[i + half] = x1 * c + x0 * s;
         }
     }
 }

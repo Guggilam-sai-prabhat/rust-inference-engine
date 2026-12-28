@@ -7,7 +7,7 @@
 
 use crate::{
     bf16_bits_to_f32_scalar, f16_bits_to_f32_scalar, pack_activation_panel, q4_k_scale_and_min,
-    GEMM_KC, GEMM_MC, GEMM_NC,
+    PackedActivationStrip, GEMM_KC, GEMM_MC, GEMM_NC,
 };
 use std::arch::x86_64::*;
 
@@ -930,6 +930,7 @@ pub(crate) unsafe fn matmul_f32_avx2(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
 ) {
     let row_bytes = k * 4;
     let mut w0_buf = [0.0f32; GEMM_KC];
@@ -941,7 +942,13 @@ pub(crate) unsafe fn matmul_f32_avx2(
         let mut k0 = 0usize;
         while k0 < k {
             let kc = (k - k0).min(GEMM_KC);
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -955,7 +962,7 @@ pub(crate) unsafe fn matmul_f32_avx2(
                         decode_f32_tile_avx2(&w_bytes[s0..s0 + kc * 4], &mut w0_buf[..kc]);
                         decode_f32_tile_avx2(&w_bytes[s1..s1 + kc * 4], &mut w1_buf[..kc]);
                         gemm_panel_pair_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -974,7 +981,7 @@ pub(crate) unsafe fn matmul_f32_avx2(
                     unsafe {
                         decode_f32_tile_avx2(&w_bytes[s0..s0 + kc * 4], &mut w0_buf[..kc]);
                         gemm_panel_single_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1003,6 +1010,7 @@ pub(crate) unsafe fn matmul_f16_f16c_avx2(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
 ) {
     let row_bytes = k * 2;
     let mut w0_buf = [0.0f32; GEMM_KC];
@@ -1014,7 +1022,13 @@ pub(crate) unsafe fn matmul_f16_f16c_avx2(
         let mut k0 = 0usize;
         while k0 < k {
             let kc = (k - k0).min(GEMM_KC);
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -1028,7 +1042,7 @@ pub(crate) unsafe fn matmul_f16_f16c_avx2(
                         decode_f16_tile_f16c(&w_bytes[s0..s0 + kc * 2], &mut w0_buf[..kc]);
                         decode_f16_tile_f16c(&w_bytes[s1..s1 + kc * 2], &mut w1_buf[..kc]);
                         gemm_panel_pair_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -1047,7 +1061,7 @@ pub(crate) unsafe fn matmul_f16_f16c_avx2(
                     unsafe {
                         decode_f16_tile_f16c(&w_bytes[s0..s0 + kc * 2], &mut w0_buf[..kc]);
                         gemm_panel_single_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1076,6 +1090,7 @@ pub(crate) unsafe fn matmul_f16_soft_avx2(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
 ) {
     let row_bytes = k * 2;
     let mut w0_buf = [0.0f32; GEMM_KC];
@@ -1087,7 +1102,13 @@ pub(crate) unsafe fn matmul_f16_soft_avx2(
         let mut k0 = 0usize;
         while k0 < k {
             let kc = (k - k0).min(GEMM_KC);
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -1101,7 +1122,7 @@ pub(crate) unsafe fn matmul_f16_soft_avx2(
                         decode_f16_tile_soft(&w_bytes[s0..s0 + kc * 2], &mut w0_buf[..kc]);
                         decode_f16_tile_soft(&w_bytes[s1..s1 + kc * 2], &mut w1_buf[..kc]);
                         gemm_panel_pair_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -1120,7 +1141,7 @@ pub(crate) unsafe fn matmul_f16_soft_avx2(
                     unsafe {
                         decode_f16_tile_soft(&w_bytes[s0..s0 + kc * 2], &mut w0_buf[..kc]);
                         gemm_panel_single_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -1149,6 +1170,7 @@ pub(crate) unsafe fn matmul_bf16_avx2(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
 ) {
     let row_bytes = k * 2;
     let mut w0_buf = [0.0f32; GEMM_KC];
@@ -1160,7 +1182,13 @@ pub(crate) unsafe fn matmul_bf16_avx2(
         let mut k0 = 0usize;
         while k0 < k {
             let kc = (k - k0).min(GEMM_KC);
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -1174,7 +1202,7 @@ pub(crate) unsafe fn matmul_bf16_avx2(
                         decode_bf16_tile_avx2(&w_bytes[s0..s0 + kc * 2], &mut w0_buf[..kc]);
                         decode_bf16_tile_avx2(&w_bytes[s1..s1 + kc * 2], &mut w1_buf[..kc]);
                         gemm_panel_pair_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -1193,7 +1221,7 @@ pub(crate) unsafe fn matmul_bf16_avx2(
                     unsafe {
                         decode_bf16_tile_avx2(&w_bytes[s0..s0 + kc * 2], &mut w0_buf[..kc]);
                         gemm_panel_single_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -2542,6 +2570,7 @@ pub(crate) unsafe fn matmul_q8_0_avx2(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
 ) {
     let row_bytes = (k / 32) * 34;
     let w_base = w_bytes.as_ptr();
@@ -2556,7 +2585,13 @@ pub(crate) unsafe fn matmul_q8_0_avx2(
             let kc = (k - k0).min(GEMM_KC);
             let blks = kc / 32;
             let blk0 = k0 / 32;
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -2572,7 +2607,7 @@ pub(crate) unsafe fn matmul_q8_0_avx2(
                             decode_q8_0_block_avx2(p1.add(b * 34), w1_buf.as_mut_ptr().add(b * 32));
                         }
                         gemm_panel_pair_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -2593,7 +2628,7 @@ pub(crate) unsafe fn matmul_q8_0_avx2(
                             decode_q8_0_block_avx2(p0.add(b * 34), w0_buf.as_mut_ptr().add(b * 32));
                         }
                         gemm_panel_single_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -2622,6 +2657,7 @@ pub(crate) unsafe fn matmul_q5_0_avx2(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
 ) {
     let row_bytes = (k / 32) * 22;
     let w_base = w_bytes.as_ptr();
@@ -2636,7 +2672,13 @@ pub(crate) unsafe fn matmul_q5_0_avx2(
             let kc = (k - k0).min(GEMM_KC);
             let blks = kc / 32;
             let blk0 = k0 / 32;
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, kc, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -2652,7 +2694,7 @@ pub(crate) unsafe fn matmul_q5_0_avx2(
                             decode_q5_0_block_avx2(p1.add(b * 22), w1_buf.as_mut_ptr().add(b * 32));
                         }
                         gemm_panel_pair_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             &w1_buf[..kc],
@@ -2673,7 +2715,7 @@ pub(crate) unsafe fn matmul_q5_0_avx2(
                             decode_q5_0_block_avx2(p0.add(b * 22), w0_buf.as_mut_ptr().add(b * 32));
                         }
                         gemm_panel_single_f32_avx2(
-                            a_pack,
+                            panel,
                             kc_stride,
                             &w0_buf[..kc],
                             out,
@@ -2702,6 +2744,7 @@ pub(crate) unsafe fn matmul_q4_k_avx2(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
 ) {
     let row_bytes = (k / 256) * 144;
     let w_base = w_bytes.as_ptr();
@@ -2714,7 +2757,13 @@ pub(crate) unsafe fn matmul_q4_k_avx2(
         let mut k0 = 0usize;
         while k0 < k {
             let blk_idx = k0 / 256;
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, 256, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, 256, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -2732,7 +2781,7 @@ pub(crate) unsafe fn matmul_q4_k_avx2(
                             w1_buf.as_mut_ptr(),
                         );
                         gemm_panel_pair_f32_avx2(
-                            a_pack, kc_stride, &w0_buf, &w1_buf, out, m0, mc, n, r,
+                            panel, kc_stride, &w0_buf, &w1_buf, out, m0, mc, n, r,
                         );
                     }
                     r += 2;
@@ -2744,7 +2793,7 @@ pub(crate) unsafe fn matmul_q4_k_avx2(
                             w_base.add(r * row_bytes + blk_idx * 144),
                             w0_buf.as_mut_ptr(),
                         );
-                        gemm_panel_single_f32_avx2(a_pack, kc_stride, &w0_buf, out, m0, mc, n, r);
+                        gemm_panel_single_f32_avx2(panel, kc_stride, &w0_buf, out, m0, mc, n, r);
                     }
                 }
                 n0 += nc;
@@ -2765,6 +2814,7 @@ pub(crate) unsafe fn matmul_q6_k_avx2(
     n: usize,
     k: usize,
     a_pack: &mut Vec<f32>,
+    prepacked: Option<&PackedActivationStrip>,
 ) {
     let row_bytes = (k / 256) * 210;
     let w_base = w_bytes.as_ptr();
@@ -2777,7 +2827,13 @@ pub(crate) unsafe fn matmul_q6_k_avx2(
         let mut k0 = 0usize;
         while k0 < k {
             let blk_idx = k0 / 256;
-            let kc_stride = pack_activation_panel(x, k, m0, mc, k0, 256, a_pack);
+            let (panel, kc_stride) = match prepacked {
+                Some(strip) if m0 == 0 => strip.panel_for_k0(k0),
+                _ => {
+                    let s = pack_activation_panel(x, k, m0, mc, k0, 256, a_pack);
+                    (a_pack.as_slice(), s)
+                }
+            };
             let mut n0 = 0usize;
             while n0 < n {
                 let nc = (n - n0).min(GEMM_NC);
@@ -2795,7 +2851,7 @@ pub(crate) unsafe fn matmul_q6_k_avx2(
                             w1_buf.as_mut_ptr(),
                         );
                         gemm_panel_pair_f32_avx2(
-                            a_pack, kc_stride, &w0_buf, &w1_buf, out, m0, mc, n, r,
+                            panel, kc_stride, &w0_buf, &w1_buf, out, m0, mc, n, r,
                         );
                     }
                     r += 2;
@@ -2807,7 +2863,7 @@ pub(crate) unsafe fn matmul_q6_k_avx2(
                             w_base.add(r * row_bytes + blk_idx * 210),
                             w0_buf.as_mut_ptr(),
                         );
-                        gemm_panel_single_f32_avx2(a_pack, kc_stride, &w0_buf, out, m0, mc, n, r);
+                        gemm_panel_single_f32_avx2(panel, kc_stride, &w0_buf, out, m0, mc, n, r);
                     }
                 }
                 n0 += nc;

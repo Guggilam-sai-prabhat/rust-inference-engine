@@ -1,0 +1,579 @@
+{
+  "Q4_K_M": {
+    "variant": "Dhir-2B-Q4_K_M",
+    "mode": "ScalarReference",
+    "token_ids": [
+      2,
+      22,
+      7941,
+      15860,
+      23779,
+      31698,
+      39617,
+      47536,
+      55455,
+      63374,
+      71293,
+      79212,
+      87131,
+      95050,
+      102969,
+      110888,
+      118807,
+      126726,
+      4645,
+      12564,
+      20483,
+      28402,
+      36321,
+      44240,
+      52159,
+      60078,
+      67997,
+      75916,
+      83835,
+      91754,
+      99673,
+      107592
+    ],
+    "prefixes_verified": [
+      1,
+      4,
+      16,
+      32
+    ],
+    "native_process": {
+      "returncode": 0,
+      "wall_s": 256.52471370002604,
+      "user_cpu_s": 233.21875,
+      "kernel_cpu_s": 3.65625,
+      "total_cpu_s": 236.875,
+      "cpu_utilization_cores": 0.923400309402532,
+      "cpu_utilization_pct_of_machine": 11.54250386753165,
+      "peak_working_set_bytes": 1331822592,
+      "peak_pagefile_bytes": 1342758912,
+      "stdout": "profile=DhirV1 cpu_mode=ScalarReference\nshared_output_handle=true\nlayers=28 hidden=2048 intermediate=8192 q_heads=16 kv_heads=8 head_dim=128 vocab=131072 tied=true\nunique_owners=310 unique_weight_bytes=1279725568\nrif_open_s=12.6390 model_prepare_s=1.6172 forward_s=96.7459 seq_len=32\nlast_pos_top5=1579:-3.994839, 1376:-4.161539, 1402:-4.559507, 1668:-4.618586, 1910:-5.360730\n",
+      "stderr": ""
+    },
+    "available_physical_bytes": 3356168192,
+    "logits_vs_independent_fp32_reference": {
+      "max_abs": 0.000133514404296875,
+      "mean_abs": 1.4866005557223616e-05,
+      "rmse": 1.8816801968864537e-05,
+      "max_rel_floor_1e_3": 2.0386734643006863e-05,
+      "cosine": 0.9999999999991488,
+      "nan": 0,
+      "inf": 0,
+      "top1_matches": 32,
+      "top5_set_matches": 32,
+      "positions": 32,
+      "per_prefix": {
+        "1": {
+          "expected": [
+            16087,
+            9,
+            1275,
+            1376,
+            1377
+          ],
+          "actual": [
+            16087,
+            9,
+            1275,
+            1376,
+            1377
+          ],
+          "top1_margin": 0.8533675670623779
+        },
+        "4": {
+          "expected": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "actual": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "top1_margin": 0.2551913261413574
+        },
+        "16": {
+          "expected": [
+            3590,
+            4035,
+            5278,
+            96782,
+            4722
+          ],
+          "actual": [
+            3590,
+            4035,
+            5278,
+            96782,
+            4722
+          ],
+          "top1_margin": 0.5559425354003906
+        },
+        "32": {
+          "expected": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "actual": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "top1_margin": 0.1667037010192871
+        }
+      }
+    },
+    "cached_vs_uncached": {
+      "max_abs": 0.0,
+      "mean_abs": 0.0,
+      "rmse": 0.0,
+      "max_rel_floor_1e_3": 0.0,
+      "cosine": 0.9999999999999999,
+      "nan": 0,
+      "inf": 0,
+      "top1_matches": 32,
+      "top5_set_matches": 32,
+      "positions": 32,
+      "per_prefix": {
+        "1": {
+          "expected": [
+            16087,
+            9,
+            1275,
+            1376,
+            1377
+          ],
+          "actual": [
+            16087,
+            9,
+            1275,
+            1376,
+            1377
+          ],
+          "top1_margin": 0.853376030921936
+        },
+        "4": {
+          "expected": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "actual": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "top1_margin": 0.2551898956298828
+        },
+        "16": {
+          "expected": [
+            3590,
+            4035,
+            5278,
+            96782,
+            4722
+          ],
+          "actual": [
+            3590,
+            4035,
+            5278,
+            96782,
+            4722
+          ],
+          "top1_margin": 0.5559530258178711
+        },
+        "32": {
+          "expected": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "actual": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "top1_margin": 0.16669988632202148
+        }
+      }
+    },
+    "greedy_16_ids": [
+      1579,
+      1082,
+      1579,
+      1082,
+      1579,
+      1082,
+      1579,
+      1082,
+      1579,
+      1082,
+      1579,
+      1082,
+      1579,
+      1082,
+      1579,
+      1082
+    ],
+    "greedy_16_process": {
+      "returncode": 0,
+      "wall_s": 107.25011779999477,
+      "user_cpu_s": 96.078125,
+      "kernel_cpu_s": 2.140625,
+      "total_cpu_s": 98.21875,
+      "cpu_utilization_cores": 0.9157915349161956,
+      "cpu_utilization_pct_of_machine": 11.447394186452446,
+      "peak_working_set_bytes": 1304739840,
+      "peak_pagefile_bytes": 1304420352,
+      "stdout": "profile=DhirV1 cpu_mode=ScalarReference tier=scalar kv_layout=token-major attn_algo=scalar-baseline attn_tile=32 grouped_proj=false\nshared_output_handle=true\nlayers=28 hidden=2048 intermediate=8192 q_heads=16 kv_heads=8 head_dim=128 vocab=131072 tied=true\nunique_owners=310 unique_weight_bytes=1279725568 transformed_weight_bytes=0\nrif_open_s=12.1133 model_prepare_s=1.5578 forward_s=52.1906 seq_len=32\nlast_pos_top5=1579:-3.994839, 1376:-4.161539, 1402:-4.559507, 1668:-4.618586, 1910:-5.360730\ngreedy_ids=[1579, 1082, 1579, 1082, 1579, 1082, 1579, 1082, 1579, 1082, 1579, 1082, 1579, 1082, 1579, 1082]\n",
+      "stderr": "",
+      "avail_phys_before_bytes": 2203938816
+    },
+    "status": "PASS"
+  },
+  "Q8_0": {
+    "variant": "Dhir-2B-Q8_0",
+    "mode": "ScalarReference",
+    "token_ids": [
+      2,
+      22,
+      7941,
+      15860,
+      23779,
+      31698,
+      39617,
+      47536,
+      55455,
+      63374,
+      71293,
+      79212,
+      87131,
+      95050,
+      102969,
+      110888,
+      118807,
+      126726,
+      4645,
+      12564,
+      20483,
+      28402,
+      36321,
+      44240,
+      52159,
+      60078,
+      67997,
+      75916,
+      83835,
+      91754,
+      99673,
+      107592
+    ],
+    "prefixes_verified": [
+      1,
+      4,
+      16,
+      32
+    ],
+    "kernel_report": {
+      "active_tier": "scalar",
+      "add_kernel": "scalar-ref",
+      "attention_algorithm": "scalar-baseline",
+      "attention_tile_size": 32,
+      "best_hardware_tier": "x86_64-avx2-fma-f16c",
+      "buffer_pool_alloc_misses": 33,
+      "buffer_pool_peak_bytes": 6352896,
+      "buffer_pool_reuse_hits": 23439,
+      "cpu_mode": "scalar",
+      "decode_threads": 1,
+      "dense_weight_bytes": 495616,
+      "forward_s": 71.7913195,
+      "greedy_ids": [
+        1579,
+        1080,
+        1825,
+        1579,
+        1080,
+        1825,
+        1579,
+        1080,
+        1825,
+        1579,
+        1080,
+        1825,
+        1579,
+        1080,
+        1825,
+        1579
+      ],
+      "grouped_projections_enabled": false,
+      "kv_cache_layout": "token-major",
+      "kv_invariants": null,
+      "model_prepare_s": 5.6633901,
+      "peak_attention_scratch_bytes": 256,
+      "peak_temp_buffer_bytes": 0,
+      "peak_worker_scratch_bytes": 256,
+      "prefill_threads": 1,
+      "profile": "DhirV1",
+      "quant_matmul": {
+        "Q2_K": "scalar-ref",
+        "Q3_K": "scalar-ref",
+        "Q4_0": "scalar-ref",
+        "Q4_1": "scalar-ref",
+        "Q4_K": "scalar-ref",
+        "Q5_0": "scalar-ref",
+        "Q5_1": "scalar-ref",
+        "Q5_K": "scalar-ref",
+        "Q6_K": "scalar-ref",
+        "Q8_0": "scalar-ref"
+      },
+      "quant_matvec": {
+        "Q2_K": "scalar-ref",
+        "Q3_K": "scalar-ref",
+        "Q4_0": "scalar-ref",
+        "Q4_1": "scalar-ref",
+        "Q4_K": "scalar-ref",
+        "Q5_0": "scalar-ref",
+        "Q5_1": "scalar-ref",
+        "Q5_K": "scalar-ref",
+        "Q6_K": "scalar-ref",
+        "Q8_0": "scalar-ref"
+      },
+      "quantized_weight_bytes": 2156920832,
+      "rif_open_s": 40.613199,
+      "rms_norm_kernels": {
+        "BF16": "scalar-ref",
+        "F16": "scalar-ref",
+        "F32": "scalar-ref"
+      },
+      "rope_kernel": "scalar-ref",
+      "rope_table_bytes": 256,
+      "seq_len": 32,
+      "shared_output_handle": true,
+      "swiglu_kernel": "scalar-ref",
+      "transformed_weight_bytes": 0,
+      "unique_owners": 310,
+      "unique_weight_bytes": 2157416448,
+      "worker_count": 1
+    },
+    "native_process": {
+      "returncode": 0,
+      "wall_s": 269.83731220001937,
+      "user_cpu_s": 179.453125,
+      "kernel_cpu_s": 9.421875,
+      "total_cpu_s": 188.875,
+      "cpu_utilization_cores": 0.6999587953944437,
+      "cpu_utilization_pct_of_machine": 8.749484942430547,
+      "peak_working_set_bytes": 2190962688,
+      "peak_pagefile_bytes": 2203815936,
+      "stdout": "profile=DhirV1 cpu_mode=ScalarReference tier=scalar kv_layout=token-major attn_algo=scalar-baseline attn_tile=32 grouped_proj=false\nshared_output_handle=true\nlayers=28 hidden=2048 intermediate=8192 q_heads=16 kv_heads=8 head_dim=128 vocab=131072 tied=true\nunique_owners=310 unique_weight_bytes=2157416448 transformed_weight_bytes=0\nrif_open_s=40.6132 model_prepare_s=5.6634 forward_s=71.7913 seq_len=32\nlast_pos_top5=1579:-3.917986, 1376:-4.117369, 1402:-4.173892, 1668:-4.620301, 1910:-5.065216\ngreedy_ids=[1579, 1080, 1825, 1579, 1080, 1825, 1579, 1080, 1825, 1579, 1080, 1825, 1579, 1080, 1825, 1579]\n",
+      "stderr": "",
+      "avail_phys_before_bytes": 2432299008
+    },
+    "logits_vs_independent_fp32_reference": {
+      "max_abs": 0.0001583099365234375,
+      "mean_abs": 1.5819638974789996e-05,
+      "rmse": 2.079931819174293e-05,
+      "max_rel_floor_1e_3": 2.0098672752471786e-05,
+      "cosine": 0.9999999999990347,
+      "nan": 0,
+      "inf": 0,
+      "top1_matches": 32,
+      "top5_set_matches": 32,
+      "positions": 32,
+      "per_prefix": {
+        "1": {
+          "expected": [
+            16087,
+            9,
+            1275,
+            1377,
+            1376
+          ],
+          "actual": [
+            16087,
+            9,
+            1275,
+            1377,
+            1376
+          ],
+          "top1_margin": 0.8691668510437012
+        },
+        "4": {
+          "expected": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "actual": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "top1_margin": 0.12748050689697266
+        },
+        "16": {
+          "expected": [
+            3590,
+            4035,
+            4722,
+            5278,
+            96782
+          ],
+          "actual": [
+            3590,
+            4035,
+            4722,
+            5278,
+            96782
+          ],
+          "top1_margin": 0.6226382255554199
+        },
+        "32": {
+          "expected": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "actual": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "top1_margin": 0.1993880271911621
+        }
+      }
+    },
+    "cached_vs_uncached": {
+      "max_abs": 0.0,
+      "mean_abs": 0.0,
+      "rmse": 0.0,
+      "max_rel_floor_1e_3": 0.0,
+      "cosine": 1.0,
+      "nan": 0,
+      "inf": 0,
+      "top1_matches": 32,
+      "top5_set_matches": 32,
+      "positions": 32,
+      "per_prefix": {
+        "1": {
+          "expected": [
+            16087,
+            9,
+            1275,
+            1377,
+            1376
+          ],
+          "actual": [
+            16087,
+            9,
+            1275,
+            1377,
+            1376
+          ],
+          "top1_margin": 0.8691643476486206
+        },
+        "4": {
+          "expected": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "actual": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "top1_margin": 0.12747550010681152
+        },
+        "16": {
+          "expected": [
+            3590,
+            4035,
+            4722,
+            5278,
+            96782
+          ],
+          "actual": [
+            3590,
+            4035,
+            4722,
+            5278,
+            96782
+          ],
+          "top1_margin": 0.6226441860198975
+        },
+        "32": {
+          "expected": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "actual": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "top1_margin": 0.19938230514526367
+        }
+      }
+    },
+    "greedy_16_ids": [
+      1579,
+      1080,
+      1825,
+      1579,
+      1080,
+      1825,
+      1579,
+      1080,
+      1825,
+      1579,
+      1080,
+      1825,
+      1579,
+      1080,
+      1825,
+      1579
+    ],
+    "status": "PASS"
+  }
+}

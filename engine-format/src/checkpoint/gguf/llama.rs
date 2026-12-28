@@ -1,17 +1,16 @@
 //! Standard bias-free Llama normalization for the GGUF v3 producer convention.
 
+use super::mapping::{
+    descriptive_key, tensor, tensor_plan, Adapter, Dimensions, EMBEDDING, OUTPUT,
+};
 use super::{
     parse::{Parsed, Value},
-    unsupported, Tensor, Transform,
+    unsupported, Layout,
 };
-use crate::checkpoint::{invalid, Options, Plan, Result};
-use crate::{Conversion, Error, ModelMetadata, Provenance, TensorEncoding};
+use crate::checkpoint::{invalid, Options, Result};
+use crate::Error;
 use serde_json::json;
 use std::collections::BTreeMap;
-
-const PROFILE: &str = "gguf-v3-llama-interleaved";
-const EMBEDDING: &str = "token_embd.weight";
-const OUTPUT: &str = "output.weight";
 
 const LLAMA_KEYS: &[&str] = &[
     "llama.embedding_length",
@@ -29,48 +28,7 @@ const LLAMA_KEYS: &[&str] = &[
     "llama.rope.scaling.type",
 ];
 
-const DESCRIPTIVE_KEYS: &[&str] = &[
-    "general.name",
-    "general.basename",
-    "general.finetune",
-    "general.organization",
-    "general.author",
-    "general.version",
-    "general.size_label",
-    "general.description",
-    "general.license",
-    "general.license.name",
-    "general.license.link",
-    "general.url",
-    "general.doi",
-    "general.uuid",
-    "general.repo_url",
-    "general.file_type",
-    "general.tags",
-    "general.languages",
-    "general.datasets",
-    "general.quantized_by",
-];
-
-fn descriptive_key(key: &str) -> bool {
-    DESCRIPTIVE_KEYS.contains(&key)
-        || [
-            "general.source.",
-            "general.base_model.",
-            "general.dataset.",
-            "quantize.imatrix.",
-        ]
-        .iter()
-        .any(|prefix| key.starts_with(prefix))
-}
-
-pub(super) struct Llama {
-    pub configuration: serde_json::Map<String, serde_json::Value>,
-    pub plan: Vec<Plan>,
-    pub head_dim: u64,
-}
-
-pub(super) fn plan(parsed: &Parsed, options: &Options) -> Result<Llama> {
+pub(super) fn plan(parsed: &Parsed, options: &Options) -> Result<Adapter> {
     let meta = &parsed.metadata;
     for key in meta.keys() {
         if key == "llama.tensor_data_layout" {
@@ -149,105 +107,17 @@ pub(super) fn plan(parsed: &Parsed, options: &Options) -> Result<Llama> {
         }
     }
     let tied = !parsed.tensors.contains_key(OUTPUT);
-    let count = 9 * layers + 3; // layers comes from a u32.
-    if count > u64::from(options.limits.max_tensors) {
-        return Err(Error::Limit("RIF Llama tensor count").into());
-    }
-    let mut plan = Vec::new();
-    let mut add_tensor = |source: &str, name: String, shape: &[u64], transform| {
-        let actual = tensor(parsed, source)?;
-        if actual.shape != shape || (shape.len() == 1 && actual.encoding != TensorEncoding::Raw) {
-            return Err(invalid(format!(
-                "GGUF tensor {source:?} (GGML type {}) has shape {:?}; expected {shape:?}{}",
-                actual.kind,
-                actual.shape,
-                if shape.len() == 1 {
-                    " with raw storage"
-                } else {
-                    ""
-                }
-            )));
-        }
-        plan.push(Plan {
-            id: 0,
-            name,
-            source: source.into(),
-            shape: shape.to_vec(),
-            dtype: actual.dtype,
-            encoding: actual.encoding,
-            transform,
-            shared_with: None,
-        });
-        Ok(())
+    let dimensions = Dimensions {
+        h,
+        i,
+        layers,
+        q,
+        k,
+        v,
+        width,
     };
-    use Transform::{Identity, Qk};
-    add_tensor(
-        EMBEDDING,
-        "token_embedding.weight".into(),
-        &[v, h],
-        Identity,
-    )?;
-    add_tensor(
-        if tied { EMBEDDING } else { OUTPUT },
-        "output.weight".into(),
-        &[v, h],
-        Identity,
-    )?;
-    add_tensor(
-        "output_norm.weight",
-        "output_norm.weight".into(),
-        &[h],
-        Identity,
-    )?;
-    for layer in 0..layers {
-        for (external, canonical, shape, transform) in [
-            ("attn_norm", "attention_norm", &[h][..], Identity),
-            ("attn_q", "attention.query", &[q, h], Qk { head_dim: width }),
-            ("attn_k", "attention.key", &[k, h], Qk { head_dim: width }),
-            ("attn_v", "attention.value", &[k, h], Identity),
-            ("attn_output", "attention.output", &[h, q], Identity),
-            ("ffn_norm", "ffn_norm", &[h], Identity),
-            ("ffn_gate", "ffn.gate", &[i, h], Identity),
-            ("ffn_up", "ffn.up", &[i, h], Identity),
-            ("ffn_down", "ffn.down", &[h, i], Identity),
-        ] {
-            add_tensor(
-                &format!("blk.{layer}.{external}.weight"),
-                format!("layers.{layer}.{canonical}.weight"),
-                shape,
-                transform,
-            )?;
-        }
-    }
-    if parsed.tensors.len() as u64 != count - u64::from(tied) {
-        let used = plan
-            .iter()
-            .map(|plan| plan.source.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
-        let (name, descriptor) = parsed
-            .tensors
-            .iter()
-            .find(|(name, _)| !used.contains(name.as_str()))
-            .ok_or_else(|| invalid("GGUF Llama tensor count mismatch"))?;
-        return Err(unsupported(format!(
-            "Llama tensor role {name:?} (GGML type {})",
-            descriptor.kind
-        )));
-    }
-    plan.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    let mut owner = 0;
-    for (index, entry) in plan.iter_mut().enumerate() {
-        entry.id = index as u32 + 1;
-        if entry.name == "token_embedding.weight" {
-            owner = entry.id;
-        }
-    }
-    if tied {
-        plan.iter_mut()
-            .find(|entry| entry.name == OUTPUT)
-            .unwrap()
-            .shared_with = Some(owner);
-    }
+    let layout = Layout::Interleaved { head_dim: width };
+    let plan = tensor_plan(parsed, options, dimensions, layout, tied)?;
     let serde_json::Value::Object(configuration) = json!({
         "vocab_size": v, "hidden_size": h, "intermediate_size": i,
         "layer_count": layers, "max_position_embeddings": context,
@@ -262,18 +132,11 @@ pub(super) fn plan(parsed: &Parsed, options: &Options) -> Result<Llama> {
     }) else {
         unreachable!("literal object")
     };
-    Ok(Llama {
+    Ok(Adapter {
         configuration,
         plan,
-        head_dim: width,
+        layout,
     })
-}
-
-fn tensor<'a>(parsed: &'a Parsed, source: &str) -> Result<&'a Tensor> {
-    parsed
-        .tensors
-        .get(source)
-        .ok_or_else(|| invalid(format!("required GGUF tensor {source:?} is missing")))
 }
 
 fn size(meta: &BTreeMap<String, Value>, key: &str, default: Option<u64>) -> Result<u64> {
@@ -291,74 +154,5 @@ fn positive_float(meta: &BTreeMap<String, Value>, key: &str, default: Option<f32
         _ => Err(invalid(format!(
             "GGUF Llama requires a positive finite f32 {key}"
         ))),
-    }
-}
-
-pub(super) fn provenance(
-    parsed: &Parsed,
-    plan: &[Plan],
-    configuration: serde_json::Map<String, serde_json::Value>,
-    options: &Options,
-) -> ModelMetadata {
-    let descriptive = parsed
-        .metadata
-        .iter()
-        .filter_map(|(key, value)| {
-            if !descriptive_key(key) {
-                return None;
-            }
-            let value = match value {
-                Value::String(value) => json!(value),
-                Value::U32(value) => json!(value),
-                Value::Strings(values) => json!(values),
-                _ => return None,
-            };
-            Some((key, value))
-        })
-        .collect::<BTreeMap<_, _>>();
-    let tensors = plan
-        .iter()
-        .map(|entry| {
-            let operation = match entry.transform {
-                Transform::Identity if entry.shared_with.is_some() => "embedding-alias",
-                Transform::Identity => "identity",
-                Transform::Qk { .. } => "interleaved-to-split-half",
-            };
-            (
-                &entry.name,
-                (&entry.source, parsed.tensors[&entry.source].kind, operation),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    let serde_json::Value::Object(parameters) = json!({
-        "source_format": "gguf-v3-le",
-        "source_profile": PROFILE,
-        "source_qk_layout": "interleaved",
-        "precision": "preserved",
-        "description": descriptive,
-        "tensors": tensors,
-    }) else {
-        unreachable!("literal object")
-    };
-    ModelMetadata {
-        architecture: "org.rif.llama".into(),
-        configuration_version: 2,
-        configuration,
-        provenance: Provenance {
-            source: options
-                .source
-                .clone()
-                .or_else(|| match parsed.metadata.get("general.name") {
-                    Some(Value::String(name)) if !name.is_empty() => Some(name.clone()),
-                    _ => Some("gguf".into()),
-                }),
-            source_revision: options.source_revision.clone(),
-            source_sha256: None,
-            conversion: Some(Conversion {
-                tool: "engine convert".into(),
-                version: env!("CARGO_PKG_VERSION").into(),
-                parameters,
-            }),
-        },
     }
 }

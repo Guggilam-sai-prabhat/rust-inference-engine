@@ -85,14 +85,14 @@ def descriptors(data, weights):
     return result
 
 
-def rif_name(source):
+def rif_name(source, roles=ROLES):
     if source == "token_embd.weight":
         return "token_embedding.weight"
     if source == "output.weight" or source == "output_norm.weight":
         return source
     prefix, layer, role, weight = source.split(".")
     assert (prefix, weight) == ("blk", "weight"), source
-    return f"layers.{layer}.{ROLES[role]}.weight"
+    return f"layers.{layer}.{roles[role]}.weight"
 
 
 def expected_configuration(gguf, tied):
@@ -154,25 +154,27 @@ def unique_object(pairs):
     return result
 
 
-def main(directory, source_path, rif_path, rust_decoder=None):
+def verify(directory, source_path, rif_path, rust_decoder=None, *, architecture="llama",
+         configuration_version=2, configuration=expected_configuration, shapes_for=expected_shapes,
+         roles=ROLES, qk_layout="interleaved"):
     reader, decoder = upstream(directory)
     gguf = reader(source_path)
     assert unpack_from("<4sI", gguf.data) == (b"GGUF", 3)
     arch = gguf.fields["general.architecture"]
-    assert arch.parts[arch.data[0]].tobytes() == b"llama"
+    assert arch.parts[arch.data[0]].tobytes() == architecture.encode("ascii")
     rif = np.memmap(rif_path, dtype=np.uint8, mode="r")
     content = sections(rif)
     records = descriptors(content[2], content[3])
     metadata = json.loads(bytes(content[1]), object_pairs_hook=unique_object)
-    assert metadata["architecture"] == "org.rif.llama"
-    assert metadata["configuration_version"] == 2
+    assert metadata["architecture"] == f"org.rif.{architecture}"
+    assert metadata["configuration_version"] == configuration_version
     config = metadata["configuration"]
     tied = all(t.name != "output.weight" for t in gguf.tensors)
-    assert config == expected_configuration(gguf, tied), "normalized configuration"
-    shapes = expected_shapes(config)
-    assert set(shapes) == set(records), "Llama tensor role coverage"
+    assert config == configuration(gguf, tied), "normalized configuration"
+    shapes = shapes_for(config)
+    assert set(shapes) == set(records), "tensor role coverage"
     provenance = metadata["provenance"]["conversion"]["parameters"]
-    assert provenance["source_format"] == "gguf-v3-le" and provenance["source_qk_layout"] == "interleaved"
+    assert provenance["source_format"] == "gguf-v3-le" and provenance["source_qk_layout"] == qk_layout
     assert provenance["precision"] == "preserved" and set(provenance["tensors"]) == set(records)
     cursor = int(gguf.data_offset)
     alignment = int(gguf.alignment)
@@ -197,7 +199,7 @@ def main(directory, source_path, rif_path, rust_decoder=None):
     rows = 0
     samples, reference = bytearray(), bytearray()
     for tensor in gguf.tensors:
-        dest = rif_name(tensor.name)
+        dest = rif_name(tensor.name, roles)
         _, kind, dtype, encoding, layout, target, start, size, shape = records.pop(dest)
         assert (kind, target, size, shape) == (0, 0, tensor.n_bytes, tuple(reversed(tensor.shape))), dest
         assert shape == shapes[dest], dest
@@ -210,7 +212,7 @@ def main(directory, source_path, rif_path, rust_decoder=None):
         actual = content[3][start:start + size]
         if quant in ENCODINGS:
             check_scales(actual, quant, dest)
-        reorder = tensor.name.endswith((".attn_q.weight", ".attn_k.weight"))
+        reorder = qk_layout == "interleaved" and tensor.name.endswith((".attn_q.weight", ".attn_k.weight"))
         assert provenance["tensors"][dest] == [tensor.name, int(tensor.tensor_type),
                                                 "interleaved-to-split-half" if reorder else "identity"], dest
         if reorder:
@@ -252,10 +254,17 @@ def main(directory, source_path, rif_path, rust_decoder=None):
     if samples:
         result = subprocess.run([rust_decoder], input=samples, capture_output=True, check=True)
         assert result.stdout == reference, "Rust and upstream decoded binary32 differ"
-    print(json.dumps({"source_architecture": "llama", "source_tensors": len(gguf.tensors),
-                      "source_parameters": sum(prod(map(int, t.shape)) for t in gguf.tensors),
-                      "embedding_alias": tied, "tokenizer_entries": len(tokenizer), "reordered_rows": rows,
-                      "tensor_encodings_by_operation": counts, "decoded_values": decoded}, sort_keys=True))
+    return {"source_architecture": architecture, "source_tensors": len(gguf.tensors),
+            "source_parameters": sum(prod(map(int, t.shape)) for t in gguf.tensors),
+            "logical_rif_tensors": len(shapes), "unique_payload_bytes": sum(t.n_bytes for t in gguf.tensors),
+            "embedding_alias": tied, "alias_bytes_saved": owner[-2] if tied else 0,
+            "tokenizer_entries": len(tokenizer), "reordered_rows": rows,
+            "tensor_encodings_by_operation": counts, "decoded_values": decoded}
+
+
+
+def main(directory, source_path, rif_path, rust_decoder=None):
+    print(json.dumps(verify(directory, source_path, rif_path, rust_decoder), sort_keys=True))
 
 
 if __name__ == "__main__":

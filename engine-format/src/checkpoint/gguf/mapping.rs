@@ -1,0 +1,285 @@
+//! Canonical roles and provenance shared by both dense GGUF adapters.
+
+use super::{
+    parse::{Parsed, Value},
+    unsupported, Layout, Tensor, Transform,
+};
+use crate::checkpoint::{invalid, Options, Plan, Result};
+use crate::{Conversion, Error, ModelMetadata, Provenance, TensorEncoding};
+use serde_json::json;
+use std::collections::BTreeMap;
+
+pub(super) const EMBEDDING: &str = "token_embd.weight";
+pub(super) const OUTPUT: &str = "output.weight";
+
+const DESCRIPTIVE_KEYS: &[&str] = &[
+    "general.name",
+    "general.basename",
+    "general.finetune",
+    "general.organization",
+    "general.author",
+    "general.version",
+    "general.size_label",
+    "general.description",
+    "general.license",
+    "general.license.name",
+    "general.license.link",
+    "general.url",
+    "general.doi",
+    "general.uuid",
+    "general.repo_url",
+    "general.file_type",
+    "general.tags",
+    "general.languages",
+    "general.datasets",
+    "general.quantized_by",
+];
+
+pub(super) fn descriptive_key(key: &str) -> bool {
+    DESCRIPTIVE_KEYS.contains(&key)
+        || [
+            "general.source.",
+            "general.base_model.",
+            "general.dataset.",
+            "quantize.imatrix.",
+        ]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+}
+
+pub(super) struct Adapter {
+    pub configuration: serde_json::Map<String, serde_json::Value>,
+    pub plan: Vec<Plan>,
+    pub layout: Layout,
+}
+
+pub(super) struct Dimensions {
+    pub h: u64,
+    pub i: u64,
+    pub layers: u64,
+    pub q: u64,
+    pub k: u64,
+    pub v: u64,
+    pub width: u64,
+}
+
+pub(super) fn tensor_plan(
+    parsed: &Parsed,
+    options: &Options,
+    dimensions: Dimensions,
+    layout: Layout,
+    tied: bool,
+) -> Result<Vec<Plan>> {
+    let Dimensions {
+        h,
+        i,
+        layers,
+        q,
+        k,
+        v,
+        width,
+    } = dimensions;
+    let dhir = matches!(layout, Layout::SplitHalf);
+    let transform_qk = match layout {
+        Layout::Interleaved { head_dim } => Transform::Qk { head_dim },
+        Layout::SplitHalf => Transform::Identity,
+    };
+    let count = (9 + 2 * u64::from(dhir)) * layers + 3; // layers comes from a u32.
+    if count > u64::from(options.limits.max_tensors) {
+        return Err(Error::Limit(if dhir {
+            "RIF Dhir tensor count"
+        } else {
+            "RIF Llama tensor count"
+        })
+        .into());
+    }
+    let mut plan = Vec::new();
+    let mut add_tensor = |source: &str, name: String, shape: &[u64], transform| {
+        let actual = tensor(parsed, source)?;
+        if shape.len() == 1 && actual.encoding != TensorEncoding::Raw {
+            return Err(unsupported(format!(
+                "GGUF normalization tensor {source:?} requires raw F32, F16 or BF16 storage (GGML type {})",
+                actual.kind
+            )));
+        }
+        if actual.shape != shape {
+            return Err(invalid(format!(
+                "GGUF tensor {source:?} (GGML type {}) has shape {:?}; expected {shape:?}",
+                actual.kind, actual.shape
+            )));
+        }
+        plan.push(Plan {
+            id: 0,
+            name,
+            source: source.into(),
+            shape: shape.to_vec(),
+            dtype: actual.dtype,
+            encoding: actual.encoding,
+            transform,
+            shared_with: None,
+        });
+        Ok(())
+    };
+    use Transform::Identity;
+    add_tensor(
+        EMBEDDING,
+        "token_embedding.weight".into(),
+        &[v, h],
+        Identity,
+    )?;
+    add_tensor(
+        if tied { EMBEDDING } else { OUTPUT },
+        "output.weight".into(),
+        &[v, h],
+        Identity,
+    )?;
+    add_tensor(
+        "output_norm.weight",
+        "output_norm.weight".into(),
+        &[h],
+        Identity,
+    )?;
+    for layer in 0..layers {
+        for (external, canonical, shape, transform) in [
+            ("attn_norm", "attention_norm", &[h][..], Identity),
+            ("attn_q", "attention.query", &[q, h], transform_qk),
+            ("attn_k", "attention.key", &[k, h], transform_qk),
+            ("attn_v", "attention.value", &[k, h], Identity),
+            ("attn_output", "attention.output", &[h, q], Identity),
+            ("ffn_norm", "ffn_norm", &[h], Identity),
+            ("ffn_gate", "ffn.gate", &[i, h], Identity),
+            ("ffn_up", "ffn.up", &[i, h], Identity),
+            ("ffn_down", "ffn.down", &[h, i], Identity),
+        ] {
+            add_tensor(
+                &format!("blk.{layer}.{external}.weight"),
+                format!("layers.{layer}.{canonical}.weight"),
+                shape,
+                transform,
+            )?;
+        }
+        if dhir {
+            for (source, role) in [
+                ("attn_q_norm", "attention.query_norm"),
+                ("attn_k_norm", "attention.key_norm"),
+            ] {
+                add_tensor(
+                    &format!("blk.{layer}.{source}.weight"),
+                    format!("layers.{layer}.{role}.weight"),
+                    &[width],
+                    Identity,
+                )?;
+            }
+        }
+    }
+    if parsed.tensors.len() as u64 != count - u64::from(tied) {
+        let used = plan
+            .iter()
+            .map(|plan| plan.source.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let (name, descriptor) = parsed
+            .tensors
+            .iter()
+            .find(|(name, _)| !used.contains(name.as_str()))
+            .ok_or_else(|| invalid("GGUF tensor count mismatch"))?;
+        return Err(unsupported(format!(
+            "GGUF tensor role {name:?} (GGML type {})",
+            descriptor.kind
+        )));
+    }
+    plan.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    let mut owner = 0;
+    for (index, entry) in plan.iter_mut().enumerate() {
+        entry.id = index as u32 + 1;
+        if entry.name == "token_embedding.weight" {
+            owner = entry.id;
+        }
+    }
+    if tied {
+        plan.iter_mut()
+            .find(|entry| entry.name == OUTPUT)
+            .unwrap()
+            .shared_with = Some(owner);
+    }
+    Ok(plan)
+}
+
+pub(super) fn tensor<'a>(parsed: &'a Parsed, source: &str) -> Result<&'a Tensor> {
+    parsed
+        .tensors
+        .get(source)
+        .ok_or_else(|| invalid(format!("required GGUF tensor {source:?} is missing")))
+}
+
+pub(super) fn provenance(parsed: &Parsed, adapter: &Adapter, options: &Options) -> ModelMetadata {
+    let dhir = matches!(adapter.layout, Layout::SplitHalf);
+    let descriptive = parsed
+        .metadata
+        .iter()
+        .filter_map(|(key, value)| {
+            if !descriptive_key(key) && !(dhir && super::dhir::sampling_key(key)) {
+                return None;
+            }
+            let value = match value {
+                Value::String(value) => json!(value),
+                Value::U32(value) => json!(value),
+                Value::I32(value) if dhir => json!(value),
+                Value::F32(value) if dhir && value.is_finite() => json!(value),
+                Value::Strings(values) => json!(values),
+                _ => return None,
+            };
+            Some((key, value))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let tensors = adapter
+        .plan
+        .iter()
+        .map(|entry| {
+            let operation = match entry.transform {
+                Transform::Identity if entry.shared_with.is_some() => "embedding-alias",
+                Transform::Identity => "identity",
+                Transform::Qk { .. } => "interleaved-to-split-half",
+            };
+            (
+                &entry.name,
+                (&entry.source, parsed.tensors[&entry.source].kind, operation),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let serde_json::Value::Object(parameters) = json!({
+        "source_format": "gguf-v3-le",
+        "source_profile": if dhir { "gguf-v3-dhir-split-half" } else { "gguf-v3-llama-interleaved" },
+        "source_qk_layout": if dhir { "split_half" } else { "interleaved" },
+        "precision": "preserved",
+        "description": descriptive,
+        "tensors": tensors,
+    }) else {
+        unreachable!("literal object")
+    };
+    ModelMetadata {
+        architecture: if dhir {
+            "org.rif.dhir"
+        } else {
+            "org.rif.llama"
+        }
+        .into(),
+        configuration_version: if dhir { 1 } else { 2 },
+        configuration: adapter.configuration.clone(),
+        provenance: Provenance {
+            source: options
+                .source
+                .clone()
+                .or_else(|| match parsed.metadata.get("general.name") {
+                    Some(Value::String(name)) if !name.is_empty() => Some(name.clone()),
+                    _ => Some("gguf".into()),
+                }),
+            source_revision: options.source_revision.clone(),
+            source_sha256: None,
+            conversion: Some(Conversion {
+                tool: "engine convert".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                parameters,
+            }),
+        },
+    }
+}

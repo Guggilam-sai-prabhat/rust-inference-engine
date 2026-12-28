@@ -15,6 +15,7 @@ const MAX_RANK: u32 = 4;
 
 pub(super) enum Value {
     U32(u32),
+    I32(i32),
     F32(f32),
     String(String),
     Strings(Vec<String>),
@@ -29,6 +30,13 @@ pub(super) struct Parsed {
 }
 
 impl Parsed {
+    pub fn architecture(&self) -> &str {
+        match &self.metadata["general.architecture"] {
+            Value::String(name) => name,
+            _ => unreachable!("validated GGUF architecture"),
+        }
+    }
+
     pub fn read(file: &mut (impl Read + Seek), len: u64, limits: Limits) -> Result<Self> {
         let mut header = Header {
             input: BufReader::with_capacity(64 * 1024, file),
@@ -82,7 +90,11 @@ impl Parsed {
             }
             header.capture = tokenizer;
             let tag = header.u32()?;
-            let keep = if tokenizer {
+            let keep = if tokenizer
+                && !matches!(
+                    entry.key().as_str(),
+                    "tokenizer.ggml.model" | "tokenizer.ggml.pre"
+                ) {
                 Keep::None
             } else if matches!(
                 entry.key().as_str(),
@@ -100,10 +112,15 @@ impl Parsed {
             return Err(unsupported("sharded GGUF (split metadata)"));
         }
         match metadata.get("general.architecture") {
-            Some(Value::String(arch)) if arch == "llama" => {}
+            Some(Value::String(arch)) if matches!(arch.as_str(), "llama" | "dhir") => {}
+            Some(Value::String(arch)) if arch == "dhirmoe" => {
+                return Err(super::super::ConvertError::UnsupportedArchitecture(
+                    "dhirmoe; Dhir MoE requires expert tensors and routing".into(),
+                ));
+            }
             Some(Value::String(arch)) => {
                 return Err(super::super::ConvertError::UnsupportedArchitecture(
-                    format!("{arch}; expected llama in GGUF general.architecture"),
+                    format!("{arch}; expected llama or dhir in GGUF general.architecture"),
                 ));
             }
             _ => return Err(invalid("GGUF requires a string general.architecture")),
@@ -325,6 +342,7 @@ impl<R: Read> Header<R> {
     fn value(&mut self, tag: u32, depth: u8, keep: Keep) -> Result<Value> {
         match tag {
             4 => Ok(Value::U32(self.u32()?)),
+            5 => Ok(Value::I32(i32::from_le_bytes(self.bytes()?))),
             6 => Ok(Value::F32(f32::from_bits(self.u32()?))),
             8 => {
                 let string = self.string(MAX_STRING_BYTES)?;

@@ -64,12 +64,16 @@ pub enum ProfileOp {
     VocabOutputProjection,
     /// KV cache reserve (`reserve_kv_cache`).
     KvCacheReserve,
+    /// KV cache capacity growth & copy sub-stage inside `reserve_kv_cache` / `cached_causal_gqa`.
+    KvCacheGrowth,
     /// KV cache K/V append copies inside `cached_causal_gqa`.
     KvCacheAppend,
     /// KV cache commit (`commit_kv_cache`).
     KvCacheCommit,
     /// KV cache rollback (`rollback_kv_cache`).
     KvCacheRollback,
+    /// Grouped independent same-input linear projections (`linear_grouped`).
+    GroupedLinearProjection,
     /// Explicit tensor reshape copy (`reshape`, currently clones activation Vec).
     ReshapeCopy,
     /// Final-row slice copy (`slice_last_row`).
@@ -85,12 +89,13 @@ pub enum ProfileOp {
 }
 
 impl ProfileOp {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::EmbeddingLookup,
         Self::DenseMatvec,
         Self::DenseMatmul,
         Self::QuantizedMatvec,
         Self::QuantizedMatmul,
+        Self::GroupedLinearProjection,
         Self::QuantizedBlockDecode,
         Self::RmsNorm,
         Self::RopeSplitHalf,
@@ -103,6 +108,7 @@ impl ProfileOp {
         Self::ResidualAdd,
         Self::VocabOutputProjection,
         Self::KvCacheReserve,
+        Self::KvCacheGrowth,
         Self::KvCacheAppend,
         Self::KvCacheCommit,
         Self::KvCacheRollback,
@@ -121,6 +127,7 @@ impl ProfileOp {
             Self::DenseMatmul => "dense_matmul",
             Self::QuantizedMatvec => "quantized_matvec",
             Self::QuantizedMatmul => "quantized_matmul",
+            Self::GroupedLinearProjection => "grouped_linear_projection",
             Self::QuantizedBlockDecode => "quantized_block_decode",
             Self::RmsNorm => "rms_norm",
             Self::RopeSplitHalf => "rope_split_half",
@@ -133,6 +140,7 @@ impl ProfileOp {
             Self::ResidualAdd => "residual_add",
             Self::VocabOutputProjection => "vocab_output_projection",
             Self::KvCacheReserve => "kv_cache_reserve",
+            Self::KvCacheGrowth => "kv_cache_growth",
             Self::KvCacheAppend => "kv_cache_append",
             Self::KvCacheCommit => "kv_cache_commit",
             Self::KvCacheRollback => "kv_cache_rollback",
@@ -203,6 +211,7 @@ impl CpuProfileSnapshot {
             ProfileOp::DenseMatmul,
             ProfileOp::QuantizedMatvec,
             ProfileOp::QuantizedMatmul,
+            ProfileOp::GroupedLinearProjection,
             ProfileOp::VocabOutputProjection,
             ProfileOp::RmsNorm,
             ProfileOp::RopeSplitHalf,

@@ -442,6 +442,32 @@ fn build_tiny_decoder_rif(
 }
 
 #[test]
+fn hfas_bpe_skips_an_unmapped_symbol_without_unknown_or_fallback() {
+    let mut asset: Value = serde_json::from_slice(&synthetic_hf_tokenizer_json(true)).unwrap();
+    // The pinned Dhir tokenizer lacks the ByteLevel symbol U+010D for a lone CR.
+    let vocab = asset["model"]["vocab"].as_object_mut().unwrap();
+    let missing_id = vocab.remove("č").unwrap();
+    vocab.insert("<unused-test-token>".into(), missing_id);
+    let asset = serde_json::to_vec(&asset).unwrap();
+    let rif = build_tiny_decoder_rif(
+        "org.rif.dhir",
+        1,
+        true,
+        272,
+        64,
+        None,
+        vec![(TOKENIZER, build_hfas(&[("tokenizer.json", &asset)]))],
+    );
+    let mut reader = RifReader::from_bytes(&rif, Limits::default()).unwrap();
+    let tokenizer = Tokenizer::from_rif(&mut reader).unwrap();
+    assert_eq!(tokenizer.encode("\r", false).unwrap(), Vec::<u32>::new());
+    assert_eq!(
+        tokenizer.encode("a\rb", false).unwrap(),
+        tokenizer.encode("ab", false).unwrap()
+    );
+}
+
+#[test]
 fn hfas_bpe_multilingual_streaming_single_word_and_chat_template() {
     let tok_json = synthetic_hf_tokenizer_json(true);
     let tok_cfg = serde_json::to_vec(&json!({

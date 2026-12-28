@@ -69,6 +69,12 @@ pub enum PostProcessor {
     },
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum MissingSymbol {
+    Skip,
+    Reject,
+}
+
 /// Core ByteLevel BPE model used by both HF `tokenizer.json` and GGUF `GGTK`.
 #[derive(Debug)]
 pub struct BpeEngine {
@@ -80,9 +86,11 @@ pub struct BpeEngine {
     unk_token_id: Option<u32>,
     byte_fallback: bool,
     ignore_merges: bool,
+    missing_symbol: MissingSymbol,
     added_tokens: Vec<AddedToken>,
     /// Added token matcher built with `MatchKind::LeftmostLongest`.
     added_matcher: Option<AhoCorasick>,
+    skip_rejected_added_match: bool,
     /// Index of special token IDs (`true` iff special).
     special_mask: Vec<bool>,
     /// Index of added token IDs (stored as literal text rather than byte-level encoded).
@@ -102,6 +110,7 @@ impl BpeEngine {
         unk_token_id: Option<u32>,
         byte_fallback: bool,
         ignore_merges: bool,
+        missing_symbol: MissingSymbol,
         added_tokens: Vec<AddedToken>,
         pre_tokenizer: Vec<PreTokenizerStep>,
         post_processor: PostProcessor,
@@ -154,14 +163,23 @@ impl BpeEngine {
             unk_token_id,
             byte_fallback,
             ignore_merges,
+            missing_symbol,
             added_tokens: filtered_added,
             added_matcher,
+            skip_rejected_added_match: false,
             special_mask,
             added_literal_mask,
             pre_tokenizer,
             post_processor,
             byte_level_decoder,
         })
+    }
+
+    /// The Dhir GGUF reference resumes matching after a rejected whole-word
+    /// token, leaving the entire substring for the normal BPE model.
+    pub(crate) fn with_gguf_dhir_added_matching(mut self) -> Self {
+        self.skip_rejected_added_match = true;
+        self
     }
 
     pub fn vocab_size(&self) -> usize {
@@ -268,6 +286,10 @@ impl BpeEngine {
             let tok = &self.added_tokens[m.pattern().as_usize()];
 
             if tok.single_word && !is_single_word_match(text, abs_start, abs_end) {
+                if self.skip_rejected_added_match {
+                    search_from = abs_end;
+                    continue;
+                }
                 // Check if another added token starting at `abs_start` satisfies
                 // single-word constraints (preferring longest valid match).
                 if let Some((alt_id, alt_tok, alt_end)) =
@@ -427,7 +449,7 @@ impl BpeEngine {
                 if idx > 0 {
                     symbols[idx - 1].next = Some(idx);
                 }
-            } else {
+            } else if matches!(self.missing_symbol, MissingSymbol::Reject) {
                 return Err(TokenizerError::Encoding(format!(
                     "character {ch:?} (U+{:04X}) is not in BPE vocabulary and no unk_token is configured",
                     ch as u32

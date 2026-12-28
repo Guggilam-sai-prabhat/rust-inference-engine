@@ -7,13 +7,19 @@ mod metadata;
 mod reader;
 pub mod reference;
 pub mod runtime;
+pub mod source;
 mod wire;
 mod writer;
 
 pub use encoding::{BlockEncoding, BlockField, BlockFieldType, BlockSpec, TensorEncoding};
 pub use engine_tensor::DType;
+pub use engine_weights::{MappedPrivateSnapshot, PrivateSnapshot};
 pub use metadata::{Conversion, ModelMetadata, Provenance};
-pub use reader::{Index, RifReader, SectionInfo, TensorInfo};
+pub use reader::{Index, RifOpenTimings, RifReader, SectionInfo, TensorInfo};
+pub use source::{
+    GroupReadStats, MappedPayloadView, MappedRifWeightSource, ModelIdentity, RifWeightSource,
+    SharedBytes, TensorDescriptor, WeightSource, WeightSourceKind,
+};
 pub use writer::{write, SectionInput, TensorInput, TensorSource};
 
 /// Admission limits applied before reading or allocating from declared lengths.

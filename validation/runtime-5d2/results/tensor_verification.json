@@ -1,0 +1,270 @@
+{
+  "Q4_K_M": {
+    "source_sha256": "c3c36fe99e06fc768eac5a441359785188d6be621f5beb7b5b12a0b55a57dfeb",
+    "source_architecture": "dhir",
+    "source_tensors": 310,
+    "source_parameters": 2030167040,
+    "logical_rif_tensors": 311,
+    "unique_payload_bytes": 1279725568,
+    "embedding_alias": true,
+    "alias_bytes_saved": 220200960,
+    "tokenizer_entries": 15,
+    "reordered_rows": 0,
+    "tensor_encodings_by_operation": {
+      "F32 identity": 113,
+      "Q6_K identity": 29,
+      "Q4_K identity": 168
+    },
+    "decoded_values": {
+      "Q6_K": 22272,
+      "Q4_K": 129024
+    },
+    "rif_sha256": "7d1d0ca75b05f456a1d2b647fefcb37125e2d1dec5b3245948176c4f515e491d",
+    "bf16_layout_comparison": {
+      "sampled_projection_groups": [
+        {
+          "layer": 0,
+          "projection": "q",
+          "heads": [
+            0,
+            8,
+            15
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.0017237255248573708,
+          "llama_reorder_rmse": 0.033498029576463306
+        },
+        {
+          "layer": 0,
+          "projection": "k",
+          "heads": [
+            0,
+            4,
+            7
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.0018691924984538743,
+          "llama_reorder_rmse": 0.03548259387826161
+        },
+        {
+          "layer": 14,
+          "projection": "q",
+          "heads": [
+            0,
+            8,
+            15
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.0027870293401500504,
+          "llama_reorder_rmse": 0.04733523967603372
+        },
+        {
+          "layer": 14,
+          "projection": "k",
+          "heads": [
+            0,
+            4,
+            7
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.0019933429274230654,
+          "llama_reorder_rmse": 0.03461358141360429
+        },
+        {
+          "layer": 27,
+          "projection": "q",
+          "heads": [
+            0,
+            8,
+            15
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.0016644097168848685,
+          "llama_reorder_rmse": 0.03298008596473081
+        },
+        {
+          "layer": 27,
+          "projection": "k",
+          "heads": [
+            0,
+            4,
+            7
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.0017826089914108297,
+          "llama_reorder_rmse": 0.03521209746904583
+        }
+      ],
+      "exact_qk_norm_tensors": 56
+    }
+  },
+  "Q8_0": {
+    "source_sha256": "1576cf1d75a34af6c84349dd3fdbd9db1b7af313a19f323ab380b4233725c949",
+    "source_architecture": "dhir",
+    "source_tensors": 310,
+    "source_parameters": 2030167040,
+    "logical_rif_tensors": 311,
+    "unique_payload_bytes": 2157416448,
+    "embedding_alias": true,
+    "alias_bytes_saved": 285212672,
+    "tokenizer_entries": 15,
+    "reordered_rows": 0,
+    "tensor_encodings_by_operation": {
+      "F32 identity": 113,
+      "Q8_0 identity": 197
+    },
+    "decoded_values": {
+      "Q8_0": 18912
+    },
+    "rif_sha256": "1850e92cec90c11dd5194c2bbc5c843abf1f22d4ac2727245f6953e83e9469be",
+    "bf16_layout_comparison": {
+      "sampled_projection_groups": [
+        {
+          "layer": 0,
+          "projection": "q",
+          "heads": [
+            0,
+            8,
+            15
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.00013044232409653017,
+          "llama_reorder_rmse": 0.0335293287239313
+        },
+        {
+          "layer": 0,
+          "projection": "k",
+          "heads": [
+            0,
+            4,
+            7
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.00014128574114312463,
+          "llama_reorder_rmse": 0.0355007654860496
+        },
+        {
+          "layer": 14,
+          "projection": "q",
+          "heads": [
+            0,
+            8,
+            15
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.0002054555132048976,
+          "llama_reorder_rmse": 0.04736692076231274
+        },
+        {
+          "layer": 14,
+          "projection": "k",
+          "heads": [
+            0,
+            4,
+            7
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.00014734471304812824,
+          "llama_reorder_rmse": 0.03463757093411662
+        },
+        {
+          "layer": 27,
+          "projection": "q",
+          "heads": [
+            0,
+            8,
+            15
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.0001246523936577396,
+          "llama_reorder_rmse": 0.03298127015506633
+        },
+        {
+          "layer": 27,
+          "projection": "k",
+          "heads": [
+            0,
+            4,
+            7
+          ],
+          "channels": [
+            1,
+            3,
+            63,
+            67,
+            126
+          ],
+          "identity_rmse": 0.00013505381331812468,
+          "llama_reorder_rmse": 0.03522976577575011
+        }
+      ],
+      "exact_qk_norm_tensors": 56
+    }
+  }
+}

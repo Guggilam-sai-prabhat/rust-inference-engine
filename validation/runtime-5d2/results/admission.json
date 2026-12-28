@@ -1,0 +1,66 @@
+{
+  "Q4_K_M": {
+    "inspect": "PASS",
+    "configuration": {
+      "attention": {
+        "bias": false,
+        "causal": true,
+        "dropout": 0.0,
+        "head_dim": 128,
+        "kv_heads": 8,
+        "qk_norm": "per_head_rms_before_rope",
+        "query_heads": 16
+      },
+      "hidden_size": 2048,
+      "intermediate_size": 8192,
+      "layer_count": 28,
+      "max_position_embeddings": 16384,
+      "mlp": {
+        "activation": "silu",
+        "bias": false,
+        "kind": "gated"
+      },
+      "normalization": {
+        "epsilon": 9.999999974752427e-07,
+        "kind": "rms",
+        "placement": "pre_sublayer"
+      },
+      "rope": {
+        "layout": "split_half",
+        "parameters": null,
+        "theta": 1000000.0,
+        "type": "default"
+      },
+      "tied_embeddings": true,
+      "vocab_size": 131072
+    },
+    "artifact_validation": "Valid RIF 1.1, 311 tensors, 1286107589 bytes",
+    "no-clobber": {
+      "exit_code": 1,
+      "diagnostic": "engine.exe : engine: \"output already exists: "
+    },
+    "resource": {
+      "exit_code": 1,
+      "diagnostic": "engine.exe : engine: \"backend rejected DhirV1: unique model weight payload (1279725568 bytes) exceeds backend budget "
+    },
+    "validate_against": "Valid RIF 1.1, 311 tensors, 1286107589 bytes, exact checkpoint comparison passed",
+    "deterministic_repeat_sha256": "7d1d0ca75b05f456a1d2b647fefcb37125e2d1dec5b3245948176c4f515e491d",
+    "deterministic_repeat_match": true
+  },
+  "dhirmoe": "Explicit unsupported architecture diagnostic, exercised by a synthetic GGUF fixture",
+  "Q8_0": {
+    "inspect": "PASS",
+    "artifact_validation": "Valid RIF 1.1, 311 tensors, 2163798085 bytes",
+    "validate_against": "Valid RIF 1.1, 311 tensors, 2163798085 bytes, exact checkpoint comparison passed",
+    "no-clobber": {
+      "exit_code": 1,
+      "diagnostic": "engine: \"output already exists: target\\runtime-5d2\\Dhir-2B-Q8_0.rif\""
+    },
+    "resource": {
+      "exit_code": 1,
+      "diagnostic": "engine: \"backend rejected DhirV1: unique model weight payload (2157416448 bytes) exceeds backend budget (1 bytes)\""
+    },
+    "deterministic_repeat_sha256": "1850e92cec90c11dd5194c2bbc5c843abf1f22d4ac2727245f6953e83e9469be",
+    "deterministic_repeat_match": true
+  }
+}

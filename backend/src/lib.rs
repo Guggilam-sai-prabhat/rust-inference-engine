@@ -11,6 +11,8 @@ pub use engine_kvcache::{
 use engine_tensor::DType;
 pub use engine_tensor::{BlockEncoding, WeightEncoding};
 use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
 
 /// Architecture-independent operator class for which a logical weight role is
 /// consumed during model execution.
@@ -123,6 +125,111 @@ pub enum BackendError {
 
 pub type Result<T> = std::result::Result<T, BackendError>;
 
+/// Shared immutable weight payload bytes backed either by a heap-owned `Vec<u8>`
+/// or a validated sub-range of a shared immutable backing (such as a read-only
+/// memory-mapped private snapshot).
+///
+/// Cloning is `O(1)` via `Arc` reference counting without copying payload bytes.
+#[derive(Clone)]
+pub struct SharedWeightBytes {
+    repr: SharedWeightBytesRepr,
+}
+
+#[derive(Clone)]
+enum SharedWeightBytesRepr {
+    Owned(Arc<Vec<u8>>),
+    Shared {
+        backing: Arc<dyn AsRef<[u8]> + Send + Sync>,
+        range: Range<usize>,
+    },
+}
+
+impl fmt::Debug for SharedWeightBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.repr {
+            SharedWeightBytesRepr::Owned(buf) => f
+                .debug_struct("SharedWeightBytes::Owned")
+                .field("len", &buf.len())
+                .finish(),
+            SharedWeightBytesRepr::Shared { range, .. } => f
+                .debug_struct("SharedWeightBytes::Shared")
+                .field("range", range)
+                .field("len", &(range.end - range.start))
+                .finish(),
+        }
+    }
+}
+
+impl SharedWeightBytes {
+    /// Wrap an owned `Vec<u8>` without copying its payload bytes.
+    pub fn from_vec(bytes: Vec<u8>) -> Self {
+        Self {
+            repr: SharedWeightBytesRepr::Owned(Arc::new(bytes)),
+        }
+    }
+
+    /// Borrow a validated sub-range of a shared immutable byte backing without
+    /// copying bytes into the heap. Returns `None` if `range` is inverted or
+    /// exceeds the backing slice length.
+    pub fn from_shared_range(
+        backing: Arc<dyn AsRef<[u8]> + Send + Sync>,
+        range: Range<usize>,
+    ) -> Option<Self> {
+        let slice: &[u8] = backing.as_ref().as_ref();
+        if range.start > range.end || range.end > slice.len() {
+            return None;
+        }
+        Some(Self {
+            repr: SharedWeightBytesRepr::Shared { backing, range },
+        })
+    }
+
+    /// Read-only byte slice of the validated payload.
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        match &self.repr {
+            SharedWeightBytesRepr::Owned(buf) => buf.as_slice(),
+            SharedWeightBytesRepr::Shared { backing, range } => {
+                let slice: &[u8] = backing.as_ref().as_ref();
+                &slice[range.start..range.end]
+            }
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        match &self.repr {
+            SharedWeightBytesRepr::Owned(buf) => buf.len(),
+            SharedWeightBytesRepr::Shared { range, .. } => range.end - range.start,
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Returns `true` when backed by shared/mapped immutable storage rather than
+    /// a dedicated heap-owned `Vec<u8>` buffer.
+    #[inline]
+    pub fn is_shared_backing(&self) -> bool {
+        matches!(self.repr, SharedWeightBytesRepr::Shared { .. })
+    }
+}
+
+/// Descriptor for one independent linear projection inside [`Backend::linear_grouped`].
+#[derive(Debug, Clone, Copy)]
+pub struct LinearProjection<'a, W> {
+    pub weight: &'a W,
+    pub bias: Option<&'a W>,
+}
+
+impl<'a, W> LinearProjection<'a, W> {
+    pub const fn new(weight: &'a W, bias: Option<&'a W>) -> Self {
+        Self { weight, bias }
+    }
+}
+
 /// Common compute backend interface for dense and block-quantized transformer
 /// forward execution.
 pub trait Backend {
@@ -220,6 +327,35 @@ pub trait Backend {
         }
     }
 
+    /// Prepare an immutable dense or block-quantized weight handle from shared
+    /// immutable storage (such as a validated read-only memory-mapped snapshot
+    /// range) without copying bytes into the heap when supported by the backend.
+    ///
+    /// Default implementation copies the slice into a `Vec<u8>` and delegates to
+    /// [`Self::upload_weight`].
+    fn upload_shared_weight(
+        &self,
+        encoding: WeightEncoding,
+        shape: Vec<usize>,
+        payload_bytes: SharedWeightBytes,
+    ) -> Result<Self::Weight> {
+        let mut owned = Vec::new();
+        owned.try_reserve_exact(payload_bytes.len()).map_err(|_| {
+            BackendError::ResourceLimit(format!(
+                "failed to allocate {} bytes for weight upload",
+                payload_bytes.len()
+            ))
+        })?;
+        owned.extend_from_slice(payload_bytes.as_slice());
+        self.upload_weight(encoding, shape, owned)
+    }
+
+    /// Returns `true` when [`Self::upload_shared_weight`] consumes shared/mapped
+    /// immutable weight slices directly without heap-copying the payload.
+    fn supports_zero_copy_shared_weights(&self) -> bool {
+        false
+    }
+
     /// Return the canonical storage encoding preserved by a backend weight handle.
     fn weight_encoding(&self, weight: &Self::Weight) -> WeightEncoding;
 
@@ -264,6 +400,30 @@ pub trait Backend {
         weight: &Self::Weight,
         bias: Option<&Self::Weight>,
     ) -> Result<Self::Tensor>;
+
+    /// Execute multiple independent linear projections sharing the same rank-2
+    /// input activation `[m, k]` in one coordinated call, returning one `[m, n_i]`
+    /// output tensor per entry in `projections`.
+    ///
+    /// Projections may have distinct output widths `n_i`, optional per-projection
+    /// biases, and mixed dense or block-quantized encodings. No weights are
+    /// concatenated, duplicated, or repacked.
+    ///
+    /// The default implementation executes each projection sequentially via
+    /// [`Self::linear`]. Backends (such as CPU or future Vulkan backends) may
+    /// override this to schedule tiles across all projections in one coordinated
+    /// dispatch and reuse packed input activations.
+    fn linear_grouped(
+        &self,
+        input: &Self::Tensor,
+        projections: &[LinearProjection<'_, Self::Weight>],
+    ) -> Result<Vec<Self::Tensor>> {
+        let mut outputs = Vec::with_capacity(projections.len());
+        for proj in projections {
+            outputs.push(self.linear(input, proj.weight, proj.bias)?);
+        }
+        Ok(outputs)
+    }
 
     /// Return a tensor with the same elements viewed under a new shape.
     fn reshape(&self, input: &Self::Tensor, shape: Vec<usize>) -> Result<Self::Tensor>;

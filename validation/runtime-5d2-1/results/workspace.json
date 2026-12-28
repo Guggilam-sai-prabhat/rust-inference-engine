@@ -1,0 +1,36 @@
+{
+  "status": "PASS",
+  "captured_at_utc": "2026-12-27T20:10:19Z",
+  "windows_x64_msvc": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-pc-windows-msvc\nrelease: 1.100.1\nLLVM version: 23.1.5",
+    "fmt_check": "PASS",
+    "clippy_all_targets_deny_warnings": "PASS",
+    "tests": {
+      "test_targets": 46,
+      "passed": 168,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "linux_x64_gnu_wsl": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25) host: x86_64-unknown-linux-gnu LLVM 23.1.5",
+    "fmt_check": "PASS",
+    "clippy_all_targets_deny_warnings": "PASS",
+    "tests": {
+      "test_targets": 46,
+      "passed": 169,
+      "failed": 0,
+      "ignored": 0
+    },
+    "note": "WSL cross-platform correctness & compilation check; no native Linux hardware throughput claimed."
+  },
+  "git_diff_check": "PASS",
+  "cargo_lock_unchanged": true,
+  "golden_rif_fixtures_unchanged": true,
+  "unsafe_blocks_outside_cpu_kernels": [
+    "validation/rif-conversion/profile_probe_windows.rs:2: #![allow(unsafe_code)]",
+    "validation/rif-conversion/profile_probe_windows.rs:62: let (io, cpu) = unsafe {",
+    "weights/src/snapshot.rs:139: #[allow(unsafe_code)]",
+    "weights/src/snapshot.rs:151: let map = unsafe {"
+  ]
+}

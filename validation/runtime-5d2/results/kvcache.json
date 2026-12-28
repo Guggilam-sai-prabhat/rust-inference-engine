@@ -1,0 +1,1540 @@
+{
+  "Q4_K_M": {
+    "variant": "Dhir-2B-Q4_K_M",
+    "logical_kv_bytes_per_token": 229376,
+    "scalar_32tok_cached_vs_uncached": {
+      "max_abs": 0.0,
+      "mean_abs": 0.0,
+      "rmse": 0.0,
+      "max_rel_floor_1e_3": 0.0,
+      "cosine": 0.9999999999999999,
+      "nan": 0,
+      "inf": 0,
+      "top1_matches": 32,
+      "top5_set_matches": 32,
+      "positions": 32,
+      "per_prefix": {
+        "1": {
+          "expected": [
+            16087,
+            9,
+            1275,
+            1376,
+            1377
+          ],
+          "actual": [
+            16087,
+            9,
+            1275,
+            1376,
+            1377
+          ],
+          "top1_margin": 0.853376030921936
+        },
+        "4": {
+          "expected": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "actual": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "top1_margin": 0.2551898956298828
+        },
+        "16": {
+          "expected": [
+            3590,
+            4035,
+            5278,
+            96782,
+            4722
+          ],
+          "actual": [
+            3590,
+            4035,
+            5278,
+            96782,
+            4722
+          ],
+          "top1_margin": 0.5559530258178711
+        },
+        "32": {
+          "expected": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "actual": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "top1_margin": 0.16669988632202148
+        }
+      }
+    },
+    "simd_32tok_cached_vs_uncached": {
+      "max_abs": 2.86102294921875e-05,
+      "mean_abs": 2.9396305478712748e-06,
+      "rmse": 3.87406783393628e-06,
+      "max_rel_floor_1e_3": 4.322212281133976e-06,
+      "cosine": 0.9999999999999285,
+      "nan": 0,
+      "inf": 0,
+      "top1_matches": 32,
+      "top5_set_matches": 32,
+      "positions": 32,
+      "per_prefix": {
+        "1": {
+          "expected": [
+            16087,
+            9,
+            1275,
+            1376,
+            1377
+          ],
+          "actual": [
+            16087,
+            9,
+            1275,
+            1376,
+            1377
+          ],
+          "top1_margin": 0.8533583879470825
+        },
+        "4": {
+          "expected": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "actual": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "top1_margin": 0.25519299507141113
+        },
+        "16": {
+          "expected": [
+            3590,
+            4035,
+            5278,
+            96782,
+            4722
+          ],
+          "actual": [
+            3590,
+            4035,
+            5278,
+            96782,
+            4722
+          ],
+          "top1_margin": 0.5559470653533936
+        },
+        "32": {
+          "expected": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "actual": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "top1_margin": 0.1667013168334961
+        }
+      }
+    },
+    "real_model_invariants": {
+      "allocated_bytes": 7340032,
+      "context_limit_error": "KV cache context limit exceeded: requested 6 token(s), max_seq_len is 2",
+      "context_limit_rejected_and_clean": true,
+      "logical_bytes_per_token": 229376,
+      "memory_budget_error": "KV cache memory budget exceeded: 6 token(s) require 1376256 bytes, budget is 458752 bytes",
+      "memory_budget_rejected_and_clean": true,
+      "reset_reuse_bit_exact": true,
+      "reset_seq_len": 0,
+      "rollback_bit_exact": true,
+      "rollback_error": "token id 132071 out of bounds for vocab size 131072",
+      "rollback_len_preserved": true,
+      "sequence_isolation_bit_exact": true,
+      "utilized_bytes_at_seq_len": 1605632
+    },
+    "layout_and_attention_128tok_parity": {
+      "token_major_scalar": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "scalar-baseline",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 4.716438,
+          "greedy_ids": [
+            1659,
+            1579,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "token-major",
+          "kv_invariants": null,
+          "model_prepare_s": 1.2236908,
+          "peak_attention_scratch_bytes": 4096,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 5697664,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 1279229952,
+          "rif_open_s": 18.7547013,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 1279725568,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 1349545984,
+        "vs_token_major_scalar_128": {
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "rmse": 0.0,
+          "max_rel_floor_1e_3": 0.0,
+          "cosine": 1.0000000000000002,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.6169588565826416
+            }
+          },
+          "bit_exact": true
+        },
+        "greedy_16_matches_baseline": true
+      },
+      "token_major_simd": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "simd-standard",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 5.7163708,
+          "greedy_ids": [
+            1659,
+            1579,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "token-major",
+          "kv_invariants": null,
+          "model_prepare_s": 1.212301,
+          "peak_attention_scratch_bytes": 4096,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 5697664,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 1279229952,
+          "rif_open_s": 12.1420089,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 1279725568,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 1349574656,
+        "vs_token_major_scalar_128": {
+          "max_abs": 9.5367431640625e-06,
+          "mean_abs": 1.2762156984535977e-06,
+          "rmse": 1.6921830048742905e-06,
+          "max_rel_floor_1e_3": 2.069915622787519e-06,
+          "cosine": 0.9999999999999941,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.6169588565826416
+            }
+          },
+          "bit_exact": false
+        },
+        "greedy_16_matches_baseline": true
+      },
+      "head_major_simd": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "simd-standard",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 4.6766439,
+          "greedy_ids": [
+            1659,
+            1579,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "head-major",
+          "kv_invariants": null,
+          "model_prepare_s": 1.2281301,
+          "peak_attention_scratch_bytes": 4096,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 5697920,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 1279229952,
+          "rif_open_s": 11.9183779,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 1279725568,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 1345466368,
+        "vs_token_major_scalar_128": {
+          "max_abs": 7.62939453125e-06,
+          "mean_abs": 1.1564297892618924e-06,
+          "rmse": 1.534416900054553e-06,
+          "max_rel_floor_1e_3": 2.2355088726105206e-06,
+          "cosine": 0.9999999999999943,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.6169588565826416
+            }
+          },
+          "bit_exact": false
+        },
+        "greedy_16_matches_baseline": true
+      },
+      "head_major_tiled_32": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "simd-tiled",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 5.7129655,
+          "greedy_ids": [
+            1659,
+            1579,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "head-major",
+          "kv_invariants": null,
+          "model_prepare_s": 1.0052267,
+          "peak_attention_scratch_bytes": 0,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 5694848,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 1279229952,
+          "rif_open_s": 11.9733384,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 1279725568,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 1345892352,
+        "vs_token_major_scalar_128": {
+          "max_abs": 9.5367431640625e-06,
+          "mean_abs": 1.722282831906341e-06,
+          "rmse": 2.1507183469786283e-06,
+          "max_rel_floor_1e_3": 1.9043223729645174e-06,
+          "cosine": 0.9999999999999951,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.6169588565826416
+            }
+          },
+          "bit_exact": false
+        },
+        "greedy_16_matches_baseline": true
+      },
+      "head_major_tiled_64": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "simd-tiled",
+          "attention_tile_size": 64,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 4.8346094,
+          "greedy_ids": [
+            1659,
+            1579,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "head-major",
+          "kv_invariants": null,
+          "model_prepare_s": 1.8673511999999999,
+          "peak_attention_scratch_bytes": 0,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 5694592,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 1279229952,
+          "rif_open_s": 16.6838657,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 1279725568,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 1345884160,
+        "vs_token_major_scalar_128": {
+          "max_abs": 9.5367431640625e-06,
+          "mean_abs": 1.7406564438715577e-06,
+          "rmse": 2.1630188848072484e-06,
+          "max_rel_floor_1e_3": 2.2355088726105206e-06,
+          "cosine": 0.9999999999999953,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.6169588565826416
+            }
+          },
+          "bit_exact": false
+        },
+        "greedy_16_matches_baseline": true
+      },
+      "head_major_auto": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "auto",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 4.3462069,
+          "greedy_ids": [
+            1659,
+            1579,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405,
+            1082,
+            1405
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "head-major",
+          "kv_invariants": null,
+          "model_prepare_s": 1.0326794,
+          "peak_attention_scratch_bytes": 4128,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 4649208,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 1279229952,
+          "rif_open_s": 12.5492191,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 1279725568,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 1345875968,
+        "vs_token_major_scalar_128": {
+          "max_abs": 9.5367431640625e-06,
+          "mean_abs": 1.722282831906341e-06,
+          "rmse": 2.1507183469786283e-06,
+          "max_rel_floor_1e_3": 1.9043223729645174e-06,
+          "cosine": 0.9999999999999951,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.6169588565826416
+            }
+          },
+          "bit_exact": false
+        },
+        "greedy_16_matches_baseline": true
+      }
+    },
+    "status": "PASS"
+  },
+  "Q8_0": {
+    "variant": "Dhir-2B-Q8_0",
+    "logical_kv_bytes_per_token": 229376,
+    "scalar_32tok_cached_vs_uncached": {
+      "max_abs": 0.0,
+      "mean_abs": 0.0,
+      "rmse": 0.0,
+      "max_rel_floor_1e_3": 0.0,
+      "cosine": 1.0,
+      "nan": 0,
+      "inf": 0,
+      "top1_matches": 32,
+      "top5_set_matches": 32,
+      "positions": 32,
+      "per_prefix": {
+        "1": {
+          "expected": [
+            16087,
+            9,
+            1275,
+            1377,
+            1376
+          ],
+          "actual": [
+            16087,
+            9,
+            1275,
+            1377,
+            1376
+          ],
+          "top1_margin": 0.8691643476486206
+        },
+        "4": {
+          "expected": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "actual": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "top1_margin": 0.12747550010681152
+        },
+        "16": {
+          "expected": [
+            3590,
+            4035,
+            4722,
+            5278,
+            96782
+          ],
+          "actual": [
+            3590,
+            4035,
+            4722,
+            5278,
+            96782
+          ],
+          "top1_margin": 0.6226441860198975
+        },
+        "32": {
+          "expected": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "actual": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "top1_margin": 0.19938230514526367
+        }
+      }
+    },
+    "simd_32tok_cached_vs_uncached": {
+      "max_abs": 7.82012939453125e-05,
+      "mean_abs": 3.2006449828259065e-06,
+      "rmse": 4.665339260295169e-06,
+      "max_rel_floor_1e_3": 1.3132280690912463e-05,
+      "cosine": 0.9999999999999116,
+      "nan": 0,
+      "inf": 0,
+      "top1_matches": 32,
+      "top5_set_matches": 32,
+      "positions": 32,
+      "per_prefix": {
+        "1": {
+          "expected": [
+            16087,
+            9,
+            1275,
+            1377,
+            1376
+          ],
+          "actual": [
+            16087,
+            9,
+            1275,
+            1377,
+            1376
+          ],
+          "top1_margin": 0.8691674470901489
+        },
+        "4": {
+          "expected": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "actual": [
+            101679,
+            98040,
+            90718,
+            3873,
+            5560
+          ],
+          "top1_margin": 0.12748146057128906
+        },
+        "16": {
+          "expected": [
+            3590,
+            4035,
+            4722,
+            5278,
+            96782
+          ],
+          "actual": [
+            3590,
+            4035,
+            4722,
+            5278,
+            96782
+          ],
+          "top1_margin": 0.6226329803466797
+        },
+        "32": {
+          "expected": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "actual": [
+            1579,
+            1376,
+            1402,
+            1668,
+            1910
+          ],
+          "top1_margin": 0.19938898086547852
+        }
+      }
+    },
+    "real_model_invariants": {
+      "allocated_bytes": 7340032,
+      "context_limit_error": "KV cache context limit exceeded: requested 6 token(s), max_seq_len is 2",
+      "context_limit_rejected_and_clean": true,
+      "logical_bytes_per_token": 229376,
+      "memory_budget_error": "KV cache memory budget exceeded: 6 token(s) require 1376256 bytes, budget is 458752 bytes",
+      "memory_budget_rejected_and_clean": true,
+      "reset_reuse_bit_exact": true,
+      "reset_seq_len": 0,
+      "rollback_bit_exact": true,
+      "rollback_error": "token id 132071 out of bounds for vocab size 131072",
+      "rollback_len_preserved": true,
+      "sequence_isolation_bit_exact": true,
+      "utilized_bytes_at_seq_len": 1605632
+    },
+    "layout_and_attention_128tok_parity": {
+      "token_major_scalar": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "scalar-baseline",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 16.076154,
+          "greedy_ids": [
+            1659,
+            1660,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "token-major",
+          "kv_invariants": null,
+          "model_prepare_s": 4.473742,
+          "peak_attention_scratch_bytes": 4096,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 6746592,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 2156920832,
+          "rif_open_s": 68.9279075,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 2157416448,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 2201137152,
+        "vs_token_major_scalar_128": {
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "rmse": 0.0,
+          "max_rel_floor_1e_3": 0.0,
+          "cosine": 1.0000000000000002,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.4445469379425049
+            }
+          }
+        },
+        "greedy_16_matches_baseline": true
+      },
+      "head_major_simd": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "simd-standard",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 5.1950118,
+          "greedy_ids": [
+            1659,
+            1660,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "head-major",
+          "kv_invariants": null,
+          "model_prepare_s": 6.0169569,
+          "peak_attention_scratch_bytes": 4096,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 4649696,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 2156920832,
+          "rif_open_s": 35.0182872,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 2157416448,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 2224295936,
+        "vs_token_major_scalar_128": {
+          "max_abs": 1.430511474609375e-05,
+          "mean_abs": 1.4318138710223138e-06,
+          "rmse": 1.8780980472227352e-06,
+          "max_rel_floor_1e_3": 1.8748436849077708e-06,
+          "cosine": 0.9999999999999912,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.4445469379425049
+            }
+          }
+        },
+        "greedy_16_matches_baseline": true
+      },
+      "head_major_tiled_32": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "simd-tiled",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 4.7928674,
+          "greedy_ids": [
+            1659,
+            1660,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "head-major",
+          "kv_invariants": null,
+          "model_prepare_s": 4.9754572,
+          "peak_attention_scratch_bytes": 0,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 5694848,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 2156920832,
+          "rif_open_s": 36.7504915,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 2157416448,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 2223083520,
+        "vs_token_major_scalar_128": {
+          "max_abs": 9.5367431640625e-06,
+          "mean_abs": 1.7508173186797649e-06,
+          "rmse": 2.208139899634408e-06,
+          "max_rel_floor_1e_3": 1.478962946631167e-06,
+          "cosine": 0.9999999999999939,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.4445469379425049
+            }
+          }
+        },
+        "greedy_16_matches_baseline": true
+      },
+      "head_major_auto": {
+        "report": {
+          "active_tier": "x86_64-avx2-fma-f16c",
+          "add_kernel": "avx2",
+          "attention_algorithm": "auto",
+          "attention_tile_size": 32,
+          "best_hardware_tier": "x86_64-avx2-fma-f16c",
+          "buffer_pool_alloc_misses": 113,
+          "buffer_pool_peak_bytes": 16777216,
+          "buffer_pool_reuse_hits": 7552,
+          "cpu_mode": "optimized",
+          "decode_threads": 4,
+          "dense_weight_bytes": 495616,
+          "forward_s": 4.8609374,
+          "greedy_ids": [
+            1659,
+            1660,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668,
+            1668
+          ],
+          "grouped_projections_enabled": true,
+          "kv_cache_layout": "head-major",
+          "kv_invariants": null,
+          "model_prepare_s": 4.0003177,
+          "peak_attention_scratch_bytes": 4128,
+          "peak_temp_buffer_bytes": 67584,
+          "peak_worker_scratch_bytes": 4649560,
+          "prefill_threads": 4,
+          "profile": "DhirV1",
+          "quant_matmul": {
+            "Q2_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q3_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_0": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q4_K": "avx2-fma-apack-q4_k-mr6nr2",
+            "Q5_0": "avx2-fma-apack-q5_0-mr6nr2",
+            "Q5_1": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q5_K": "avx2-fma-apack-scalar-decode-mr6nr2",
+            "Q6_K": "avx2-fma-apack-q6_k-mr6nr2",
+            "Q8_0": "avx2-fma-apack-q8_0-mr6nr2"
+          },
+          "quant_matvec": {
+            "Q2_K": "scalar-ref",
+            "Q3_K": "scalar-ref",
+            "Q4_0": "scalar-ref",
+            "Q4_1": "scalar-ref",
+            "Q4_K": "avx2-fma-fused-q4_k-nr4",
+            "Q5_0": "avx2-fma-f16c-fused-q5_0-nr4",
+            "Q5_1": "scalar-ref",
+            "Q5_K": "scalar-ref",
+            "Q6_K": "avx2-fma-fused-q6_k-nr4",
+            "Q8_0": "avx2-fma-f16c-fused-q8_0-nr4"
+          },
+          "quantized_weight_bytes": 2156920832,
+          "rif_open_s": 27.0241678,
+          "rms_norm_kernels": {
+            "BF16": "avx2-fma-bf16",
+            "F16": "avx2-fma-f16c",
+            "F32": "avx2-fma"
+          },
+          "rope_kernel": "avx2-fma-trig-cache",
+          "rope_table_bytes": 98560,
+          "seq_len": 128,
+          "shared_output_handle": true,
+          "swiglu_kernel": "avx2-fma-poly7",
+          "transformed_weight_bytes": 0,
+          "unique_owners": 310,
+          "unique_weight_bytes": 2157416448,
+          "worker_count": 4
+        },
+        "peak_working_set_bytes": 2223566848,
+        "vs_token_major_scalar_128": {
+          "max_abs": 9.5367431640625e-06,
+          "mean_abs": 1.7508173186797649e-06,
+          "rmse": 2.208139899634408e-06,
+          "max_rel_floor_1e_3": 1.478962946631167e-06,
+          "cosine": 0.9999999999999939,
+          "nan": 0,
+          "inf": 0,
+          "top1_matches": 1,
+          "top5_set_matches": 1,
+          "positions": 1,
+          "per_prefix": {
+            "1": {
+              "expected": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "actual": [
+                1659,
+                1664,
+                1652,
+                1635,
+                2571
+              ],
+              "top1_margin": 0.4445469379425049
+            }
+          }
+        },
+        "greedy_16_matches_baseline": true
+      }
+    },
+    "status": "PASS"
+  }
+}

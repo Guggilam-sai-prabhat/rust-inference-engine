@@ -1,7 +1,7 @@
 # CPU Optimization Architecture & Runtime 5B–5E Implementation Plan
 
-**Status:** Runtime 5A baseline, Runtime 5B single-threaded SIMD kernels, and Runtime 5C native multithreaded CPU inference complete; Runtime 5D SIMD attention & elementwise next  
-**Scope:** Independent Rust CPU backend (`engine-backend-cpu`), approved isolated leaf SIMD crate (`engine-cpu-kernels`), hardware-neutral `engine-backend` boundary, and `engine-sampler`  
+**Status:** Runtime 5A baseline, Runtime 5B single-threaded SIMD kernels, Runtime 5C native multithreaded CPU inference, and Runtime 5D SIMD elementwise/attention, head-major KV cache & grouped projections complete; Runtime 5E packed-weight SIMD & optional activation quantization next
+**Scope:** Independent Rust CPU backend (`engine-backend-cpu`), approved isolated leaf SIMD crate (`engine-cpu-kernels`), hardware-neutral `engine-backend` boundary, and `engine-sampler`
 **Non-Goals (preserved unchanged):** RIF 1.1 wire format (`engine-format`), Vulkan execution (`backend-vk`), concurrent serving (`scheduler` / `server`), new quantization formats.
 
 ---
@@ -53,38 +53,26 @@ CpuCapabilities::detect()
  └── active_tier: resolved via ExecutionPolicy (Scalar in 5A; Auto/Override in 5D+)
 ```
 
-### 2.2 Static Function-Pointer Kernel Table (`CpuKernelTable`)
+### 2.2 Proof-Token Kernel Dispatcher (`CpuKernelDispatcher`)
 
-Rather than branching on CPU features inside hot loops or requiring users to compile non-portable `-C target-cpu=native` binaries, `CpuBackend` will construct an immutable `CpuKernelTable` once at backend initialization:
+> **Architectural reconciliation note:** Early Runtime 5A planning sketched a conceptual function-pointer struct (`CpuKernelTable`). The checked-in implementation (`backend-cpu/src/dispatch.rs`) instead uses an immutable `CpuKernelDispatcher` holding zero-sized capability proof tokens (`Option<Avx2FmaF16cToken>`, `Option<Avx2FmaToken>`, `Option<NeonToken>`) resolved once at `CpuBackend` construction via `CpuCapabilities::detect()`.
 
-```rust
-pub struct CpuKernelTable {
-    pub tier: SimdTier,
-    pub mode: CpuExecutionMode,
-    // Dense projections
-    pub dot_f32: fn(&[u8], &[f32]) -> f32,
-    pub dot_f16: fn(&[u8], &[f32]) -> f32,
-    pub dot_bf16: fn(&[u8], &[f32]) -> f32,
-    pub gemv_dense_rows: fn(DType, &[u8], &[f32], &mut [f32], usize, usize),
-    pub gemm_dense_panel: fn(DType, &[u8], &[f32], &mut [f32], usize, usize, usize),
-    // Quantized projections indexed by BlockEncoding (10 entries)
-    pub quant_gemv_rows: [QuantGemvRowFn; 10],
-    pub quant_gemm_tile: [QuantGemmTileFn; 10],
-    // Activation / attention kernels
-    pub rms_norm_row: fn(&[f32], &[u8], DType, f32, &mut [f32]),
-    pub rope_apply_head: fn(&[f32], &[f32], &[f32], &mut [f32]),
-    pub swiglu_slice: fn(&[f32], &[f32], &mut [f32]),
-    pub add_slice: fn(&[f32], &[f32], &mut [f32]),
-    pub attn_qk_dot: fn(&[f32], &[f32]) -> f32,
-    pub attn_pv_axpy: fn(&mut [f32], &[f32], f32),
-    pub softmax_inplace: fn(&mut [f32]),
-}
+```text
+CpuKernelDispatcher (immutable per CpuBackend, #![forbid(unsafe_code)])
+ ├── mode: Auto | ScalarReference | Optimized
+ ├── active_tier: SimdTier (runtime-detected or explicit override)
+ ├── proof tokens: Option<Avx2FmaF16cToken>, Option<Avx2FmaToken>, Option<NeonToken>
+ ├── Matrix ops: dense_matvec / dense_matmul / quant_matvec / quant_matmul
+ ├── Grouped ops: matvec_grouped_parallel / matmul_grouped_parallel
+ ├── Elementwise ops: rms_norm_parallel / swiglu_parallel / rope_parallel / add_parallel
+ └── Attention primitives: dot_f32 / qk_scores_f32 / exp_sub_max_sum_f32 / softmax_inplace_f32 / scale_slice_f32 / pv_accum_f32
 ```
 
 Key design properties:
-1. **Portable single binary**: Default `cargo build --release` works on any x86-64 / AArch64 host while automatically dispatching `AVX2 + FMA + F16C` (or `AVX-512` / `NEON`) at runtime via `#[target_feature(enable = "...")]` specialized leaf functions.
-2. **Per-operator graceful fallback**: Any encoding or operator not yet specialized for a given SIMD tier automatically binds its `Scalar` entry in `CpuKernelTable`, so incremental rollouts across Runtime 5D–5E never break any of the 10 RIF 1.1 encodings.
-3. **Zero dispatch overhead in inner loops**: Dispatch happens once per tile/row-block (not per element or per block).
+1. **Portable single binary**: Default `cargo build --release` compiles without `-C target-cpu=native` (portable x86-64 / AArch64 baseline) while automatically dispatching `AVX2 + FMA + F16C`, `AVX2 + FMA`, or `NEON` at runtime via token-gated `#[target_feature(enable = "...")]` leaf functions in `engine-cpu-kernels`.
+2. **Per-operator graceful fallback**: Any operator, dtype, or block encoding not specialized for the active tier automatically falls back to the `#![forbid(unsafe_code)]` scalar implementation, so all 10 RIF 1.1 block encodings and all 3 dense dtypes execute on every platform.
+3. **Zero inner-loop dispatch overhead**: Feature detection runs once per process (`OnceLock`); token inspection happens once per operator/tile call rather than per element or block.
+4. **Diagnostics (`CpuKernelReport`)**: Reports active tier, detected vs compiled features, per-encoding matrix kernels, elementwise kernels (`rms_norm` for F32/F16/BF16, `swiglu`, `rope`, `add`), KV cache layout, attention algorithm & tile size, grouped-projection toggle, and auxiliary memory counters (`transformed_weight_bytes == 0`, `peak_temp_buffer_bytes`, `peak_worker_scratch_bytes`, `peak_attention_scratch_bytes`, `rope_table_bytes`, `buffer_pool_*`).
 
 ---
 
@@ -103,8 +91,9 @@ The workspace currently enforces `#![forbid(unsafe_code)]` across every crate, p
 
 Approved and implemented in Runtime Milestone 5B to enable runtime-dispatched `std::arch` SIMD intrinsics without weakening workspace-wide memory safety:
 
-1. **Preserve `#![forbid(unsafe_code)]` across all 14 existing workspace crates**:
-   - `engine-backend-cpu`, `engine-tensor`, `engine-format`, `engine-weights`, `engine-kvcache`, `engine-backend`, `engine-models`, `engine-tokenizer`, `engine-sampler`, `engine-cli`, `engine-conformance`, `engine-backend-vk`, `engine-scheduler`, and `engine-server` all retain `#![forbid(unsafe_code)]`.
+1. **Preserve `#![forbid(unsafe_code)]` across all 13 non-SIMD, non-snapshot workspace crates**:
+   - `engine-backend-cpu`, `engine-tensor`, `engine-format`, `engine-kvcache`, `engine-backend`, `engine-models`, `engine-tokenizer`, `engine-sampler`, `engine-cli`, `engine-conformance`, `engine-backend-vk`, `engine-scheduler`, and `engine-server` all retain `#![forbid(unsafe_code)]`.
+   - As of Runtime 5D.2.1, `engine-weights` enforces `#![deny(unsafe_code)]` and isolates the single audited read-only `MmapOptions::map` call exclusively inside `weights/src/snapshot.rs` (`PrivateSnapshot::into_readonly_map`, reused by both `MappedRifWeightSource` and `MappedSafetensors`; see [Weight Residency Architecture](WEIGHT_RESIDENCY_ARCHITECTURE.md)).
 2. **Isolate intrinsics in the dedicated zero-dependency leaf crate `cpu-kernels/` (`engine-cpu-kernels`)**:
    - Enforces `#![deny(unsafe_code)]` at crate root, inherits workspace lints `unsafe_op_in_unsafe_fn = "deny"` and `clippy::undocumented_unsafe_blocks = "deny"`, and permits `#[allow(unsafe_code)]` exclusively on audited `#[target_feature]` leaf functions (`x86_64` `avx2,fma,f16c` / `avx2,fma` and `aarch64` `neon`) and their single-line dispatch calls.
 3. **Mandatory safety invariants enforced on every leaf SIMD kernel**:
@@ -233,37 +222,85 @@ Runtime 5A showed `rope_split_half` spending **88 µs/call** (`5.3 ms/token` at 
 
 ---
 
-## 8. Optimized Prefill, Attention, Elementwise & Sampling
+## 8. Runtime 5D: SIMD Elementwise Kernels, Head-Major KV Cache, Tiled Attention & Grouped Projections
 
-### 8.1 Head-Major KV Cache & Tiled Attention (Private to `CpuKvCache`)
+Runtime 5D eliminates the three non-GEMM bottlenecks surfaced by Runtime 5C profiling — scalar elementwise operators (`14.7%–15.7%` of 135M prefill), strided scalar attention (`15.6%` at `ctx = 128`, `60.1%` at `ctx = 1024`), and per-layer thread-pool synchronization (`4.3%–11.2%`) — plus a prefill-to-decode `CpuBufferPool` starvation defect (`2,520` fresh decode heap allocations in 5C reduced to `0`).
 
-Because `CpuKvCache` layout is completely private behind `Backend::KvCache`, we can optimize its layout without changing `engine-kvcache` or `engine-models`:
-- **Current layout**: Token-major `[capacity_tokens, kv_heads, head_dim]`. During attention for a single KV head `kvh`, reading `s = 0..attend_len` jumps by `kv_heads * head_dim * 4` bytes every token (e.g., `8 KiB` stride on `SmolLM2-1.7B` with `32` KV heads!), wasting hardware prefetcher streams and L1d lines.
-- **Optimized layout (Runtime 5E)**: Head-major `[kv_heads, capacity_tokens, head_dim]` (with `V` optionally stored transposed in `head_dim`-blocked tiles `[kv_heads, capacity_tokens/8, head_dim, 8]` or contiguous `[kv_heads, capacity_tokens, head_dim]` for AVX2 FMA `axpy`).
-  - Appending 1 token copies `kv_heads` small contiguous `head_dim` vectors (`256 B` each).
-  - Attending over `s = 0..attend_len` streams `K[kvh][0..attend_len]` and `V[kvh][0..attend_len]` with **unit stride (100% L1/L2 hardware prefetcher efficiency)**!
-- **Online Tiled Softmax (FlashAttention-style) for Prefill**: For `q_seq >= 64`, tile `K/V` in blocks of `BC = 64` tokens (`64 × 64 × 4 = 16 KiB` fits in L1d) using online running `(max_m, sum_l)` rescaling — avoiding `O(seq_len)` score buffer growth and keeping attention cache-resident up to `ctx = 16,384`.
-- **Vectorized `exp` in Softmax & SwiGLU**: Fast range-reduced degree-5 minimax polynomial `exp_f32x8` (max relative error `< 5e-7`, ~8× faster than scalar `libm::expf`).
+### 8.1 SIMD Elementwise Kernel Architecture & Numerical Approximation Policy
 
-### 8.2 Stochastic Sampler Optimization (`engine-sampler`)
+All AVX2/FMA elementwise and attention vector leaf kernels reside in `cpu-kernels/src/x86_avx2_elem.rs` (with NEON attention/vector primitives in `cpu-kernels/src/aarch64_neon.rs`) behind zero-sized capability proof tokens, preserving `#![forbid(unsafe_code)]` in `engine-backend-cpu` and all other crates:
 
-Runtime 5A exposed `Sampler::sample` taking **6.19–9.43 ms/token** in stochastic mode (`T=0.7, top_k=40, top_p=0.9, rp=1.1`) on `V = 49,152`.
-- **Fix 1 (Repetition penalty)**: Instead of allocating a `HashSet<u32>` and probing it `49,152` times per token, copy/adjust logits in one pass and apply repetition penalty only to the unique indices in `history_tokens` (using a small sorted/deduped `Vec<u32>` or reusable `Vec<u64>` visited bitset — `O(|history|)` instead of `O(V)`!).
-- **Fix 2 (Top-k partial selection)**: When `top_k = Some(k)` with `k < V`, use `slice::select_nth_unstable_by(k - 1, ...)` in **`O(V)`** time, then sort only the top `k` candidates (`k = 40`) instead of sorting all `49,152` elements (`O(V log V)`)!
-- **Fix 3 (Greedy + Top-p fast path)**: Only sort the subset of logits above `max_logit - 20.0` (since `exp(-20) ≈ 2e-9` cannot affect `top_p <= 0.9999`!) when `top_k` is `None`.
-- **Expected impact**: Reduces stochastic sampling on `V = 49,152` from **~6.2–9.4 ms/tok** down to **< 0.15 ms/tok** (**>40× speedup**, 100% `#![forbid(unsafe_code)]`, bit-identical output!).
+1. **RMSNorm (`rms_norm_{f32,f16_f16c,f16_soft,bf16}_avx2`)**:
+   - Handles both 2D `[seq, hidden]` layer norms and 3D `[seq, heads, head_dim]` Dhir per-head Q/K RMSNorm uniformly by reshaping logically to `[num_rows, last_dim]`.
+   - Uses two independent AVX2 FMA accumulators (`sum0`, `sum1`, 16 floats/iter) with exact deterministic horizontal reduction and **exact** FP32 `1.0 / (mean_sq + eps).sqrt()` (no approximate `rsqrtps`).
+   - Supports F32, F16 (`_mm256_cvtph_ps` with F16C, or software fallback without F16C), BF16 (`_mm256_slli_epi32(_, 16)`), unaligned slices, and arbitrary non-multiple-of-8 tails (`max_abs <= 4.47e-7` vs scalar).
+2. **SwiGLU & Vectorized `exp_f32x8` Numerical Approximation Policy (`swiglu_f32_avx2`)**:
+   - Computes `SwiGLU(gate, up) = (gate / (1 + exp(-gate))) * up` directly in registers with zero intermediate sigmoid tensor and exact `_mm256_div_ps`.
+   - **Range-reduced `exp_f32x8`**: Uses two-part Cody-Waite range reduction (`r = (x - n * LN2_HI) - n * LN2_LO`), a **degree-7 Horner minimax polynomial** for $e^r$ on $[-\ln(2)/2, +\ln(2)/2]$, and **two-step exponent scaling** ($2^{n_{\text{hi}}} \cdot 2^{n_{\text{lo}}}$ with $n_{\text{hi}} = n / 2, n_{\text{lo}} = n - n_{\text{hi}}$) so full IEEE-754 subnormals down to $x \approx -103.972$ are reproduced accurately without premature underflow.
+   - **Exceptional & boundary semantics**: Explicitly masks overflow ($x \ge 88.72283 \Rightarrow +\infty$), underflow ($x \le -103.972 \Rightarrow +0.0$), `NaN` propagation, and signed zeros (`±0.0`).
+   - **Measured accuracy across 200,001 samples in `[-110.0, +95.0]`**: `max_abs = 2.38e-7`, `max_rel (nonzero) = 2.17e-7`, **`max_ulp = 2 ULP`**, exact `±0.0`, `±inf`, and `NaN`.
+   - **Policy**: Any future approximation must be empirically audited against `CpuReferenceBackend` for max abs, max rel, ULP, boundary/special-value behavior, and full-model logit error; no approximate `rcp`/`rsqrt` substitutions are enabled without explicit tolerance verification.
+3. **Split-Half RoPE & Bounded Lazy Trig Cache (`rope_apply_heads_f32_avx2`, `RopeTrigCache`)**:
+   - Computes `(x0 * cos - x1 * sin, x1 * cos + x0 * sin)` across 8 lanes per half using AVX2 FMA, reusing one `(cos[pos], sin[pos])` row across all heads at each token position.
+   - `CpuBackend` owns a bounded per-backend `RopeTrigCache` keyed by `(theta_bits, head_dim)` that grows lazily in `64`-position chunks using checked arithmetic, capped strictly at **`MAX_ROPE_CACHE_BYTES = 8 MiB`** (typical 135M/1.7B usage: `16–32 KiB`). Positions beyond the cached limit fall back cleanly to on-the-fly scalar `sin_cos()` without allocating or failing. Rotated Q/K tensors are never cached globally.
+4. **Empirical Parallel Elementwise Thresholds (`backend-cpu/src/dispatch.rs`)**:
+   - All parallel elementwise ops require `rows >= 16` (preventing parallel dispatch on single-token decode) plus empirically tuned element thresholds:
+     - `SwiGLU` (compute-heavy `exp`/`div`): `>= 24,576` elements (`34×1536` achieves `2.28×` 4T speedup over 1T SIMD, `9.90×` over scalar).
+     - `RMSNorm` / `RoPE` (2.5–3.7 Gelem/s AVX2 bandwidth-limited): `>= 131,072` elements (avoids 4T barrier overhead on `34×2048` where 1T takes `18.6 µs`).
+     - `ResidualAdd` (memory-bandwidth bound): `>= 262,144` elements (avoids 4T barrier overhead on `34×2048` where 1T takes `18.8 µs`).
 
-### 8.3 Compiler & Release Build Configuration
+### 8.2 CPU-Private Head-Major KV Cache, Growth Strategy & Memory Accounting
 
-Current `[profile.release]` uses Cargo defaults (`opt-level = 3`, `lto = false`, `codegen-units = 16`), which prevents cross-crate inlining between `engine-tensor::quant::decode_*_block` and `engine-backend-cpu::quant::matvec_fixed`!
-- **Recommended workspace `[profile.release]` (Runtime 5B)**:
-  ```toml
-  [profile.release]
-  opt-level = 3
-  lto = "thin"
-  codegen-units = 1
-  ```
-- Keep the default target portable (do **not** hardcode `-C target-cpu=native` in `.cargo/config.toml`), relying on runtime CPU feature dispatch (`CpuCapabilities`) so release artifacts remain portable across all x86_64 / AArch64 hosts.
+`CpuKvCache` (`backend-cpu/src/kvcache.rs`) remains completely private behind `engine_backend::Backend::KvCache` and supports two layouts selectable in `CpuBackendConfig` (never exposed in `engine-models`):
+
+- **`CpuKvCacheLayout::HeadMajor` (5D default for `Auto`/`Optimized`)**:
+  - Per layer stores `kv_heads` independent `Arc<Vec<f32>>` key buffers and `kv_heads` value buffers (`[kv_heads][capacity_tokens, head_dim]`).
+  - Logical length invariant: `vec.len() == layer.len * head_dim`, with pre-reserved capacity `>= capacity_tokens * head_dim`.
+  - **Locality**: Every KV head streams at unit stride (`head_dim` floats/token) during both `QK^T` and `PV`, eliminating the `kv_heads × head_dim × 4 B` stride (`8 KiB`/token on `SmolLM2-1.7B`).
+  - **Growth strategy**: Bounded geometric chunked growth (`plan_growth_capacity` via `KvCacheSpec`, checked arithmetic, `try_reserve_exact` across all layers/heads before updating `capacity_tokens`). Because unused tail slots are reserved rather than zero-filled, growth latency drops **1.8×–2.4×** vs `TokenMajor` (`72.6 ms` vs `175.2 ms` growing to `4,096` tokens on 135M; `273.0 ms` vs `499.8 ms` to `2,048` tokens on 1.7B) with **`0 B` physical padding** (`actual_vec_capacity_bytes == total_logical_allocated_bytes`).
+  - **Memory accounting (`CpuKvCacheMemoryDetails`)**: Preserves exact logical FP32 sizing `layers × 2 × capacity_tokens × kv_heads × head_dim × 4` (sized strictly from `kv_heads`, never `query_heads`), while tracking committed tokens, allocated capacity, key bytes, value bytes, physical padding (`0 B`), actual `Vec` capacity bytes, growth count, bytes copied on relocation, and growth wall time.
+  - **Transactional semantics**: Atomic `commit` / `O(1)` `truncate` `rollback`, `SequenceId` isolation, `reset` / `reset_for_sequence` capacity reuse, post-RoPE key storage, and strict budget/context/overflow error propagation.
+- **`CpuKvCacheLayout::TokenMajor` (permanent `ScalarReference` & A/B baseline)**: Retains `[capacity_tokens, kv_heads, head_dim]` contiguous buffers.
+
+### 8.3 Native SIMD & Tiled Online Softmax Grouped-Query Attention
+
+`backend-cpu/src/kvcache.rs` implements three execution algorithms selectable via `CpuAttentionAlgorithm` (`Auto`, `ScalarBaseline`, `SimdStandard`, `SimdTiled`):
+
+1. **`SimdStandard` (Conventional Vectorized Stable Softmax)**:
+   - Uses 4-key simultaneous AVX2 `qk_scores_f32_avx2` (`score = dot(q, k) * scale`), vectorized `softmax_inplace_f32_avx2` (AVX2 max + `exp_f32x8` + sum + exact scale), and register-blocked AVX2 `pv_accum_f32_avx2` (`64`/`32`/`8` lane unrolling holding up to 8 YMM output accumulators across `V` rows).
+   - Uses reusable per-worker `WorkerScratch::scores_buf` (zero heap allocation inside hot loops).
+2. **`SimdTiled` (Native IO-Aware Bounded-Tile Online Softmax)**:
+   - Avoids materializing `[q_heads, q_seq, context_tokens]` score matrices by using a fixed stack score tile `[f32; MAX_ATTENTION_TILE_SIZE]` (`<= 512 B`, **`0 B` dynamic heap attention scratch** regardless of context length!).
+   - **Prefill (`q_seq > 1`)**: 2D `(BQ = 8 × BC)` blocking per query head. For each KV tile `[k0..k1)` (`BC = DEFAULT_ATTENTION_TILE_SIZE = 32`, empirically selected from `{16, 32, 64, 128}` because `K_tile + V_tile = 16 KiB` fits cleanly inside the 32 KiB L1d cache alongside `Q_tile` and `O_tile`), computes causal-masked scores, updates per-row running maximum $m' = \max(m, m_{\text{tile}})$, rescales previous $l$ and output accumulator by $\alpha = \exp(m - m')$, evaluates tile weights $p_j = \exp(s_j - m')$, accumulates $l' = \alpha l + \sum p_j$ and $O' = \alpha O + \sum p_j V_j$, and divides once by $l$ at the end. Fully masked causal tiles are skipped without producing `NaN`.
+   - **Decode (`q_seq == 1`)**: GQA-grouped tiling (`queries_per_kv_head` query heads share each `K_tile` / `V_tile` load in L1d).
+3. **Deterministic Thread-Count-Invariant Selection (`Auto`)**:
+   - `resolve_attention_algorithm(configured, mode, layout, q_seq, end_pos)` depends **strictly on workload geometry and backend policy — never on thread count**:
+     - `ScalarReference` → `ScalarBaseline`.
+     - `TokenMajor` → `SimdStandard`.
+     - `HeadMajor` + `Auto` → `SimdTiled` when `(q_seq >= 16 && end_pos >= 128)` or `(q_seq == 1 && end_pos >= 512)`, else `SimdStandard`.
+   - Online softmax changes floating-point accumulation order relative to `SimdStandard`/`ScalarBaseline`, so `SimdTiled` is **not** bit-identical to `ScalarBaseline`, but satisfies `max_abs <= 6.58e-5`, `cos = 1.000000000`, `16/16` greedy match on real models, AND stays **bit-exact across 1/2/4/8 threads** for the same resolved algorithm!
+   - **Complexity note**: Tiling reduces temporary score memory from $O(\text{ctx})$ to $O(B_C) = O(1)$ and improves L1/L2 cache locality, but full causal attention remains $O(\text{seq}^2 \cdot d)$ FLOPs in prefill and $O(\text{ctx} \cdot d)$ FLOPs/bytes per token in decode.
+
+### 8.4 Hardware-Neutral Grouped Linear Projections & Activation Traffic Optimization
+
+1. **Hardware-neutral `Backend::linear_grouped` (`backend/src/lib.rs`)**:
+   - `LinearProjection<'a, W> { weight: &'a W, bias: Option<&'a W> }` allows `DecoderModel` (`models/src/decoder.rs`) to submit same-input independent projections (`Q/K/V` and `Gate/Up`) in one backend call without introducing CPU-specific types, concatenating weights, or breaking future Vulkan backends.
+   - Provides a default sequential `Backend::linear` fallback (preserving full compatibility with `CpuReferenceBackend` and mock test backends).
+   - Reduces per-layer projection dispatches from **7 to 4** (`Q/K/V` grouped, `O`, `Gate/Up` grouped, `Down`), cutting 30-layer 135M dispatches from `271 → 181` in prefill (`-33%`) and `3,375 → 2,025` across 15 decode tokens (`-40%`), and 24-layer 1.7B dispatches from `217 → 145` (`-33%`) and `2,895 → 1,815` (`-37%`).
+2. **CPU grouped dispatcher (`backend-cpu/src/dispatch.rs`)**:
+   - **Prefill (`M > 1`, `matmul_grouped_parallel`)**: Builds a unified `NR`-aligned dynamic tile queue across all projections in one pool dispatch (`6× workers` tiles), bounding per-worker output scratch to `<= 1 MiB` without splitting moderate prompts across extra `m`-strips. When the input strip fits within half of per-core L2 (`<= 128 KiB`), prepacks a single shared `PackedActivationStrip` (`cpu-kernels/src/lib.rs`) reused across all workers and projections; larger strips keep per-worker `kc = 256` L1/L2 panels hot privately.
+   - **Decode (`M = 1`, `matvec_grouped_parallel`)**: Partitions the virtual concatenated row space `0..sum(N_p)` statically on 16-row boundaries across workers with zero atomic stealing and contiguous per-projection streaming. Preserves bit-exact parity vs independent execution and across `1/2/4/8T`, with `0 B` weight duplication.
+3. **Activation memory traffic (`backend-cpu/src/buffer_pool.rs`)**:
+   - Fixed Runtime 5C prefill-to-decode pool starvation by adding FIFO/LRU eviction (`MAX_POOL_BUFFERS = 32`, `<= 16 MiB` retained) so stale large prefill buffers no longer block small decode activations from returning to the pool, plus `checkout_overwrite(len)` to avoid redundant zero-fill on reused buffers under `#![forbid(unsafe_code)]`.
+   - Steady-state decode heap allocations dropped from **2,505–2,520** per 15 tokens (5C) down to **`0`** (`99.93%` pool reuse hit rate).
+
+### 8.5 Stochastic Sampler Optimization (`engine-sampler`, Completed in Runtime 5C)
+
+- `Sampler::sample` applies repetition penalty in `O(|history|)` via sorted/deduped history indices and selects top-k candidates in `O(V)` via `slice::select_nth_unstable_by` before sorting only the top `k` logits, reducing stochastic sampling on `V = 49,152` from `9.43 ms` (5A) down to `0.22 ms/tok` (bit-exact, `#![forbid(unsafe_code)]`).
+
+### 8.6 Compiler & Release Build Configuration
+
+Workspace `[profile.release]` uses `opt-level = 3`, `lto = "thin"`, `codegen-units = 1` while keeping the target portable (no hardcoded `-C target-cpu=native`), relying exclusively on runtime CPU feature detection (`CpuCapabilities`).
 
 ---
 
@@ -321,17 +358,36 @@ flowchart LR
   - `SmolLM2-1.7B Q4_K_M`: prefill `14.71 → 39.01 tok/s` (**2.65× vs 1T**, TTFT `2.31s → 0.87s`), decode `3.39 → 8.67 tok/s` (`9.55 tok/s` / `10.06 GB/s` at 8T).
   - **Optimal default thread count**: Empirically confirmed at **physical core count (`4`)**, which beats `8T` on prefill for all `5 / 5` models (`+2%` to `+22%`) and on decode for all bandwidth-bound models (`F16`, `Q8_0`, `Q6_K`), with `< 1.7 MiB` RSS overhead vs `1T` (`69–949 MiB` smaller RSS than `llama.cpp`).
 
-### Runtime 5D — SIMD Attention, Elementwise Kernels & Head-Major KV Cache (Next)
-- **Scope (informed by post-5C 4T operator profile)**:
-  1. Vectorize and parallelize `swiglu` (now **`10.9%–11.6%` of `135M` 4T prefill**!), `rms_norm`, and `rope_split_half` (`(cos, sin)` caching), targeting the combined **`14.7%–15.7%` scalar elementwise share** of 4T prefill.
-  2. Address the remaining `ctx = 128` attention bottleneck (`15.4%–15.6%` of 4T prefill, `10.9%` of 4T decode) with head-major private `CpuKvCache` `[kv_heads, capacity, head_dim]`, AVX2 `QK^T` dot + `PV` axpy, vectorized softmax, and Flash-style tiled online softmax for long contexts (`ctx = 512..4096`).
-  3. Batch same-input projections (`Q/K/V` and `Gate/Up`) to cut per-layer thread-pool barriers (`4.3%–11.2%` sync overhead at 4T) by `~40%`.
+### Runtime 5D — SIMD Attention, Elementwise Kernels, Head-Major KV Cache & Grouped Projections (**Complete**)
+- **Delivered**:
+  1. AVX2+FMA+F16C SIMD elementwise & attention kernels (`cpu-kernels/src/x86_avx2_elem.rs`) + NEON attention primitives (`cpu-kernels/src/aarch64_neon.rs`): F32/F16/BF16 RMSNorm (`2.9×–15.3×`), SwiGLU with degree-7 Cody-Waite `exp_f32x8` (`max_ulp = 2`, `4.4×–9.9×`), split-half RoPE with bounded lazy `RopeTrigCache` (`<= 8 MiB`, `1.5×–2.7×`), residual add, 4-key `QK^T`, vectorized softmax, and register-blocked `PV`.
+  2. CPU-private `HeadMajor` FP32 KV cache (`[kv_heads][capacity_tokens, head_dim]`) with `0 B` physical padding, `1.8×–2.4×` faster capacity growth, full memory/growth accounting, and atomic `O(1)` rollback (`TokenMajor` retained for `ScalarReference` & A/B testing).
+  3. Native SIMD (`SimdStandard`) and 2D `(BQ=8 × BC=32)` KV-tiled online softmax (`SimdTiled`, `0 B` dynamic heap attention scratch) GQA with thread-count-invariant `Auto` selection (`3.3×–9.8×` faster attention in microbenchmarks).
+  4. Hardware-neutral `Backend::linear_grouped` (Q/K/V and Gate/Up grouping in `DecoderModel`), CPU grouped dispatcher with shared `PackedActivationStrip`, and `CpuBufferPool` eviction + `checkout_overwrite` eliminating steady-state decode heap allocations (`2,505 → 0`).
+  5. Extended `CpuProfiler` (`KvCacheGrowth`, `GroupedLinearProjection`, attention stage breakdown) and `CpuKernelReport` diagnostics (`+1.91%` overall operator profiling overhead).
+- **Measured Impact (i5-10300H, same-session interleaved 5C vs 5D, see [Runtime 5D Report](../validation/runtime-5d/report.md))**:
+  - **Short-prompt Workload A (34 prompt + 16 gen, 4T)**: Prefill improved across all 5 models by **`+5.9%` to `+23.1%`** (`+17.6%` to `+36.1%` at 8T); 135M decode improved `+1.7%` to `+11.3%` at 4T (`+3.9%` to `+23.5%` at 8T). Combined elementwise share of 135M 4T prefill dropped from **`15.1%–16.2%` → `2.8%–3.0%`**.
+  - **Long-context scaling (`SmolLM2-135M Q4_K_M`, 4T)**: `ctx = 512` prefill `247.7 → 442.0 tok/s` (`+78.4%`), decode `53.9 → 68.3 tok/s` (`+26.6%`); `ctx = 1024` prefill `162.8 → 362.6 tok/s` (`2.23×`), decode `41.0 → 55.4 tok/s` (`+35.1%`); `ctx = 2048` prefill `97.0 → 281.9 tok/s` (**`2.91×`**, outperforming `llama-bench` `fa=0` `191.2` and `fa=1` `250.4 tok/s`), decode `25.4 → 50.4 tok/s` (**`1.98×`**); `ctx = 4096` achieves `217.9 tok/s` prefill and `36.8 tok/s` decode with **`0 B` heap attention scratch**.
+  - **Correctness & memory**: `100%` bit-exact `2T/4T/8T vs 1T` across all 5 models and across `Auto`/`SimdStandard`/`SimdTiled`; `max_abs <= 9.54e-5`, `cos = 1.000000000`, `16/16` exact greedy match vs `ScalarReference`; `0 B` transformed weights; `< 0.5 MiB` (135M) / `< 2.8 MiB` (1.7B) RSS delta vs 5C.
 
-### Runtime 5E — Optional `FastIntDotSimd` & All-Encoding Qualification
+### Known Limitations & Runtime 5E Integration Points
+- **Remaining decode bottleneck (primary Runtime 5E target)**: On `SmolLM2-135M Q4_K_M` (`73.9 tok/s`, `7.66 GB/s` 4T), `SmolLM2-1.7B Q4_K_M` (`6.93 tok/s`, `7.31 GB/s` 4T / `9.42 tok/s`, `9.49 GB/s` 8T), and real **`Dhir-2B Q4_K_M`** (`5.17 tok/s`, `6.61 GB/s` 4T / `5.56 tok/s`, `7.11 GB/s` at split `P=4, D=8` — see [Runtime 5D.2 Report](../validation/runtime-5d2/report.md)), packed 4-bit/5-bit weight projections (`Q4_K`/`Q5_0`/`Q6_K`) remain compute-bound in FP32 dequantization at ~48%–68% of the `13.9 GB/s` DRAM roof. By contrast, real **`Dhir-2B Q8_0`** (`2.01 GiB` weights) reaches **`5.47 tok/s` (`11.80 GB/s`, 85% of DRAM roof)** at 4T physical cores and regresses `-14.1%` (`4.70 tok/s`) under 8T SMT, confirming the physical-core default for bandwidth-bound models and the value of Runtime 5E `FastIntDotSimd` for 4-bit models.
+- **Grouped `matvec` load-balancing refinement (confirmed on real `Dhir-2B`)**: Static virtual-row partitioning in `matvec_grouped_parallel` cuts projection dispatches per layer from `7 → 4` (`-33%` to `-40%`) and improves prefill (`+1.3%` to `+2.4%` with `-20%` to `-43%` lower prefill sync on `Dhir-2B`), but on wide compute-heavy layers (`SmolLM2-1.7B` and `Dhir-2B` `Gate/Up`, `16,384` virtual rows at `K = 2,048`) causes decode barrier-wait amplification under OS jitter (`-3.4%` to `-5.3%` at 4T and `-10.1%` at 8T on `Dhir-2B Q4_K_M`, `-0.5%` at 4T / `-3.1%` at 8T on `Dhir-2B Q8_0`). Switching wide `M = 1` groups (`total_macs >= 8M`) to coarse dynamic tiles alongside Runtime 5E `FastIntDotSimd` kernels will recover that variance.
+- **ARM hardware qualification**: AArch64 NEON elementwise/attention and GEMM kernels compile cleanly behind `#[cfg(target_arch = "aarch64")]` / `NeonToken`, but performance has not been benchmarked on ARM hardware in this milestone.
+- **Unaccelerated Tier-2/3 `matvec` encodings**: `Q4_0`, `Q4_1`, `Q5_1`, `Q5_K`, `Q2_K`, `Q3_K` execute via the validated blocked SIMD `matmul` path for prefill and scalar-dequantized `matvec` for decode; Runtime 5E will add dedicated fused SIMD `matvec` kernels for all six plus opt-in `FastIntDotSimd` (`Q8_0`/`Q8_K` activation quantization + `VPMADDUBSW`/`VPMADDWD`, reusing `Backend::linear_grouped` so each input row is quantized **once** across `Q/K/V` and `Gate/Up`!).
+
+### Runtime 5D.2.1 — Native Weight Residency, Private-Snapshot Mapping & Bounded Streaming (**Complete**)
+- **CPU backend & kernel integration**:
+  - `CpuWeight` (`backend-cpu/src/lib.rs`) wraps `engine_backend::SharedWeightBytes` so existing dense (`F32`/`F16`/`BF16`) and 10 packed block (`Q4_0`..`Q6_K`) scalar and AVX2/FMA/F16C/NEON kernels operate identically over owned `Vec<u8>` allocations (`Resident`/`Streaming`/`Hybrid`) and validated zero-copy `MappedPrivateSnapshot` slices (`Mapped`) with `0 B` transformed weights and zero hot-path overhead on the default `Resident` path.
+  - `WeightResidencyManager`'s depth-1 asynchronous prefetch worker (`rif-weight-prefetch`) stages raw bytes completely outside `CpuBackend` and `CpuThreadPool`, eliminating any cross-pool lock inversion or deadlock while overlapping background snapshot reads with multithreaded CPU layer execution.
+  - Tight-budget `OperatorGroup` streaming preserves `Backend::linear_grouped` when `Q/K/V` or `Gate/Up` fit the budget and falls back cleanly to equivalent sequential `Backend::linear` projections otherwise. See [Weight Residency Architecture](WEIGHT_RESIDENCY_ARCHITECTURE.md) and [Runtime 5D.2.1 Qualification Report](../validation/runtime-5d2-1/report.md).
+
+### Runtime 5E — Optional `FastIntDotSimd` & All-Encoding Qualification (Next)
 - **Scope**:
   1. Complete SIMD `matvec` kernels for Tier-2/3 encodings (`Q4_0`, `Q4_1`, `Q5_1`, `Q5_K`, `Q2_K`, `Q3_K`) so all 10 RIF 1.1 encodings are SIMD-accelerated for both `matvec` and `matmul`.
-  2. Implement opt-in `FastIntDotSimd` (`Q8_0` / `Q8_K` activation quantization + `VPMADDUBSW`/`VPMADDWD` on AVX2, `VPDPBUSD` on AVX-512 VNNI, `SDOT` on AArch64) behind an explicit `--cpu-mode int-dot` flag, closing the final compute gap on 4-bit/5-bit decode while keeping `ExactFp32Simd` and `ScalarReference` permanently available.
-  3. Full Runtime 5 qualification report across `ScalarReference`, `ExactFp32Simd`, `FastIntDotSimd`, and upstream `llama.cpp` across all 5 models and context lengths `32`, `128`, `512`, `2048`.
+  2. Implement opt-in `FastIntDotSimd` (`Q8_0` / `Q8_K` activation quantization + `VPMADDUBSW`/`VPMADDWD` on AVX2, `VPDPBUSD` on AVX-512 VNNI, `SDOT` on AArch64) behind an explicit `--cpu-mode int-dot` flag — leveraging Runtime 5D's `Backend::linear_grouped` to share one quantized activation vector across `Q/K/V` and `Gate/Up` while keeping `ExactFp32Simd` and `ScalarReference` permanently available.
+  3. Re-evaluate wide-layer `matvec_grouped_parallel` dynamic tile scheduling once `FastIntDotSimd` cuts per-row compute time.
+  4. Full Runtime 5 qualification report across `ScalarReference`, `ExactFp32Simd`, `FastIntDotSimd`, and upstream `llama.cpp` across all 5 models and context lengths `32`, `128`, `512`, `2048`.
 
 ---
 

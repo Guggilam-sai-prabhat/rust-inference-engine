@@ -82,7 +82,7 @@ pub(super) fn tensor_plan(
     let dhir = matches!(layout, Layout::SplitHalf);
     let transform_qk = match layout {
         Layout::Interleaved { head_dim } => Transform::Qk { head_dim },
-        Layout::SplitHalf => Transform::Identity,
+        Layout::SplitHalf | Layout::SplitHalfMoe { .. } => Transform::Identity,
     };
     let count = (9 + 2 * u64::from(dhir)) * layers + 3; // layers comes from a u32.
     if count > u64::from(options.limits.max_tensors) {
@@ -212,19 +212,23 @@ pub(super) fn tensor<'a>(parsed: &'a Parsed, source: &str) -> Result<&'a Tensor>
 }
 
 pub(super) fn provenance(parsed: &Parsed, adapter: &Adapter, options: &Options) -> ModelMetadata {
-    let dhir = matches!(adapter.layout, Layout::SplitHalf);
+    let dhir_family = matches!(
+        adapter.layout,
+        Layout::SplitHalf | Layout::SplitHalfMoe { .. }
+    );
+    let moe = matches!(adapter.layout, Layout::SplitHalfMoe { .. });
     let descriptive = parsed
         .metadata
         .iter()
         .filter_map(|(key, value)| {
-            if !descriptive_key(key) && !(dhir && super::dhir::sampling_key(key)) {
+            if !descriptive_key(key) && !(dhir_family && super::dhir::sampling_key(key)) {
                 return None;
             }
             let value = match value {
                 Value::String(value) => json!(value),
                 Value::U32(value) => json!(value),
-                Value::I32(value) if dhir => json!(value),
-                Value::F32(value) if dhir && value.is_finite() => json!(value),
+                Value::I32(value) if dhir_family => json!(value),
+                Value::F32(value) if dhir_family && value.is_finite() => json!(value),
                 Value::Strings(values) => json!(values),
                 _ => return None,
             };
@@ -236,9 +240,12 @@ pub(super) fn provenance(parsed: &Parsed, adapter: &Adapter, options: &Options) 
         .iter()
         .map(|entry| {
             let operation = match entry.transform {
-                Transform::Identity if entry.shared_with.is_some() => "embedding-alias",
-                Transform::Identity => "identity",
-                Transform::Qk { .. } => "interleaved-to-split-half",
+                Transform::Identity if entry.shared_with.is_some() => "embedding-alias".to_string(),
+                Transform::Identity => "identity".to_string(),
+                Transform::Qk { .. } => "interleaved-to-split-half".to_string(),
+                Transform::ExpertSlice { expert_index, .. } => {
+                    format!("expert-slice-{expert_index}")
+                }
             };
             (
                 &entry.name,
@@ -246,24 +253,39 @@ pub(super) fn provenance(parsed: &Parsed, adapter: &Adapter, options: &Options) 
             )
         })
         .collect::<BTreeMap<_, _>>();
-    let serde_json::Value::Object(parameters) = json!({
+    let mut parameters = match json!({
         "source_format": "gguf-v3-le",
-        "source_profile": if dhir { "gguf-v3-dhir-split-half" } else { "gguf-v3-llama-interleaved" },
-        "source_qk_layout": if dhir { "split_half" } else { "interleaved" },
+        "source_profile": if moe {
+            "gguf-v3-dhirmoe-split-half"
+        } else if dhir_family {
+            "gguf-v3-dhir-split-half"
+        } else {
+            "gguf-v3-llama-interleaved"
+        },
+        "source_qk_layout": if dhir_family { "split_half" } else { "interleaved" },
         "precision": "preserved",
         "description": descriptive,
         "tensors": tensors,
-    }) else {
-        unreachable!("literal object")
+    }) {
+        serde_json::Value::Object(map) => map,
+        _ => unreachable!("literal object"),
     };
+    if moe {
+        parameters.insert(
+            "expert_axis_layout".into(),
+            json!("outermost_dim0_contiguous"),
+        );
+    }
     ModelMetadata {
-        architecture: if dhir {
+        architecture: if moe {
+            "org.rif.dhir_moe"
+        } else if dhir_family {
             "org.rif.dhir"
         } else {
             "org.rif.llama"
         }
         .into(),
-        configuration_version: if dhir { 1 } else { 2 },
+        configuration_version: if dhir_family { 1 } else { 2 },
         configuration: adapter.configuration.clone(),
         provenance: Provenance {
             source: options

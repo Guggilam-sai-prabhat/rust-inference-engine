@@ -322,6 +322,9 @@ impl Checkpoint {
                 "RIF metadata, tensor count, or section count does not match the checkpoint",
             ));
         }
+        if let Source::Gguf(weights) = &self.source {
+            weights.verify_stacked_coverage(&self.plan)?;
+        }
         let mut scratch = [0u8; 64 * 1024];
         for expected in &self.plan {
             let tensor = rif

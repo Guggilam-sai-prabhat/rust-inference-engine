@@ -1,14 +1,18 @@
-//! Hardware-neutral Llama and Dhir causal decoder models and autoregressive
-//! generation pipeline driven solely by `Backend`.
+//! Hardware-neutral Llama, Dhir, and sparse MoE causal decoder models and
+//! autoregressive generation pipeline driven solely by `Backend`.
 #![forbid(unsafe_code)]
 
 mod config;
 mod decoder;
 mod generate;
+pub mod moe;
 mod preflight;
 pub mod residency;
 
-pub use config::{DecoderConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
+pub use config::{
+    DecoderConfig, FeedForwardConfig, MoeConfig, QkNormKind, RouterScoreFunction, RoutingConfig,
+    TopKSelectionOrder, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING,
+};
 pub use decoder::{load_from_slice, DecoderModel, WeightEncodingSummary};
 pub use engine_kvcache::{
     KvCache, KvCacheConfig, KvCacheError, KvCacheMemoryStats, KvCacheSpec, SequenceId,
@@ -17,14 +21,17 @@ pub use generate::{
     generate, generate_streaming, generate_streaming_with_cache, GenerationConfig,
     GenerationExecutionMode, GenerationResult, GenerationTimings, PromptInput,
 };
+pub use moe::{
+    compute_routing_plan, ExpertBatch, LayerRoutingTrace, MoeExecutionStats, RoutingPlan,
+};
 pub use preflight::DecoderPreflight;
 pub use residency::{
-    ExecutionPlan, ExecutionStage, HybridCachePolicy, LayerRoleOwners, LayerStreamingGranularity,
-    OwnerSpec, ResidencyBudgetRequirements, ResidencyStats, TransientWeightLease,
-    VocabStreamingMode, WeightGroupLease, WeightLease, WeightResidencyConfig,
-    WeightResidencyManager, WeightResidencyPolicy, DEFAULT_RESIDENCY_IO_BUFFER_BYTES,
-    MAX_PREFETCH_DEPTH, MAX_RESIDENCY_IO_BUFFER_BYTES, MIN_RESIDENCY_IO_BUFFER_BYTES,
-    VOCAB_TILE_ROW_ALIGN,
+    ExecutionPlan, ExecutionStage, ExpertRoleOwners, HybridCachePolicy, LayerFfnOwners,
+    LayerRoleOwners, LayerStreamingGranularity, OwnerRoleCategory, OwnerSpec,
+    ResidencyBudgetRequirements, ResidencyStats, TransientWeightLease, VocabStreamingMode,
+    WeightGroupLease, WeightLease, WeightResidencyConfig, WeightResidencyManager,
+    WeightResidencyPolicy, DEFAULT_RESIDENCY_IO_BUFFER_BYTES, MAX_PREFETCH_DEPTH,
+    MAX_RESIDENCY_IO_BUFFER_BYTES, MIN_RESIDENCY_IO_BUFFER_BYTES, VOCAB_TILE_ROW_ALIGN,
 };
 
 #[derive(Debug, thiserror::Error)]

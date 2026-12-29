@@ -382,6 +382,13 @@ flowchart LR
   - `WeightResidencyManager`'s depth-1 asynchronous prefetch worker (`rif-weight-prefetch`) stages raw bytes completely outside `CpuBackend` and `CpuThreadPool`, eliminating any cross-pool lock inversion or deadlock while overlapping background snapshot reads with multithreaded CPU layer execution.
   - Tight-budget `OperatorGroup` streaming preserves `Backend::linear_grouped` when `Q/K/V` or `Gate/Up` fit the budget and falls back cleanly to equivalent sequential `Backend::linear` projections otherwise. See [Weight Residency Architecture](WEIGHT_RESIDENCY_ARCHITECTURE.md) and [Runtime 5D.2.1 Qualification Report](../validation/runtime-5d2-1/report.md).
 
+### Runtime 5D.3 — Native Mixture of Experts (MoE) & Sparse CPU Execution (**Complete**)
+- **Zero-regression dense preservation & kernel reuse**:
+  - Sparse MoE execution reuses the existing scalar and AVX2/FMA/F16C/NEON dense (`F32`/`F16`/`BF16`) and 10 packed block (`Q4_0`..`Q6_K`) `matvec`, `matmul`, `linear_grouped`, `rms_norm`, `rope_split_half`, `swiglu`, and tiled `cached_causal_gqa` kernels verbatim with zero new `unsafe` code and zero overhead on dense decoder execution.
+  - Adds three hardware-neutral `Backend` primitives (`zeros`, `gather_rows`, `scatter_add_weighted_rows`) implemented on `CpuBackend` via `CpuBufferPool::checkout_zeroed`, an `O(1)` zero-copy `Arc` clone fast-path for single-token `gather_rows`, and in-place `Arc::get_mut` accumulation for `scatter_add_weighted_rows`.
+  - **Expert-grouped prefill (`seq_len > 1`)**: Gathers contiguous token batches per active expert and dispatches existing blocked SIMD `matmul` + grouped `Gate/Up` once per used expert while skipping all unused experts.
+  - **Incremental decode (`seq_len == 1`)**: When all selected experts are resident (Resident mode or cached hits in Hybrid mode), dispatches all selected experts' `Gate/Up` projections in one `Backend::linear_grouped` call over the shared `[1, hidden]` input vector, cutting thread-pool wakeups while maintaining bit-exact parity across `1/2/4/8` threads and ascending-`expert_id` output aggregation. See [MoE Runtime Architecture](MOE_RUNTIME_ARCHITECTURE.md) and [Runtime 5D.3 Qualification Report](../validation/runtime-5d3/report.md).
+
 ### Runtime 5E — Optional `FastIntDotSimd` & All-Encoding Qualification (Next)
 - **Scope**:
   1. Complete SIMD `matvec` kernels for Tier-2/3 encodings (`Q4_0`, `Q4_1`, `Q5_1`, `Q5_K`, `Q2_K`, `Q3_K`) so all 10 RIF 1.1 encodings are SIMD-accelerated for both `matvec` and `matmul`.

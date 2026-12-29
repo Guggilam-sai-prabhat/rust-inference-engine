@@ -1,0 +1,53 @@
+# Runtime Milestone 5D.3 — Mixture of Experts Architecture Audit
+
+This audit records the exact architectural, routing, tensor, Safetensors, and GGUF semantics of the first real-model MoE qualification target (`zenteiq-ai/Dhir-5B-A1.7B` and `zenteiq-ai/Dhir-5B-A1.7B-GGUF`) alongside the general-purpose native RIF 1.1 MoE representation and explicitly rejected unsupported MoE variants.
+
+## 1. Pinned Source Provenance
+
+| Artifact | Repository | Pinned Revision | License | Source Size (bytes) |
+|---|---|---|---|---:|
+| Dense BF16 Safetensors checkpoint | `zenteiq-ai/Dhir-5B-A1.7B` | `b2e70cd2c335dd9758983992fcc734574dba866e` | Apache-2.0 | `10,196,018,331` (`10,188,942,336` payload across 4 shards / 1,263 tensors) |
+| Official Q4_K_M GGUF | `zenteiq-ai/Dhir-5B-A1.7B-GGUF` | `e3c24a9354c07751693f57cadbc99037190804f6` | Apache-2.0 | `3,361,673,024` (339 GGUF tensors; 84 stacked expert tensors) |
+| Official Q8_0 GGUF | `zenteiq-ai/Dhir-5B-A1.7B-GGUF` | `e3c24a9354c07751693f57cadbc99037190804f6` | Apache-2.0 | `5,422,206,560` (339 GGUF tensors; 84 stacked expert tensors) |
+| Reviewed GGUF exporter & graph | `zenteiq-research/llama.cpp` | `4e70a3aa6f6f3511aff4985b4e45c1f88929651c` | MIT | `conversion/dhir.py`, `src/models/dhirmoe.cpp`, `src/llama-graph.cpp` |
+
+## 2. Exact Architecture & Execution Semantics Audit
+
+| Feature | Official model semantics | Proposed native representation | Supporting evidence |
+|---|---|---|---|
+| Dense vs MoE layer placement | All 28 Transformer layers (`0..27`) replace the dense FFN with `DhirMoeSparseMoeBlock`; no dense FFN layers exist | `moe.layer_placement = "all_layers"` inside `org.rif.dhir_moe` rev 1; generic `FeedForwardConfig::Moe(MoeConfig)` | `modeling_dhir_moe.py` (`DhirMoeDecoderLayer.__init__`, `DhirMoeModel.__init__`); `dhirmoe.cpp` (`load_arch_tensors` loops `0..n_layer`) |
+| Expert count per layer | `12` routed experts per layer (`num_experts = 12`, `dhirmoe.expert_count = 12`) | `moe.expert_count: usize` (parameterized, positive, non-hard-coded) | `config.json` (`"num_experts": 12`); `Dhir-5B-A1.7B-{Q4_K_M,Q8_0}.gguf` metadata `dhirmoe.expert_count = 12` |
+| Active experts per token (`top-k`) | `2` experts selected per token (`num_experts_per_tok = 2`, `dhirmoe.expert_used_count = 2`) | `moe.experts_per_token: usize` (validated `1 <= k <= expert_count`) | `config.json` (`"num_experts_per_tok": 2`); `dhirmoe.expert_used_count = 2` |
+| Expert intermediate dimension | `1,536` per expert (`moe_intermediate_size = 1536`, `dhirmoe.expert_feed_forward_length = 1536`) | `moe.expert_intermediate_size: usize` (parameterized, positive) | `config.json` (`"moe_intermediate_size": 1536`); `dhirmoe.expert_feed_forward_length = 1536` |
+| Router weight dimensions | Linear projection `[num_experts, hidden_size]` = `[12, 2560]` (`model.layers.N.mlp.gate.weight` in HF; `blk.N.ffn_gate_inp.weight` `[2560, 12]` F32 in GGUF) | Canonical `layers.{L}.moe.router.weight` shape `[expert_count, hidden_size]`, `WeightOp::LinearProjection` | `modeling_dhir_moe.py` (`self.gate = nn.Linear(config.hidden_size, config.num_experts, bias=False)`); `dhirmoe.cpp` (`{n_embd, n_expert}`) |
+| Router bias | Absent (`bias=False` in HF, `gate_inp_b = nullptr` in llama.cpp, no bias tensors) | `moe.routing.router_bias = false` (true rejected explicitly) | `modeling_dhir_moe.py:124`; `dhirmoe.cpp:113`; shard index has 0 bias tensors |
+| Router activation / scoring function | FP32 Softmax across all `E` experts applied to raw router logits | `moe.routing.function = "softmax"`, `RouterScoreFunction::Softmax` | `modeling_dhir_moe.py:132` (`nn.functional.softmax(router_logits, dim=1, dtype=torch.float)`); `dhirmoe.cpp:122` (`LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX`) |
+| Softmax vs top-k order | Softmax across all `E` experts **before** top-k selection (`top_k_after_scoring`) | `moe.routing.selection = "top_k_after_scoring"`, `TopKSelectionOrder::AfterScoring` | `modeling_dhir_moe.py:132-133`; `llama-graph.cpp:2310, 2376` |
+| Top-k probability renormalization | Enabled (`norm_topk_prob = true`): selected `k` probabilities divided by their sum so active weights sum to `1.0` | `moe.routing.normalize_topk_weights: bool` (supports `true` and `false`) | `config.json` (`"norm_topk_prob": true`); `modeling_dhir_moe.py:134-135`; `dhirmoe.cpp:120` (`norm_w = true`) |
+| Routing probability scaling | None (implicit factor `1.0`; `w_scale = 0.0f` in llama.cpp disables extra scaling) | `moe.routing.scale = 1.0` (any value `!= 1.0` rejected explicitly) | `modeling_dhir_moe.py:134-143`; `dhirmoe.cpp:121` |
+| Tie-breaking policy | Upstream `torch.topk` and `ggml_argsort_top_k` do not specify cross-device stable tie guarantees | Strict deterministic native tie-breaker: `(prob DESC, expert_id ASC)` (lower expert ID wins ties); non-finite router logits rejected | Section 15 requirement; documented compatibility note for exact near-ties |
+| Shared experts & shared-expert gating | Absent (0 shared experts, no shared-expert gate) | `moe.shared_experts = null` (non-null or shared-expert keys/tensors rejected explicitly) | `modeling_dhir_moe.py:118-145`; `dhirmoe.cpp:36` (`// every layer is MoE and there is no shared expert`); shard index count `3 + 28*(9 + 36) = 1263` |
+| Expert activation & FFN computation | Bias-free SwiGLU: `down_proj(silu(gate_proj(x)) * up_proj(x))` | `moe.expert_mlp = {kind: "gated", activation: "silu", bias: false}` reusing existing `linear`/`linear_grouped` + `swiglu` | `modeling_dhir_moe.py:109-116` (`DhirMoeMLP`); `dhirmoe.cpp:119` (`LLM_FFN_SILU`) |
+| Expert weight layout (Safetensors vs GGUF) | Safetensors stores individual 2D tensors `mlp.experts.{e}.{gate,up,down}_proj.weight`; GGUF stacks experts along outermost physical dim 0 into rank-3 `blk.L.ffn_{gate,up,down}_exps.weight` (`[in, out, E]` GGUF -> `[E, out, in]` row-major) | Independently addressable canonical per-expert owners `layers.{L}.moe.experts.{E}.{gate,up,down}.weight` (`[out, in]`); GGUF slices lossless contiguous expert ranges without dequant/requant | `conversion/dhir.py:68-74` (`torch.stack(..., dim=0)`); verified exact byte sizes in `Dhir-5B-A1.7B-{Q4_K_M,Q8_0}.gguf` headers |
+| Expert output aggregation | Weighted sum `sum_{j=0..k} weight[t, j] * expert_out[t, expert_j]` accumulated in ascending `expert_idx` order | Deterministic accumulation in strictly ascending `expert_id` order (`0..E`) across scalar, grouped prefill, decode, and tight-budget fallback | `modeling_dhir_moe.py:140-143` (`torch.greater(...).nonzero()` iterates ascending `expert_idx`) |
+| Attention architecture & Q/K norm | Causal GQA: 20 query heads, 5 KV heads (group size 4), `head_dim = 128`, scale `1/sqrt(128)`, bias-free, learned per-head Q/K RMSNorm (`[128]`) applied **before** RoPE | Reuses existing `DecoderConfig` attention & `QkNormKind::PerHeadRmsBeforeRope`; identical split-half Q/K order (no Llama permutation) | `modeling_dhir_moe.py:148-183`; `dhirmoe.cpp:74-96`; `llama-model.cpp:3830` (`LLAMA_ROPE_TYPE_NEOX`) |
+| RoPE | Default split-half RoPE across full `head_dim = 128`, `rope_theta = 10,000,000.0`, `max_position_embeddings = 16,384`, no scaling | `rope = {theta: 10000000.0, layout: "split_half", type: "default", parameters: null}` | `config.json`; `modeling_dhir_moe.py:55-84`; `dhirmoe.rope.freq_base = 1e7` |
+| Normalization & residual ordering | Pre-sublayer RMSNorm (`eps = 1e-6`), final RMSNorm (`model.norm` / `output_norm`), standard pre-norm residuals: `x = x + attn(norm(x))`, `x = x + moe(norm(x))` | `normalization = {kind: "rms", epsilon: 1e-6, placement: "pre_sublayer"}` | `modeling_dhir_moe.py:194-203`; `dhirmoe.cpp:69-133` |
+| Embeddings & output projection | Untied (`tie_word_embeddings = false`): separate `model.embed_tokens.weight` (`[131072, 2560]`) and `lm_head.weight` / `output.weight` (`[131072, 2560]`) | `tied_embeddings = false` (two distinct canonical RIF owners; `tied_embeddings = true` also supported cleanly if a profile declares it) | `config.json`; `dhirmoe.cpp:20-23`; both GGUFs contain distinct `token_embd.weight` and `output.weight` |
+| Training-only features NOT needed at inference | `initializer_range`, `gradient_checkpointing`, `labels`/`loss_function`, `router_logits` auxiliary loss return, `attention_dropout = 0.0` (disabled in eval), no routing noise/capacity dropping | Ignored/rejected if inference-altering (`attention_dropout != 0.0` rejected); no token dropping or capacity factor | `modeling_dhir_moe.py:130-145, 297-318` |
+| Tokenizer & chat template | Identical `tokenizer.json`, `tokenizer_config.json`, `chat_template.jinja` (exact same SHA-256 as Dhir-2B); GGUF `tokenizer.ggml.model = "gpt2"`, `pre = "dhir"`, `BOS = 2`, `EOS = [1, 12]`, `PAD = 0` | Reuses existing `HFAS` v1 and `GGTK` v1 `"dhir"` native tokenizer and chat template unchanged | `validation/runtime-5d1/model-manifest.json`; audited GGUF KV entries |
+
+## 3. Explicitly Unsupported MoE Variants (Rejected at Admission / Conversion)
+
+The initial `org.rif.dhir_moe` rev 1 profile admits only configurations whose exact inference semantics are implemented and qualified. The following MoE variants are **explicitly rejected** with actionable diagnostics rather than silently falling back to dense execution or approximate semantics:
+
+1. **Non-softmax router scoring functions**: sigmoid routing (e.g., DeepSeek-V3/Llama-4), `sqrt(softplus)`, or `softmax_after_topk` (`LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX_WEIGHT`).
+2. **Router biases and expert selection biases**: `gate.bias` or DeepSeek-style `exp_probs_b` auxiliary bias tensors.
+3. **Group-limited / hierarchical top-k routing**: `n_expert_groups > 1` or `n_group_used` routing.
+4. **Shared experts & shared-expert gating**: always-on dense shared experts (`shared_experts != null`, `num_shared_experts > 0`, `ffn_{gate,up,down}_shexp`, `ffn_gate_shexp_g`).
+5. **Mixed dense + MoE layer schedules**: non-uniform `decoder_sparse_step != 1` or `mlp_only_layers` (deferred until a profile explicitly declares per-layer schedules).
+6. **Non-unit routing scale factors**: `routed_scaling_factor != 1.0` or `expert_weights_scale` outside `{0.0, 1.0}`.
+7. **Capacity-factor token dropping or inference-time routing jitter/noise**.
+8. **Non-SwiGLU expert activations or biased expert projections** (`hidden_act != "silu"`, `mlp_bias = true`).
+9. **Fused `gate_up_exps` stacked tensors** or unsupported GGML quantization types outside the 10 registered RIF 1.1 block encodings + raw `F32`/`F16`/`BF16`.
+10. **Mapped-storage mandatory reliance**: The existing private-snapshot memory-mapping boundary in `weights/src/snapshot.rs` remains unexpanded and outside mandatory MoE qualification pending independent safety sign-off.

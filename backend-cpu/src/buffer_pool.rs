@@ -101,7 +101,6 @@ impl CpuBufferPool {
     }
 
     /// Checkout a `Vec<f32>` of exact length `len` filled with `0.0f32`.
-    #[cfg(test)]
     pub(crate) fn checkout_zeroed(self: &Arc<Self>, len: usize) -> (Vec<f32>, bool) {
         if let Ok(mut guard) = self.inner.lock() {
             if let Some(mut buf) = Self::take_best_fit(&mut guard, len) {
@@ -181,6 +180,11 @@ impl PooledBuffer {
     #[inline]
     pub(crate) fn as_slice(&self) -> &[f32] {
         &self.data
+    }
+
+    #[inline]
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [f32] {
+        &mut self.data
     }
 }
 

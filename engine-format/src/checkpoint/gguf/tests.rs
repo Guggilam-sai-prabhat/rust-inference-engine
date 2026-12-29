@@ -471,6 +471,8 @@ fn wide_projection_rows_stream_in_slices() {
             snapshot: &snapshot,
             tensor: &tensor,
             transform: Transform::Qk { head_dim: 8 },
+            base_offset: tensor.offset,
+            total_len: tensor.len,
             row_bytes: row_bytes as u64,
             verify,
             emitted: 0,

@@ -1,7 +1,10 @@
 //! Reusable execution plan mapping logical model stages and roles to validated
-//! canonical RIF tensor owners without assuming any physical section or tensor order.
+//! canonical RIF tensor owners without assuming any physical section or tensor
+//! order, supporting both dense decoders and selective sparse MoE expert loading.
 
-use crate::config::{DecoderConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING};
+use crate::config::{
+    DecoderConfig, FeedForwardConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING,
+};
 use crate::residency::policy::{
     ResidencyBudgetRequirements, VocabStreamingMode, WeightResidencyConfig, WeightResidencyPolicy,
 };
@@ -14,6 +17,29 @@ use std::collections::{BTreeMap, BTreeSet};
 /// `NC = 64`, and 64-row cache-line partitioning for bit-exact output).
 pub const VOCAB_TILE_ROW_ALIGN: usize = 64;
 
+/// High-level functional role category for a unique canonical weight owner
+/// (used for separate shared/router/expert memory accounting and caching policies).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OwnerRoleCategory {
+    SharedNorm,
+    SharedAttention,
+    SharedEmbedding,
+    SharedOutput,
+    DenseFfn,
+    MoeRouter,
+    MoeExpert,
+}
+
+impl OwnerRoleCategory {
+    pub const fn is_expert(self) -> bool {
+        matches!(self, Self::MoeExpert)
+    }
+
+    pub const fn is_router(self) -> bool {
+        matches!(self, Self::MoeRouter)
+    }
+}
+
 /// Canonical storage metadata for one unique owner tensor in a validated RIF index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnerSpec {
@@ -24,6 +50,7 @@ pub struct OwnerSpec {
     pub payload_offset: u64,
     pub byte_len: u64,
     pub is_norm: bool,
+    pub role_category: OwnerRoleCategory,
 }
 
 impl OwnerSpec {
@@ -51,6 +78,44 @@ impl OwnerSpec {
     }
 }
 
+/// Resolved canonical owner IDs for one independently addressable MoE expert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpertRoleOwners {
+    pub expert_index: usize,
+    pub gate: u32,
+    pub up: u32,
+    pub down: u32,
+    /// Deduplicated canonical owner IDs `[gate, up, down]` sorted by physical offset.
+    pub unique_owners: Vec<u32>,
+    /// Exact unique byte footprint of this expert's weights.
+    pub unique_bytes: u64,
+    /// Exact byte footprint of grouped `[gate, up]` projections for this expert.
+    pub gate_up_group_bytes: u64,
+    /// Largest single weight matrix inside this expert.
+    pub largest_single_bytes: u64,
+}
+
+/// Feed-forward role owners for one transformer layer (dense SwiGLU or sparse MoE).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayerFfnOwners {
+    Dense {
+        ffn_gate: u32,
+        ffn_up: u32,
+        ffn_down: u32,
+        gate_up_group_bytes: u64,
+    },
+    Moe {
+        router: u32,
+        experts: Vec<ExpertRoleOwners>,
+        experts_per_token: usize,
+        /// Shared attention + norm + router owners (acquired before routing selects experts).
+        shared_and_router_owners: Vec<u32>,
+        shared_and_router_bytes: u64,
+        largest_single_expert_bytes: u64,
+        largest_topk_experts_bytes: u64,
+    },
+}
+
 /// Resolved canonical owner IDs for every logical role in one transformer layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerRoleOwners {
@@ -63,22 +128,48 @@ pub struct LayerRoleOwners {
     pub attn_q_norm: Option<u32>,
     pub attn_k_norm: Option<u32>,
     pub ffn_norm: u32,
-    pub ffn_gate: u32,
-    pub ffn_up: u32,
-    pub ffn_down: u32,
-    /// Deduplicated canonical owner IDs for this layer sorted by physical offset.
+    pub ffn: LayerFfnOwners,
+    /// Deduplicated canonical owner IDs for this layer sorted by physical offset
+    /// (for dense layers: complete layer; for MoE layers: shared + router + all experts).
     pub unique_owners: Vec<u32>,
-    /// Exact unique byte footprint of this complete transformer layer.
+    /// Exact unique byte footprint of all weights belonging to this layer.
     pub unique_bytes: u64,
     /// Exact unique byte footprint of the grouped Q/K/V projection weights.
     pub qkv_group_bytes: u64,
-    /// Exact unique byte footprint of the grouped Gate/Up projection weights.
+    /// Exact unique byte footprint of the grouped Gate/Up projection weights
+    /// (for MoE layers: largest single expert's Gate/Up group).
     pub gate_up_group_bytes: u64,
     /// Largest single weight tensor within this layer.
     pub largest_single_bytes: u64,
 }
 
-/// Ordered logical execution stage in a dense causal decoder forward pass.
+impl LayerRoleOwners {
+    /// Owners acquired when entering this layer in streaming/hybrid mode:
+    /// full layer for dense decoders, or shared attention + router ONLY for MoE layers.
+    pub fn stage_entry_owners(&self) -> &[u32] {
+        match &self.ffn {
+            LayerFfnOwners::Dense { .. } => &self.unique_owners,
+            LayerFfnOwners::Moe {
+                shared_and_router_owners,
+                ..
+            } => shared_and_router_owners,
+        }
+    }
+
+    /// Active working-set bytes required for one full-stage entry of this layer.
+    pub fn active_stage_bytes(&self) -> u64 {
+        match &self.ffn {
+            LayerFfnOwners::Dense { .. } => self.unique_bytes,
+            LayerFfnOwners::Moe {
+                shared_and_router_bytes,
+                largest_single_expert_bytes,
+                ..
+            } => (*shared_and_router_bytes).max(*largest_single_expert_bytes),
+        }
+    }
+}
+
+/// Ordered logical execution stage in a causal decoder forward pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExecutionStage {
     Embedding,
@@ -88,8 +179,8 @@ pub enum ExecutionStage {
 }
 
 /// Validated execution plan resolving all logical model roles to unique canonical
-/// RIF tensor owners, supporting both full-layer and per-owner/group acquisition
-/// (preparing for selective expert loading in future MoE milestones).
+/// RIF tensor owners, supporting both dense full-layer streaming and selective
+/// per-expert MoE loading.
 #[derive(Debug, Clone)]
 pub struct ExecutionPlan {
     pub owners: BTreeMap<u32, OwnerSpec>,
@@ -97,8 +188,34 @@ pub struct ExecutionPlan {
     pub output_weight: u32,
     pub output_norm: u32,
     pub layers: Vec<LayerRoleOwners>,
+    pub is_moe: bool,
     pub total_unique_weight_bytes: u64,
     pub total_logical_weight_bytes: u64,
+    pub shared_model_weight_bytes: u64,
+    pub router_weight_bytes: u64,
+    pub total_expert_weight_bytes: u64,
+}
+
+fn classify_owner_role(name: &str) -> OwnerRoleCategory {
+    if name == TOKEN_EMBEDDING {
+        OwnerRoleCategory::SharedEmbedding
+    } else if name == OUTPUT_WEIGHT {
+        OwnerRoleCategory::SharedOutput
+    } else if name == OUTPUT_NORM
+        || name.ends_with("_norm.weight")
+        || name.ends_with(".query_norm.weight")
+        || name.ends_with(".key_norm.weight")
+    {
+        OwnerRoleCategory::SharedNorm
+    } else if name.ends_with(".moe.router.weight") {
+        OwnerRoleCategory::MoeRouter
+    } else if name.contains(".moe.experts.") {
+        OwnerRoleCategory::MoeExpert
+    } else if name.contains(".ffn.") {
+        OwnerRoleCategory::DenseFfn
+    } else {
+        OwnerRoleCategory::SharedAttention
+    }
 }
 
 impl ExecutionPlan {
@@ -108,6 +225,9 @@ impl ExecutionPlan {
         let mut owners = BTreeMap::new();
         let mut total_unique_weight_bytes = 0u64;
         let mut total_logical_weight_bytes = 0u64;
+        let mut shared_model_weight_bytes = 0u64;
+        let mut router_weight_bytes = 0u64;
+        let mut total_expert_weight_bytes = 0u64;
 
         for tensor in index.tensors() {
             let owner_id = tensor.shared_with.unwrap_or(tensor.id);
@@ -155,16 +275,37 @@ impl ExecutionPlan {
                 TensorEncoding::Raw => WeightEncoding::Dense(owner.dtype),
                 TensorEncoding::Block(block) => WeightEncoding::Block(block),
             };
-            let is_norm = owner.name == OUTPUT_NORM
-                || owner.name.ends_with("_norm.weight")
-                || owner.name.ends_with(".query_norm.weight")
-                || owner.name.ends_with(".key_norm.weight");
+            let role_category = classify_owner_role(&owner.name);
+            let is_norm = role_category == OwnerRoleCategory::SharedNorm;
 
             total_unique_weight_bytes = total_unique_weight_bytes
                 .checked_add(byte_len)
                 .ok_or_else(|| {
                     ModelError::InvalidModel("aggregate unique weight byte count overflow".into())
                 })?;
+            match role_category {
+                OwnerRoleCategory::MoeRouter => {
+                    router_weight_bytes =
+                        router_weight_bytes.checked_add(byte_len).ok_or_else(|| {
+                            ModelError::InvalidModel("router weight byte count overflow".into())
+                        })?;
+                }
+                OwnerRoleCategory::MoeExpert => {
+                    total_expert_weight_bytes = total_expert_weight_bytes
+                        .checked_add(byte_len)
+                        .ok_or_else(|| {
+                            ModelError::InvalidModel("expert weight byte count overflow".into())
+                        })?;
+                }
+                _ => {
+                    shared_model_weight_bytes = shared_model_weight_bytes
+                        .checked_add(byte_len)
+                        .ok_or_else(|| {
+                            ModelError::InvalidModel("shared weight byte count overflow".into())
+                        })?;
+                }
+            }
+
             owners.insert(
                 owner_id,
                 OwnerSpec {
@@ -175,6 +316,7 @@ impl ExecutionPlan {
                     payload_offset: owner.payload.start,
                     byte_len,
                     is_norm,
+                    role_category,
                 },
             );
         }
@@ -226,33 +368,108 @@ impl ExecutionPlan {
                 (None, None)
             };
             let ffn_norm = resolve_role(&format!("layers.{layer}.ffn_norm.weight"))?;
-            let ffn_gate = resolve_role(&format!("layers.{layer}.ffn.gate.weight"))?;
-            let ffn_up = resolve_role(&format!("layers.{layer}.ffn.up.weight"))?;
-            let ffn_down = resolve_role(&format!("layers.{layer}.ffn.down.weight"))?;
 
-            let mut all_ids = vec![
-                attention_norm,
-                attn_q,
-                attn_k,
-                attn_v,
-                attn_o,
-                ffn_norm,
-                ffn_gate,
-                ffn_up,
-                ffn_down,
-            ];
+            let mut shared_ids = vec![attention_norm, attn_q, attn_k, attn_v, attn_o, ffn_norm];
             if let Some(id) = attn_q_norm {
-                all_ids.push(id);
+                shared_ids.push(id);
             }
             if let Some(id) = attn_k_norm {
-                all_ids.push(id);
+                shared_ids.push(id);
             }
-            let unique_set: BTreeSet<u32> = all_ids.iter().copied().collect();
+
+            let (ffn, mut all_ids, gate_up_group_bytes) = match &config.ffn {
+                FeedForwardConfig::Dense { .. } => {
+                    let ffn_gate = resolve_role(&format!("layers.{layer}.ffn.gate.weight"))?;
+                    let ffn_up = resolve_role(&format!("layers.{layer}.ffn.up.weight"))?;
+                    let ffn_down = resolve_role(&format!("layers.{layer}.ffn.down.weight"))?;
+                    let gu_bytes = unique_group_bytes(&[ffn_gate, ffn_up])?;
+                    let mut ids = shared_ids;
+                    ids.extend_from_slice(&[ffn_gate, ffn_up, ffn_down]);
+                    (
+                        LayerFfnOwners::Dense {
+                            ffn_gate,
+                            ffn_up,
+                            ffn_down,
+                            gate_up_group_bytes: gu_bytes,
+                        },
+                        ids,
+                        gu_bytes,
+                    )
+                }
+                FeedForwardConfig::Moe(moe) => {
+                    let router = resolve_role(&format!("layers.{layer}.moe.router.weight"))?;
+                    shared_ids.push(router);
+                    let shared_set: BTreeSet<u32> = shared_ids.iter().copied().collect();
+                    let mut shared_and_router_owners: Vec<u32> = shared_set.into_iter().collect();
+                    shared_and_router_owners.sort_unstable_by_key(|id| owners[id].payload_offset);
+                    let shared_and_router_bytes = unique_group_bytes(&shared_and_router_owners)?;
+
+                    let mut all_ids = shared_and_router_owners.clone();
+                    let mut experts = Vec::with_capacity(moe.expert_count);
+                    let mut expert_sizes = Vec::with_capacity(moe.expert_count);
+                    let mut max_gu = 0u64;
+                    for e in 0..moe.expert_count {
+                        let gate =
+                            resolve_role(&format!("layers.{layer}.moe.experts.{e}.gate.weight"))?;
+                        let up =
+                            resolve_role(&format!("layers.{layer}.moe.experts.{e}.up.weight"))?;
+                        let down =
+                            resolve_role(&format!("layers.{layer}.moe.experts.{e}.down.weight"))?;
+                        let e_set: BTreeSet<u32> = [gate, up, down].into_iter().collect();
+                        let mut e_owners: Vec<u32> = e_set.into_iter().collect();
+                        e_owners.sort_unstable_by_key(|id| owners[id].payload_offset);
+                        let e_bytes = unique_group_bytes(&e_owners)?;
+                        let e_gu_bytes = unique_group_bytes(&[gate, up])?;
+                        let e_largest = e_owners
+                            .iter()
+                            .map(|id| owners[id].byte_len)
+                            .max()
+                            .unwrap_or(0);
+                        max_gu = max_gu.max(e_gu_bytes);
+                        all_ids.extend_from_slice(&e_owners);
+                        expert_sizes.push(e_bytes);
+                        experts.push(ExpertRoleOwners {
+                            expert_index: e,
+                            gate,
+                            up,
+                            down,
+                            unique_owners: e_owners,
+                            unique_bytes: e_bytes,
+                            gate_up_group_bytes: e_gu_bytes,
+                            largest_single_bytes: e_largest,
+                        });
+                    }
+                    expert_sizes.sort_unstable_by(|a, b| b.cmp(a));
+                    let largest_single_expert_bytes = expert_sizes.first().copied().unwrap_or(0);
+                    let largest_topk_experts_bytes: u64 = expert_sizes
+                        .iter()
+                        .take(moe.experts_per_token)
+                        .try_fold(0u64, |acc, &b| acc.checked_add(b))
+                        .ok_or_else(|| {
+                            ModelError::InvalidModel("top-k expert bytes overflow".into())
+                        })?;
+
+                    (
+                        LayerFfnOwners::Moe {
+                            router,
+                            experts,
+                            experts_per_token: moe.experts_per_token,
+                            shared_and_router_owners,
+                            shared_and_router_bytes,
+                            largest_single_expert_bytes,
+                            largest_topk_experts_bytes,
+                        },
+                        all_ids,
+                        max_gu,
+                    )
+                }
+            };
+
+            let unique_set: BTreeSet<u32> = all_ids.drain(..).collect();
             let mut unique_owners: Vec<u32> = unique_set.into_iter().collect();
             unique_owners.sort_unstable_by_key(|id| owners[id].payload_offset);
             let unique_bytes = unique_group_bytes(&unique_owners)?;
             let qkv_group_bytes = unique_group_bytes(&[attn_q, attn_k, attn_v])?;
-            let gate_up_group_bytes = unique_group_bytes(&[ffn_gate, ffn_up])?;
             let largest_single_bytes = unique_owners
                 .iter()
                 .map(|id| owners[id].byte_len)
@@ -269,9 +486,7 @@ impl ExecutionPlan {
                 attn_q_norm,
                 attn_k_norm,
                 ffn_norm,
-                ffn_gate,
-                ffn_up,
-                ffn_down,
+                ffn,
                 unique_owners,
                 unique_bytes,
                 qkv_group_bytes,
@@ -286,8 +501,12 @@ impl ExecutionPlan {
             output_weight,
             output_norm,
             layers,
+            is_moe: config.is_moe(),
             total_unique_weight_bytes,
             total_logical_weight_bytes,
+            shared_model_weight_bytes,
+            router_weight_bytes,
+            total_expert_weight_bytes,
         })
     }
 
@@ -298,14 +517,15 @@ impl ExecutionPlan {
     }
 
     /// Return the unique canonical owner IDs required by `stage` in ascending
-    /// physical payload offset order.
+    /// physical payload offset order. For MoE layers this returns ONLY shared
+    /// attention + norm + router weights (never unselected experts).
     pub fn stage_owners(&self, stage: ExecutionStage) -> Vec<u32> {
         match stage {
             ExecutionStage::Embedding => vec![self.token_embedding],
             ExecutionStage::Layer(idx) => self
                 .layers
                 .get(idx)
-                .map(|l| l.unique_owners.clone())
+                .map(|l| l.stage_entry_owners().to_vec())
                 .unwrap_or_default(),
             ExecutionStage::FinalNorm => vec![self.output_norm],
             ExecutionStage::OutputProjection => vec![self.output_weight],
@@ -350,8 +570,7 @@ impl ExecutionPlan {
 
     /// Select an aligned vocabulary row tile count (`<= vocab_size`, multiple of
     /// `VOCAB_TILE_ROW_ALIGN` when `< vocab_size`) that fits cleanly inside
-    /// `available_bytes` (capped to ~32 MiB by default so streaming tiles stay
-    /// L3/RAM-friendly while preserving full parallel worker utilization).
+    /// `available_bytes`.
     pub fn choose_vocab_tile_rows(
         &self,
         available_bytes: u64,
@@ -384,8 +603,6 @@ impl ExecutionPlan {
             return Ok(clamped);
         }
 
-        // Target up to 32 MiB per tile (e.g., 8,192 rows of Dhir-2B BF16) clamped
-        // to the available budget, aligned down to VOCAB_TILE_ROW_ALIGN (64 rows).
         let target_bytes = available_bytes.min(32 << 20);
         let max_rows_u64 = target_bytes / row_bytes;
         let max_rows = usize::try_from(max_rows_u64)
@@ -431,7 +648,31 @@ impl ExecutionPlan {
         let largest_layer_bytes = self
             .layers
             .iter()
-            .map(|l| l.unique_bytes)
+            .map(|l| l.active_stage_bytes())
+            .max()
+            .unwrap_or(0);
+        let largest_single_expert_bytes = self
+            .layers
+            .iter()
+            .filter_map(|l| match &l.ffn {
+                LayerFfnOwners::Dense { .. } => None,
+                LayerFfnOwners::Moe {
+                    largest_single_expert_bytes,
+                    ..
+                } => Some(*largest_single_expert_bytes),
+            })
+            .max()
+            .unwrap_or(0);
+        let largest_topk_experts_bytes = self
+            .layers
+            .iter()
+            .filter_map(|l| match &l.ffn {
+                LayerFfnOwners::Dense { .. } => None,
+                LayerFfnOwners::Moe {
+                    largest_topk_experts_bytes,
+                    ..
+                } => Some(*largest_topk_experts_bytes),
+            })
             .max()
             .unwrap_or(0);
         let largest_operator_group_bytes = self
@@ -452,8 +693,6 @@ impl ExecutionPlan {
             .unwrap_or(output_norm_bytes);
         let min_vocab_tile_bytes = self.min_vocab_tile_bytes(config.vocab_tile_rows)?;
         let emb_row_bytes = self.owner(self.token_embedding)?.row_bytes()?;
-        // Never reserve more staging I/O buffer headroom than the largest
-        // single layer or tensor in the model.
         let io_buffer_bytes = (config.clamped_io_buffer_bytes() as u64)
             .min(largest_layer_bytes.max(largest_tensor_bytes));
 
@@ -484,11 +723,11 @@ impl ExecutionPlan {
                 .max(output_norm_bytes),
             io_buffer_bytes,
         )?;
-        let two_layers = largest_layer_bytes
+        let two_stages = largest_layer_bytes
             .checked_mul(2)
             .ok_or_else(|| ModelError::InvalidModel("prefetch budget overflow".into()))?;
         let min_feasible_prefetch_depth1_bytes = checked_add(
-            two_layers.max(min_vocab_tile_bytes).max(output_norm_bytes),
+            two_stages.max(min_vocab_tile_bytes).max(output_norm_bytes),
             io_buffer_bytes,
         )?;
 
@@ -520,6 +759,9 @@ impl ExecutionPlan {
         Ok(ResidencyBudgetRequirements {
             total_unique_weight_bytes: self.total_unique_weight_bytes,
             total_logical_weight_bytes: self.total_logical_weight_bytes,
+            shared_model_weight_bytes: self.shared_model_weight_bytes,
+            router_weight_bytes: self.router_weight_bytes,
+            total_expert_weight_bytes: self.total_expert_weight_bytes,
             largest_tensor_bytes,
             largest_tensor_name,
             embedding_bytes,
@@ -527,6 +769,8 @@ impl ExecutionPlan {
             output_norm_bytes,
             all_norm_bytes,
             largest_layer_bytes,
+            largest_single_expert_bytes,
+            largest_topk_experts_bytes,
             largest_operator_group_bytes,
             largest_single_operator_bytes,
             min_vocab_tile_bytes,
@@ -541,11 +785,7 @@ impl ExecutionPlan {
     }
 
     /// Deterministically select the stable permanently pinned subset for
-    /// [`crate::HybridCachePolicy::StablePinned`] given `budget_bytes`,
-    /// preserving headroom for streaming non-pinned layers (plus depth-1
-    /// prefetch overlap when budget permits).
-    ///
-    /// Returns `(pinned_owner_ids, pinned_complete_layer_count, effective_prefetch_depth)`.
+    /// [`crate::HybridCachePolicy::StablePinned`] given `budget_bytes`.
     pub fn select_stable_pinned_subset(
         &self,
         budget_bytes: u64,
@@ -554,30 +794,26 @@ impl ExecutionPlan {
         reqs: &ResidencyBudgetRequirements,
     ) -> (BTreeSet<u32>, usize, usize) {
         if budget_bytes >= self.total_unique_weight_bytes {
-            // Everything fits permanently resident; no streaming or prefetch required.
             let all: BTreeSet<u32> = self.owners.keys().copied().collect();
             return (all, self.layers.len(), 0);
         }
 
-        // Determine streaming reserve for active (and optional depth-1 prefetch)
-        // non-pinned layers so we never thrash or violate the budget.
-        let one_layer_reserve = reqs
+        let one_stage_reserve = reqs
             .largest_layer_bytes
             .max(reqs.min_vocab_tile_bytes)
             .saturating_add(io_buffer_bytes);
-        let two_layer_reserve = reqs
+        let two_stage_reserve = reqs
             .largest_layer_bytes
             .saturating_mul(2)
             .max(reqs.min_vocab_tile_bytes)
             .saturating_add(io_buffer_bytes);
 
         let (streaming_reserve, effective_prefetch) =
-            if requested_prefetch_depth > 0 && budget_bytes >= two_layer_reserve {
-                (two_layer_reserve, 1)
-            } else if budget_bytes >= one_layer_reserve {
-                (one_layer_reserve, 0)
+            if requested_prefetch_depth > 0 && budget_bytes >= two_stage_reserve {
+                (two_stage_reserve, 1)
+            } else if budget_bytes >= one_stage_reserve {
+                (one_stage_reserve, 0)
             } else {
-                // Tight operator-group budget: pin nothing large, reserve active operator.
                 let op_reserve = reqs
                     .largest_single_operator_bytes
                     .max(reqs.min_vocab_tile_bytes)
@@ -588,17 +824,18 @@ impl ExecutionPlan {
         let mut remaining_pin_budget = budget_bytes.saturating_sub(streaming_reserve);
         let mut pinned = BTreeSet::new();
 
-        // Priority 1: All small 1D RMSNorm tensors (negligible RAM, eliminates
-        // >100 tiny per-token reads/seeks).
+        // Priority 1: All small 1D RMSNorm tensors (and MoE routers, which are
+        // tiny and executed unconditionally on every token).
         for spec in self.owners.values() {
-            if spec.is_norm && spec.byte_len <= remaining_pin_budget {
+            if (spec.is_norm || spec.role_category.is_router())
+                && spec.byte_len <= remaining_pin_budget
+            {
                 pinned.insert(spec.owner_id);
                 remaining_pin_budget -= spec.byte_len;
             }
         }
 
-        // Priority 2: Output projection weight (and tied token embedding when tied!),
-        // since the full output head is scanned on every single generated token.
+        // Priority 2: Output projection weight (scanned on every generated token).
         if let Some(out_spec) = self.owners.get(&self.output_weight) {
             if !pinned.contains(&out_spec.owner_id) && out_spec.byte_len <= remaining_pin_budget {
                 pinned.insert(out_spec.owner_id);
@@ -606,39 +843,196 @@ impl ExecutionPlan {
             }
         }
 
-        // Priority 3: Complete transformer layers in deterministic forward order.
+        // Priority 3: Complete transformer layers (dense) or shared attention
+        // stages first (MoE), then experts if budget permits.
         let mut pinned_layers = 0usize;
-        for layer in &self.layers {
-            let add_bytes: u64 = layer
-                .unique_owners
-                .iter()
-                .filter(|id| !pinned.contains(id))
-                .map(|id| self.owners[id].byte_len)
-                .sum();
-            if add_bytes <= remaining_pin_budget {
-                for &id in &layer.unique_owners {
-                    pinned.insert(id);
+        if !self.is_moe {
+            for layer in &self.layers {
+                let add_bytes: u64 = layer
+                    .unique_owners
+                    .iter()
+                    .filter(|id| !pinned.contains(id))
+                    .map(|id| self.owners[id].byte_len)
+                    .sum();
+                if add_bytes <= remaining_pin_budget {
+                    for &id in &layer.unique_owners {
+                        pinned.insert(id);
+                    }
+                    remaining_pin_budget -= add_bytes;
+                    pinned_layers += 1;
+                } else {
+                    break;
                 }
-                remaining_pin_budget -= add_bytes;
-                pinned_layers += 1;
-            } else {
-                break;
+            }
+        } else {
+            for layer in &self.layers {
+                let stage_ids = layer.stage_entry_owners();
+                let add_bytes: u64 = stage_ids
+                    .iter()
+                    .filter(|id| !pinned.contains(id))
+                    .map(|id| self.owners[id].byte_len)
+                    .sum();
+                if add_bytes <= remaining_pin_budget {
+                    for &id in stage_ids {
+                        pinned.insert(id);
+                    }
+                    remaining_pin_budget -= add_bytes;
+                    pinned_layers += 1;
+                } else {
+                    break;
+                }
+            }
+            // Pin untied token embedding if room remains after shared attention.
+            if let Some(emb_spec) = self.owners.get(&self.token_embedding) {
+                if !pinned.contains(&emb_spec.owner_id) && emb_spec.byte_len <= remaining_pin_budget
+                {
+                    pinned.insert(emb_spec.owner_id);
+                    remaining_pin_budget -= emb_spec.byte_len;
+                }
+            }
+            // Pin leading experts deterministically if substantial budget remains.
+            'experts: for layer in &self.layers {
+                if let LayerFfnOwners::Moe { experts, .. } = &layer.ffn {
+                    for exp in experts {
+                        let add_bytes: u64 = exp
+                            .unique_owners
+                            .iter()
+                            .filter(|id| !pinned.contains(id))
+                            .map(|id| self.owners[id].byte_len)
+                            .sum();
+                        if add_bytes <= remaining_pin_budget {
+                            for &id in &exp.unique_owners {
+                                pinned.insert(id);
+                            }
+                            remaining_pin_budget -= add_bytes;
+                        } else {
+                            break 'experts;
+                        }
+                    }
+                }
             }
         }
 
-        // Priority 4: Untied token embedding if room remains after layers.
-        if let Some(emb_spec) = self.owners.get(&self.token_embedding) {
-            if !pinned.contains(&emb_spec.owner_id) && emb_spec.byte_len <= remaining_pin_budget {
-                pinned.insert(emb_spec.owner_id);
+        // Priority 4 (dense): Untied token embedding if room remains after layers.
+        if !self.is_moe {
+            if let Some(emb_spec) = self.owners.get(&self.token_embedding) {
+                if !pinned.contains(&emb_spec.owner_id) && emb_spec.byte_len <= remaining_pin_budget
+                {
+                    pinned.insert(emb_spec.owner_id);
+                }
             }
         }
 
-        // If every owner ended up pinned, no prefetch worker is needed.
         let final_prefetch = if pinned.len() == self.owners.len() {
             0
         } else {
             effective_prefetch
         };
         (pinned, pinned_layers, final_prefetch)
+    }
+
+    /// Deterministically partition `budget_bytes` for [`crate::HybridCachePolicy::ExpertAware`]:
+    /// pins high-reuse shared weights (norms, routers, shared attention layers,
+    /// output head) while explicitly reserving remaining headroom as a dynamic
+    /// evictable LRU cache exclusively for routed expert weights.
+    pub fn select_expert_aware_pinned_subset(
+        &self,
+        budget_bytes: u64,
+        requested_prefetch_depth: usize,
+        io_buffer_bytes: u64,
+        reqs: &ResidencyBudgetRequirements,
+    ) -> (BTreeSet<u32>, usize, usize) {
+        if !self.is_moe {
+            return self.select_stable_pinned_subset(
+                budget_bytes,
+                requested_prefetch_depth,
+                io_buffer_bytes,
+                reqs,
+            );
+        }
+        if budget_bytes >= self.total_unique_weight_bytes {
+            let all: BTreeSet<u32> = self.owners.keys().copied().collect();
+            return (all, self.layers.len(), 0);
+        }
+
+        let one_stage_reserve = reqs
+            .largest_layer_bytes
+            .max(reqs.min_vocab_tile_bytes)
+            .saturating_add(io_buffer_bytes);
+        let two_stage_reserve = reqs
+            .largest_layer_bytes
+            .saturating_mul(2)
+            .max(reqs.min_vocab_tile_bytes)
+            .saturating_add(io_buffer_bytes);
+
+        let (base_reserve, effective_prefetch) =
+            if requested_prefetch_depth > 0 && budget_bytes >= two_stage_reserve {
+                (two_stage_reserve, 1)
+            } else if budget_bytes >= one_stage_reserve {
+                (one_stage_reserve, 0)
+            } else {
+                let op_reserve = reqs
+                    .largest_single_operator_bytes
+                    .max(reqs.min_vocab_tile_bytes)
+                    .saturating_add(io_buffer_bytes);
+                (op_reserve, 0)
+            };
+
+        // Reserve dedicated dynamic expert cache capacity (at least 25% of budget
+        // or 2x top-k experts, bounded by total expert size) so shared pinning
+        // never starves dynamic expert caching.
+        let desired_expert_cache = reqs
+            .largest_topk_experts_bytes
+            .saturating_mul(2)
+            .max(budget_bytes / 4)
+            .min(self.total_expert_weight_bytes);
+        let total_reserve = base_reserve
+            .max(desired_expert_cache.saturating_add(io_buffer_bytes))
+            .min(budget_bytes);
+
+        let mut remaining_shared_pin = budget_bytes.saturating_sub(total_reserve);
+        let mut pinned = BTreeSet::new();
+
+        // Priority 1: All norms and all routers (tiny, always used every token).
+        for spec in self.owners.values() {
+            if (spec.is_norm || spec.role_category.is_router())
+                && spec.byte_len <= remaining_shared_pin
+            {
+                pinned.insert(spec.owner_id);
+                remaining_shared_pin -= spec.byte_len;
+            }
+        }
+
+        // Priority 2: Output head (used on every single generated token).
+        if let Some(out_spec) = self.owners.get(&self.output_weight) {
+            if !pinned.contains(&out_spec.owner_id) && out_spec.byte_len <= remaining_shared_pin {
+                pinned.insert(out_spec.owner_id);
+                remaining_shared_pin -= out_spec.byte_len;
+            }
+        }
+
+        // Priority 3: Shared attention weights across layers (used on every token).
+        let mut pinned_layers = 0usize;
+        for layer in &self.layers {
+            let stage_ids = layer.stage_entry_owners();
+            let add_bytes: u64 = stage_ids
+                .iter()
+                .filter(|id| !pinned.contains(id))
+                .map(|id| self.owners[id].byte_len)
+                .sum();
+            if add_bytes <= remaining_shared_pin {
+                for &id in stage_ids {
+                    pinned.insert(id);
+                }
+                remaining_shared_pin -= add_bytes;
+                pinned_layers += 1;
+            } else {
+                break;
+            }
+        }
+
+        // Notice: we intentionally do NOT pin experts permanently here so the
+        // entire remaining budget operates as a dynamic data-dependent LRU expert cache!
+        (pinned, pinned_layers, effective_prefetch)
     }
 }

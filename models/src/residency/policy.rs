@@ -71,6 +71,12 @@ pub enum HybridCachePolicy {
     /// Conventional bounded LRU eviction over non-pinned streamed weight owners
     /// (retained primarily for empirical comparison against [`Self::StablePinned`]).
     Lru,
+    /// Deterministic MoE-oriented policy pinning high-reuse shared weights
+    /// (norms, routers, output head, and shared attention layers) while
+    /// dedicating remaining budget to an evictable LRU cache for dynamically
+    /// routed experts (non-pinned shared layers release immediately so they do
+    /// not thrash cached experts).
+    ExpertAware,
 }
 
 impl HybridCachePolicy {
@@ -78,6 +84,7 @@ impl HybridCachePolicy {
         match self {
             Self::StablePinned => "pinned",
             Self::Lru => "lru",
+            Self::ExpertAware => "expert-aware",
         }
     }
 
@@ -85,6 +92,7 @@ impl HybridCachePolicy {
         match s.to_ascii_lowercase().as_str() {
             "pinned" | "stable" | "stable-pinned" => Some(Self::StablePinned),
             "lru" => Some(Self::Lru),
+            "expert-aware" | "expert" | "moe" => Some(Self::ExpertAware),
             _ => None,
         }
     }
@@ -286,13 +294,19 @@ impl WeightResidencyConfig {
 pub struct ResidencyBudgetRequirements {
     pub total_unique_weight_bytes: u64,
     pub total_logical_weight_bytes: u64,
+    pub shared_model_weight_bytes: u64,
+    pub router_weight_bytes: u64,
+    pub total_expert_weight_bytes: u64,
     pub largest_tensor_bytes: u64,
     pub largest_tensor_name: String,
     pub embedding_bytes: u64,
     pub output_weight_bytes: u64,
     pub output_norm_bytes: u64,
     pub all_norm_bytes: u64,
+    /// Largest complete layer (dense) or largest shared+router stage (MoE).
     pub largest_layer_bytes: u64,
+    pub largest_single_expert_bytes: u64,
+    pub largest_topk_experts_bytes: u64,
     pub largest_operator_group_bytes: u64,
     pub largest_single_operator_bytes: u64,
     pub min_vocab_tile_bytes: u64,
@@ -327,6 +341,9 @@ pub struct ResidencyStats {
 
     pub total_model_weight_bytes: u64,
     pub total_logical_weight_bytes: u64,
+    pub shared_model_weight_bytes: u64,
+    pub router_weight_bytes: u64,
+    pub total_expert_weight_bytes: u64,
     pub minimum_feasible_budget_bytes: u64,
     pub configured_budget_bytes: u64,
 
@@ -340,6 +357,12 @@ pub struct ResidencyStats {
     pub temporary_io_buffer_bytes: u64,
     pub backend_owned_weight_bytes: u64,
     pub mapped_virtual_bytes: u64,
+
+    pub currently_resident_expert_bytes: u64,
+    pub actively_leased_expert_bytes: u64,
+    pub prefetched_expert_bytes: u64,
+    pub evictable_expert_cache_bytes: u64,
+    pub peak_resident_expert_bytes: u64,
 
     pub peak_explicitly_resident_bytes: u64,
     pub peak_active_lease_bytes: u64,
@@ -357,6 +380,17 @@ pub struct ResidencyStats {
     pub user_space_bytes_read: u64,
     pub io_read_ops: u64,
     pub coalesced_read_runs: u64,
+
+    pub expert_acquisitions: u64,
+    pub expert_cache_hits: u64,
+    pub expert_cache_hit_bytes: u64,
+    pub expert_cache_misses: u64,
+    pub expert_cache_miss_bytes: u64,
+    pub expert_evictions: u64,
+    pub expert_evicted_bytes: u64,
+    pub expert_storage_bytes_read: u64,
+    pub expert_acquisition_ns: u64,
+    pub expert_prefetch_wait_ns: u64,
 
     pub prefetch_requests_scheduled: u64,
     pub prefetch_requests_completed: u64,
@@ -383,6 +417,40 @@ impl ResidencyStats {
             0.0
         } else {
             (self.cache_hits as f64) * 100.0 / (total as f64)
+        }
+    }
+
+    /// Byte-weighted percentage of all acquired weight bytes served from cache.
+    pub fn byte_weighted_cache_hit_rate_pct(&self) -> f64 {
+        let total = self.cache_hit_bytes.saturating_add(self.cache_miss_bytes);
+        if total == 0 {
+            0.0
+        } else {
+            (self.cache_hit_bytes as f64) * 100.0 / (total as f64)
+        }
+    }
+
+    /// Percentage of expert weight acquisitions satisfied from resident cache.
+    pub fn expert_cache_hit_rate_pct(&self) -> f64 {
+        let total = self
+            .expert_cache_hits
+            .saturating_add(self.expert_cache_misses);
+        if total == 0 {
+            0.0
+        } else {
+            (self.expert_cache_hits as f64) * 100.0 / (total as f64)
+        }
+    }
+
+    /// Byte-weighted percentage of expert weight bytes satisfied from resident cache.
+    pub fn expert_byte_hit_rate_pct(&self) -> f64 {
+        let total = self
+            .expert_cache_hit_bytes
+            .saturating_add(self.expert_cache_miss_bytes);
+        if total == 0 {
+            0.0
+        } else {
+            (self.expert_cache_hit_bytes as f64) * 100.0 / (total as f64)
         }
     }
 

@@ -588,11 +588,11 @@ fn dhir_gguf_architecture_and_metadata_rejections() {
         assert!(!out.exists(), "must not publish on failure");
     };
 
-    // Explicit dhirmoe rejection & unknown architecture rejection.
+    // Mislabeled dense dhir as dhirmoe (lacks MoE keys/tensors) & unknown architecture rejection.
     {
         let mut b = base_builder();
         b.set_meta("general.architecture", 8, gguf_str("dhirmoe"));
-        assert_reject(b, "requires expert tensors and routing");
+        assert_reject(b, "Dhir MoE GGUF profile");
     }
     for arch in ["qwen2", "gemma", "unknown"] {
         let mut b = base_builder();

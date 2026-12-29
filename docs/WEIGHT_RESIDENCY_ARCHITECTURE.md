@@ -198,14 +198,18 @@ When `prefetch_depth >= 1`, `LayerStreamingGranularity == FullLayer`, and budget
 
 ---
 
-## 10. Future Compatibility (Out of Scope for Runtime 5D.2.1)
+## 10. Runtime 5D.3 MoE Selective Expert Residency & Future Compatibility
 
-### 10.1 Runtime 5D.3 — Selective MoE Expert Loading (`Dhir-5B-A1.7B`)
+### 10.1 Runtime 5D.3 — Selective MoE Expert Loading & Expert-Aware Caching (**Implemented**)
 
-`Dhir-5B-A1.7B` contains `10.19 GiB` of BF16 weights (`1,263` tensors across 28 layers × 12 experts, activating only 2 experts per token = ~1.7B active parameters). The Runtime 5D.2.1 residency manager is intentionally designed around canonical **owner IDs and arbitrary owner groups** rather than hard-coding dense layers:
-1. A future MoE layer acquires its shared attention + router weights via `acquire_owners(&layer.shared_and_router_owners, backend)`.
-2. After computing router top-k indices `[e1, e2]` dynamically from hidden states (never assumed known beforehand), the runtime maps `(layer, e_i)` to canonical expert owner IDs `[gate_ei, up_ei, down_ei]` and calls `acquire_owners(&selected_expert_owners, backend)`.
-3. Frequently routed experts can be retained via an expert-aware LRU/LFU budget cache while inactive experts are evicted, and `schedule_prefetch` can prefetch the next layer's attention + router weights during expert FFN compute — reusing the exact same `WeightSource`, `BudgetAndStagingCore`, RAII leases, and KV rollback infrastructure.
+As of Runtime Milestone 5D.3, `WeightResidencyManager<B>` directly supports sparse Mixture of Experts models (qualified on `Dhir-5B-A1.7B` in `Q4_K_M`, `Q8_0`, and `BF16` — see [MoE Runtime Architecture](MOE_RUNTIME_ARCHITECTURE.md)):
+
+1. **Stage-split MoE layer acquisition**: `LayerRoleOwners::stage_entry_owners()` acquires only `shared_and_router_owners` (attention norms, Q/K/V/O, Q/K norms, `ffn_norm`, and `moe.router`), dropping the shared lease before acquiring selected experts so tight budgets can reuse non-pinned attention headroom.
+2. **Selected-expert-only acquisition & sequential fallback**: After routing determines `RoutingPlan::active_batches`, only active experts' canonical `[gate, up, down]` owners are acquired in ascending `expert_id` order. Unselected experts incur zero acquisitions and zero storage reads. Under tight budgets (or multi-token prefill activating many experts), experts execute one batch at a time (falling back to `[gate, up]` + `down` or sequential `gate` / `up` / `down` in `OperatorGroup` mode) without ever exceeding the configured weight budget.
+3. **Known-only prefetching**: Overlaps loading of known upcoming work only — the next selected expert (`batch_pos + 1`) while executing the current expert, and the next layer's shared attention + router stage during the final active expert. Unselected experts are never speculatively prefetched.
+4. **Expert-aware hybrid caching (`HybridCachePolicy::ExpertAware`, `--hybrid-cache-policy expert-aware`)**: Deterministically pins unconditionally reused shared weights (norms, routers, output head, and shared attention layers) while explicitly reserving dedicated dynamic LRU headroom for routed experts, immediately releasing non-pinned shared layers so sequential attention streaming never thrashes cached experts.
+5. **Separated memory & cache telemetry**: `ResidencyStats` tracks `shared_model_weight_bytes`, `router_weight_bytes`, `total_expert_weight_bytes`, `currently_resident_expert_bytes`, `actively_leased_expert_bytes`, `prefetched_expert_bytes`, `evictable_expert_cache_bytes`, `peak_resident_expert_bytes`, expert cache hits/misses (count & byte-weighted), expert evictions, expert storage bytes read, expert acquisition latency, and expert prefetch wait time independently from shared weights.
+6. **Mapped-mode safety status**: `PrivateSnapshot::into_readonly_map` in `weights/src/snapshot.rs` was not modified in Runtime 5D.3 (zero new `unsafe` code). While its separate safety sign-off remains pending, `Mapped` mode stays outside mandatory MoE qualification; `Resident`, `Streaming`, and `Hybrid` MoE execution never depend on memory mapping.
 
 ### 10.2 Future GPU / Vulkan Offloading
 

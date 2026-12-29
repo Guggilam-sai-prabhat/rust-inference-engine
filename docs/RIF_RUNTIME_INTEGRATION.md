@@ -4,7 +4,7 @@ The runtime opens a `RifReader` for RIF 1.1 from a file snapshot, bounded stream
 
 ## Preflight
 
-Use `AdmittedModel::admit(reader, &backend)` in the future runtime loader before preparing executable state. The admission code resolves `(architecture, configuration_version)` from normalized model metadata. It recognizes Llama revision 1, Dhir revision 1 and Llama revision 2. Unknown pairs fail at profile resolution. Both raw and packed tensors use the same RIF 1.1 container. Architecture revisions independently describe model semantics, and provenance documents import history. [Rust capability interface](../engine-format/src/runtime.rs)
+Use `AdmittedModel::admit(reader, &backend)` in the future runtime loader before preparing executable state. The admission code resolves `(architecture, configuration_version)` from normalized model metadata. It recognizes Llama revision 1, Llama revision 2, Dhir revision 1, and Dhir MoE revision 1 (`org.rif.dhir_moe`). Unknown pairs fail at profile resolution. Both raw and packed tensors use the same RIF 1.1 container. Architecture revisions independently describe model semantics, and provenance documents import history. [Rust capability interface](../engine-format/src/runtime.rs)
 
 Implement `BackendCapabilities` using the execution settings and compatibility rules of the selected backend.
 
@@ -103,7 +103,21 @@ Runtime Milestone 5D.2.1 decouples weight residency from total model size withou
 4. **Residency policies & scoped RAII leases (`engine-models::residency`, `engine-cli`)**:
    - Supports `Resident` (default, zero-overhead direct handles), `Mapped` (read-only mapped private snapshot), `Streaming` (bounded `FullLayer` or tight-budget `OperatorGroup` streaming with grouped->sequential fallback, coalesced range embedding lookup, 64-row-aligned tiled vocab projection, and depth-1 single-worker asynchronous prefetch), and `Hybrid` (`StablePinned` deterministic subset + streamed remainder, or `Lru`).
    - Enforces checked weight-budget reservations before allocations/reads, prevents eviction of active leases or pinned weights, cancels queued prefetch and atomically rolls back KV cache transactions on I/O or budget failure, and invalidates sessions on fatal storage corruption.
-   - Exposed via `engine generate --weight-residency <resident|mapped|streaming|hybrid> --weight-memory-budget <BYTES> --weight-prefetch-depth <0|1> --hybrid-cache-policy <pinned|lru>`.
+   - Exposed via `engine generate --weight-residency <resident|mapped|streaming|hybrid> --weight-memory-budget <BYTES> --weight-prefetch-depth <0|1> --hybrid-cache-policy <pinned|lru|expert-aware>`.
+
+## Runtime 5D.3 native Mixture of Experts (MoE) & sparse inference
+
+Runtime Milestone 5D.3 adds general-purpose sparse Mixture of Experts execution on top of the unchanged RIF 1.1 container format ([MoE Runtime Architecture](MOE_RUNTIME_ARCHITECTURE.md)):
+
+1. **Architecture profile & canonical expert representation (`engine-format`, `engine-models`)**:
+   - Admits `Profile::DhirMoeV1` (`org.rif.dhir_moe`, configuration revision 1) using reusable `MoeConfig` / `RoutingConfig` descriptors while preserving all dense profiles untouched.
+   - Represents router weights (`layers.L.moe.router.weight`) and per-expert weights (`layers.L.moe.experts.E.{gate,up,down}.weight`) as independently addressable canonical RIF 1.1 owners (supporting both individual Safetensors experts and losslessly sliced rank-3 GGUF stacked expert tensors).
+2. **Hardware-neutral MoE routing & backend primitives (`engine-backend`, `engine-models::moe`)**:
+   - Adds `Backend::zeros`, `Backend::gather_rows`, and `Backend::scatter_add_weighted_rows` with default fallbacks; keeps all routing semantics (stable FP32 softmax, deterministic `(prob DESC, expert_id ASC)` top-k selection, optional renormalization, finite-score enforcement, ascending-`expert_id` active batch grouping) inside `engine-models::moe`.
+   - Executes expert-grouped prefill (`seq_len > 1`), cross-expert grouped or sequential single-token decode (`seq_len == 1`), and deterministic ascending-`expert_id` output aggregation across dense (`F32`/`F16`/`BF16`) and packed block (`Q4_0`..`Q6_K`) expert weights using existing scalar and SIMD kernels.
+3. **Selective expert residency & atomic KV rollback (`engine-models::residency`, `engine-cli`)**:
+   - `ExecutionPlan` splits MoE layer entry into shared attention + norms + router ONLY, acquiring only active routed experts after routing completes and never loading unselected experts.
+   - Adds `HybridCachePolicy::ExpertAware` (pinning shared norms/routers/attention/output while reserving dynamic LRU cache exclusively for routed experts), known next-expert & next-layer shared prefetch, separated shared/router/expert memory & cache telemetry, and atomic KV cache rollback on any MoE acquisition or execution failure after attention.
 
 ## Dense and encoded access
 

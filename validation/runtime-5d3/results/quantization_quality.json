@@ -1,0 +1,2727 @@
+{
+  "tokens_compared": 16,
+  "bf16_teacher_forced": {
+    "mean_nll": 16.39430631430371,
+    "perplexity": 13181255.155115213
+  },
+  "bf16_greedy_4": [
+    8517,
+    7941,
+    8370,
+    6763
+  ],
+  "variants": {
+    "Q8_0": {
+      "logits_vs_bf16": {
+        "shape": [
+          16,
+          131072
+        ],
+        "max_abs": 9.31808090209961,
+        "mean_abs": 0.5839631250757744,
+        "rmse": 0.866033281241125,
+        "max_rel_floor_1e_3": 5022.497236728668,
+        "cosine": 0.9945440228144482,
+        "nan": 0,
+        "inf": 0,
+        "top1_matches": 8,
+        "top5_set_matches": 4,
+        "positions": 16,
+        "per_prefix": {
+          "1": {
+            "expected_top5": [
+              1275,
+              1376,
+              2147,
+              1395,
+              1082
+            ],
+            "actual_top5": [
+              1275,
+              1376,
+              2147,
+              1395,
+              1082
+            ],
+            "top1_match": true,
+            "top1_margin": 0.3950309753417969
+          },
+          "4": {
+            "expected_top5": [
+              101679,
+              98040,
+              3873,
+              1680,
+              16811
+            ],
+            "actual_top5": [
+              101679,
+              98040,
+              3873,
+              1680,
+              16811
+            ],
+            "top1_match": true,
+            "top1_margin": 0.7329568862915039
+          },
+          "16": {
+            "expected_top5": [
+              8517,
+              16866,
+              20679,
+              35296,
+              44263
+            ],
+            "actual_top5": [
+              8517,
+              16866,
+              20679,
+              35296,
+              44263
+            ],
+            "top1_match": true,
+            "top1_margin": 0.8490505218505859
+          }
+        }
+      },
+      "routing_vs_bf16": {
+        "layers_compared": 28,
+        "total_token_layer_decisions": 448,
+        "exact_order_matches": 421,
+        "exact_set_matches": 431,
+        "selected_expert_agreement_pct": 93.9732,
+        "max_router_logit_abs_err": 1.8708491325378418,
+        "max_routing_prob_abs_err": 0.14069145917892456,
+        "max_selected_weight_abs_err": 0.043023765087127686,
+        "min_topk_margin_overall": 2.0977109670639038e-05,
+        "divergence_count": 27,
+        "first_divergences": [
+          {
+            "layer": 0,
+            "token": 7,
+            "ref_experts": [
+              2,
+              3
+            ],
+            "native_experts": [
+              2,
+              8
+            ],
+            "ref_weights": [
+              0.8555282950401306,
+              0.1444716900587082
+            ],
+            "native_weights": [
+              0.8552234768867493,
+              0.14477653801441193
+            ],
+            "ref_topk_margin": 7.934123277664185e-05,
+            "layer_max_router_logit_err": 0.007405400276184082
+          },
+          {
+            "layer": 7,
+            "token": 1,
+            "ref_experts": [
+              9,
+              4
+            ],
+            "native_experts": [
+              9,
+              11
+            ],
+            "ref_weights": [
+              0.5712026953697205,
+              0.42879733443260193
+            ],
+            "native_weights": [
+              0.5753851532936096,
+              0.42461487650871277
+            ],
+            "ref_topk_margin": 0.00280037522315979,
+            "layer_max_router_logit_err": 0.07431459426879883
+          },
+          {
+            "layer": 8,
+            "token": 12,
+            "ref_experts": [
+              3,
+              1
+            ],
+            "native_experts": [
+              3,
+              8
+            ],
+            "ref_weights": [
+              0.5246688723564148,
+              0.4753310978412628
+            ],
+            "native_weights": [
+              0.5269070267677307,
+              0.4730930030345917
+            ],
+            "ref_topk_margin": 0.0011004358530044556,
+            "layer_max_router_logit_err": 0.4389890432357788
+          },
+          {
+            "layer": 9,
+            "token": 1,
+            "ref_experts": [
+              11,
+              10
+            ],
+            "native_experts": [
+              11,
+              7
+            ],
+            "ref_weights": [
+              0.6755563616752625,
+              0.32444360852241516
+            ],
+            "native_weights": [
+              0.5861909985542297,
+              0.4138089418411255
+            ],
+            "ref_topk_margin": 0.012535303831100464,
+            "layer_max_router_logit_err": 0.745551347732544
+          },
+          {
+            "layer": 10,
+            "token": 1,
+            "ref_experts": [
+              11,
+              1
+            ],
+            "native_experts": [
+              11,
+              0
+            ],
+            "ref_weights": [
+              0.5388345718383789,
+              0.4611654281616211
+            ],
+            "native_weights": [
+              0.5092344284057617,
+              0.4907655715942383
+            ],
+            "ref_topk_margin": 0.031930774450302124,
+            "layer_max_router_logit_err": 0.8156309127807617
+          },
+          {
+            "layer": 10,
+            "token": 3,
+            "ref_experts": [
+              11,
+              0
+            ],
+            "native_experts": [
+              0,
+              11
+            ],
+            "ref_weights": [
+              0.5010073781013489,
+              0.4989926815032959
+            ],
+            "native_weights": [
+              0.5034471154212952,
+              0.4965529143810272
+            ],
+            "ref_topk_margin": 0.23093371838331223,
+            "layer_max_router_logit_err": 0.8156309127807617
+          },
+          {
+            "layer": 12,
+            "token": 1,
+            "ref_experts": [
+              11,
+              0
+            ],
+            "native_experts": [
+              0,
+              11
+            ],
+            "ref_weights": [
+              0.5370369553565979,
+              0.4629630148410797
+            ],
+            "native_weights": [
+              0.536480724811554,
+              0.4635193347930908
+            ],
+            "ref_topk_margin": 0.24294289201498032,
+            "layer_max_router_logit_err": 0.5607361793518066
+          },
+          {
+            "layer": 12,
+            "token": 4,
+            "ref_experts": [
+              0,
+              9
+            ],
+            "native_experts": [
+              0,
+              10
+            ],
+            "ref_weights": [
+              0.7446907162666321,
+              0.25530922412872314
+            ],
+            "native_weights": [
+              0.7564358711242676,
+              0.243564173579216
+            ],
+            "ref_topk_margin": 0.02196907252073288,
+            "layer_max_router_logit_err": 0.5607361793518066
+          },
+          {
+            "layer": 14,
+            "token": 8,
+            "ref_experts": [
+              6,
+              4
+            ],
+            "native_experts": [
+              4,
+              6
+            ],
+            "ref_weights": [
+              0.509955883026123,
+              0.49004414677619934
+            ],
+            "native_weights": [
+              0.5185635089874268,
+              0.48143646121025085
+            ],
+            "ref_topk_margin": 0.05746720731258392,
+            "layer_max_router_logit_err": 0.7317361831665039
+          },
+          {
+            "layer": 15,
+            "token": 0,
+            "ref_experts": [
+              7,
+              9
+            ],
+            "native_experts": [
+              7,
+              0
+            ],
+            "ref_weights": [
+              0.5942303538322449,
+              0.4057696461677551
+            ],
+            "native_weights": [
+              0.5946247577667236,
+              0.40537527203559875
+            ],
+            "ref_topk_margin": 0.00011388957500457764,
+            "layer_max_router_logit_err": 1.086316466331482
+          }
+        ],
+        "per_layer": [
+          {
+            "layer": 0,
+            "router_logit_max_abs": 0.007405400276184082,
+            "routing_prob_max_abs": 0.0008665621280670166,
+            "selected_weight_max_abs": 0.0009542107582092285,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 7.934123277664185e-05,
+            "ref_expert_token_counts": [
+              5,
+              0,
+              4,
+              5,
+              3,
+              3,
+              2,
+              2,
+              2,
+              1,
+              2,
+              3
+            ],
+            "native_expert_token_counts": [
+              5,
+              0,
+              4,
+              4,
+              3,
+              3,
+              2,
+              2,
+              3,
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "layer": 1,
+            "router_logit_max_abs": 0.07269549369812012,
+            "routing_prob_max_abs": 0.006428539752960205,
+            "selected_weight_max_abs": 0.006011337041854858,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00899466872215271,
+            "ref_expert_token_counts": [
+              0,
+              2,
+              0,
+              16,
+              0,
+              0,
+              0,
+              14,
+              0,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              2,
+              0,
+              16,
+              0,
+              0,
+              0,
+              14,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 2,
+            "router_logit_max_abs": 0.057263851165771484,
+            "routing_prob_max_abs": 0.009607374668121338,
+            "selected_weight_max_abs": 0.0026827454566955566,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.001028798520565033,
+            "ref_expert_token_counts": [
+              1,
+              2,
+              2,
+              2,
+              15,
+              0,
+              1,
+              2,
+              0,
+              1,
+              1,
+              5
+            ],
+            "native_expert_token_counts": [
+              1,
+              2,
+              2,
+              2,
+              15,
+              0,
+              1,
+              2,
+              0,
+              1,
+              1,
+              5
+            ]
+          },
+          {
+            "layer": 3,
+            "router_logit_max_abs": 0.07990336418151855,
+            "routing_prob_max_abs": 0.00691300630569458,
+            "selected_weight_max_abs": 0.005314886569976807,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0003263559192419052,
+            "ref_expert_token_counts": [
+              0,
+              2,
+              0,
+              4,
+              5,
+              0,
+              2,
+              4,
+              1,
+              2,
+              4,
+              8
+            ],
+            "native_expert_token_counts": [
+              0,
+              2,
+              0,
+              4,
+              5,
+              0,
+              2,
+              4,
+              1,
+              2,
+              4,
+              8
+            ]
+          },
+          {
+            "layer": 4,
+            "router_logit_max_abs": 0.04181671142578125,
+            "routing_prob_max_abs": 0.010891437530517578,
+            "selected_weight_max_abs": 0.008628010749816895,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00047356635332107544,
+            "ref_expert_token_counts": [
+              0,
+              1,
+              2,
+              0,
+              0,
+              16,
+              0,
+              12,
+              1,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              1,
+              2,
+              0,
+              0,
+              16,
+              0,
+              12,
+              1,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 5,
+            "router_logit_max_abs": 0.03721103072166443,
+            "routing_prob_max_abs": 0.004017949104309082,
+            "selected_weight_max_abs": 0.003724038600921631,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00011800974607467651,
+            "ref_expert_token_counts": [
+              0,
+              2,
+              15,
+              1,
+              12,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              2,
+              15,
+              1,
+              12,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 6,
+            "router_logit_max_abs": 0.09006524085998535,
+            "routing_prob_max_abs": 0.003968775272369385,
+            "selected_weight_max_abs": 0.001850903034210205,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0002993941307067871,
+            "ref_expert_token_counts": [
+              0,
+              2,
+              1,
+              0,
+              15,
+              0,
+              1,
+              1,
+              0,
+              12,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              2,
+              1,
+              0,
+              15,
+              0,
+              1,
+              1,
+              0,
+              12,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 7,
+            "router_logit_max_abs": 0.07431459426879883,
+            "routing_prob_max_abs": 0.0040070414543151855,
+            "selected_weight_max_abs": 0.002219587564468384,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.002138368785381317,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              2,
+              0,
+              1,
+              1,
+              0,
+              16,
+              1,
+              11
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              1,
+              1,
+              0,
+              16,
+              1,
+              12
+            ]
+          },
+          {
+            "layer": 8,
+            "router_logit_max_abs": 0.4389890432357788,
+            "routing_prob_max_abs": 0.07836282253265381,
+            "selected_weight_max_abs": 0.03435373306274414,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0011004358530044556,
+            "ref_expert_token_counts": [
+              0,
+              14,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              2
+            ],
+            "native_expert_token_counts": [
+              0,
+              13,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              16,
+              0,
+              0,
+              2
+            ]
+          },
+          {
+            "layer": 9,
+            "router_logit_max_abs": 0.745551347732544,
+            "routing_prob_max_abs": 0.05665773153305054,
+            "selected_weight_max_abs": 0.022730141878128052,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.004712000489234924,
+            "ref_expert_token_counts": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              1,
+              1,
+              8,
+              0,
+              0,
+              11,
+              9
+            ],
+            "native_expert_token_counts": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              1,
+              1,
+              9,
+              0,
+              0,
+              10,
+              9
+            ]
+          },
+          {
+            "layer": 10,
+            "router_logit_max_abs": 0.8156309127807617,
+            "routing_prob_max_abs": 0.05658277869224548,
+            "selected_weight_max_abs": 0.018601447343826294,
+            "exact_token_matches": 14,
+            "num_tokens": 16,
+            "min_topk_margin": 0.02508554607629776,
+            "ref_expert_token_counts": [
+              14,
+              2,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              13
+            ],
+            "native_expert_token_counts": [
+              15,
+              1,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              13
+            ]
+          },
+          {
+            "layer": 11,
+            "router_logit_max_abs": 0.7165513038635254,
+            "routing_prob_max_abs": 0.024644851684570312,
+            "selected_weight_max_abs": 0.008761107921600342,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.009971141815185547,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              14,
+              0,
+              0,
+              1,
+              16
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              14,
+              0,
+              0,
+              1,
+              16
+            ]
+          },
+          {
+            "layer": 12,
+            "router_logit_max_abs": 0.5607361793518066,
+            "routing_prob_max_abs": 0.07503598928451538,
+            "selected_weight_max_abs": 0.015332162380218506,
+            "exact_token_matches": 14,
+            "num_tokens": 16,
+            "min_topk_margin": 0.013541638851165771,
+            "ref_expert_token_counts": [
+              13,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              5,
+              0,
+              3,
+              7,
+              2
+            ],
+            "native_expert_token_counts": [
+              13,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              5,
+              0,
+              2,
+              8,
+              2
+            ]
+          },
+          {
+            "layer": 13,
+            "router_logit_max_abs": 1.025350570678711,
+            "routing_prob_max_abs": 0.019935134798288345,
+            "selected_weight_max_abs": 0.015798330307006836,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.009876534342765808,
+            "ref_expert_token_counts": [
+              1,
+              0,
+              0,
+              0,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              16,
+              13
+            ],
+            "native_expert_token_counts": [
+              1,
+              0,
+              0,
+              0,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              16,
+              13
+            ]
+          },
+          {
+            "layer": 14,
+            "router_logit_max_abs": 0.7317361831665039,
+            "routing_prob_max_abs": 0.023854851722717285,
+            "selected_weight_max_abs": 0.026542305946350098,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00021737068891525269,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              1,
+              0,
+              1,
+              0,
+              15,
+              11,
+              0,
+              0,
+              1,
+              3
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              1,
+              0,
+              1,
+              0,
+              15,
+              11,
+              0,
+              0,
+              1,
+              3
+            ]
+          },
+          {
+            "layer": 15,
+            "router_logit_max_abs": 1.086316466331482,
+            "routing_prob_max_abs": 0.03362727165222168,
+            "selected_weight_max_abs": 0.019149810075759888,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00011388957500457764,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              0,
+              16,
+              0,
+              1,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              1,
+              0,
+              0,
+              15,
+              0,
+              0,
+              0,
+              16,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 16,
+            "router_logit_max_abs": 1.159162998199463,
+            "routing_prob_max_abs": 0.03393383324146271,
+            "selected_weight_max_abs": 0.02323317527770996,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00043692439794540405,
+            "ref_expert_token_counts": [
+              1,
+              4,
+              11,
+              0,
+              0,
+              1,
+              0,
+              15,
+              0,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              1,
+              5,
+              10,
+              0,
+              0,
+              1,
+              0,
+              15,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 17,
+            "router_logit_max_abs": 1.8708491325378418,
+            "routing_prob_max_abs": 0.028156816959381104,
+            "selected_weight_max_abs": 0.02351611852645874,
+            "exact_token_matches": 14,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00014173611998558044,
+            "ref_expert_token_counts": [
+              0,
+              1,
+              0,
+              15,
+              0,
+              0,
+              15,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "native_expert_token_counts": [
+              0,
+              1,
+              0,
+              15,
+              0,
+              0,
+              15,
+              0,
+              1,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 18,
+            "router_logit_max_abs": 0.8847379684448242,
+            "routing_prob_max_abs": 0.0280759334564209,
+            "selected_weight_max_abs": 0.019722938537597656,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 2.0977109670639038e-05,
+            "ref_expert_token_counts": [
+              15,
+              0,
+              0,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              15,
+              0
+            ],
+            "native_expert_token_counts": [
+              15,
+              0,
+              0,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              15,
+              0
+            ]
+          },
+          {
+            "layer": 19,
+            "router_logit_max_abs": 1.3136696815490723,
+            "routing_prob_max_abs": 0.028427958488464355,
+            "selected_weight_max_abs": 0.025547385215759277,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0007197856903076172,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              0,
+              1,
+              15,
+              0,
+              1
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              0,
+              1,
+              15,
+              0,
+              1
+            ]
+          },
+          {
+            "layer": 20,
+            "router_logit_max_abs": 0.9119794368743896,
+            "routing_prob_max_abs": 0.03225409984588623,
+            "selected_weight_max_abs": 0.030536115169525146,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0022818520665168762,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              15,
+              1,
+              1,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              15,
+              1,
+              1,
+              0
+            ]
+          },
+          {
+            "layer": 21,
+            "router_logit_max_abs": 0.8350406885147095,
+            "routing_prob_max_abs": 0.11866813898086548,
+            "selected_weight_max_abs": 0.03281599283218384,
+            "exact_token_matches": 13,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0209924578666687,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              9,
+              16,
+              6,
+              1,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              8,
+              16,
+              7,
+              1,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 22,
+            "router_logit_max_abs": 0.6672744750976562,
+            "routing_prob_max_abs": 0.10145863890647888,
+            "selected_weight_max_abs": 0.023364543914794922,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0017664432525634766,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              16,
+              0,
+              15,
+              0,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              16,
+              0,
+              15,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 23,
+            "router_logit_max_abs": 0.7749361991882324,
+            "routing_prob_max_abs": 0.08963420987129211,
+            "selected_weight_max_abs": 0.043023765087127686,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0019834041595458984,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              14,
+              1,
+              0,
+              16
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              14,
+              1,
+              0,
+              16
+            ]
+          },
+          {
+            "layer": 24,
+            "router_logit_max_abs": 0.7175345420837402,
+            "routing_prob_max_abs": 0.062437400221824646,
+            "selected_weight_max_abs": 0.030324339866638184,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.012202940881252289,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              16,
+              1,
+              0,
+              0,
+              5,
+              0,
+              0,
+              0,
+              1,
+              9
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              16,
+              1,
+              0,
+              0,
+              6,
+              0,
+              0,
+              0,
+              1,
+              8
+            ]
+          },
+          {
+            "layer": 25,
+            "router_logit_max_abs": 1.738329529762268,
+            "routing_prob_max_abs": 0.14069145917892456,
+            "selected_weight_max_abs": 0.018786996603012085,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0010062605142593384,
+            "ref_expert_token_counts": [
+              14,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2,
+              15,
+              1
+            ],
+            "native_expert_token_counts": [
+              15,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              15,
+              1
+            ]
+          },
+          {
+            "layer": 26,
+            "router_logit_max_abs": 1.0512104034423828,
+            "routing_prob_max_abs": 0.06512059271335602,
+            "selected_weight_max_abs": 0.040199458599090576,
+            "exact_token_matches": 13,
+            "num_tokens": 16,
+            "min_topk_margin": 0.002952486276626587,
+            "ref_expert_token_counts": [
+              0,
+              3,
+              14,
+              8,
+              0,
+              0,
+              0,
+              0,
+              0,
+              7,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              2,
+              14,
+              7,
+              0,
+              0,
+              0,
+              0,
+              0,
+              8,
+              0,
+              1
+            ]
+          },
+          {
+            "layer": 27,
+            "router_logit_max_abs": 0.3538384437561035,
+            "routing_prob_max_abs": 0.03813718259334564,
+            "selected_weight_max_abs": 0.020924687385559082,
+            "exact_token_matches": 12,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0034328699111938477,
+            "ref_expert_token_counts": [
+              0,
+              1,
+              1,
+              0,
+              0,
+              4,
+              5,
+              1,
+              8,
+              0,
+              0,
+              12
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              4,
+              4,
+              1,
+              8,
+              0,
+              0,
+              15
+            ]
+          }
+        ]
+      },
+      "teacher_forced": {
+        "mean_nll": 16.38960819146506,
+        "perplexity": 13119473.242375894
+      },
+      "greedy_4": [
+        8517,
+        7941,
+        8370,
+        6763
+      ]
+    },
+    "Q4_K_M": {
+      "logits_vs_bf16": {
+        "shape": [
+          16,
+          131072
+        ],
+        "max_abs": 7.140874147415161,
+        "mean_abs": 0.6215991400028766,
+        "rmse": 0.8776728698217928,
+        "max_rel_floor_1e_3": 2735.6580035440047,
+        "cosine": 0.9945295068979597,
+        "nan": 0,
+        "inf": 0,
+        "top1_matches": 12,
+        "top5_set_matches": 5,
+        "positions": 16,
+        "per_prefix": {
+          "1": {
+            "expected_top5": [
+              1275,
+              1376,
+              2147,
+              1395,
+              1082
+            ],
+            "actual_top5": [
+              1275,
+              1376,
+              2147,
+              1395,
+              1082
+            ],
+            "top1_match": true,
+            "top1_margin": 0.3950309753417969
+          },
+          "4": {
+            "expected_top5": [
+              101679,
+              98040,
+              3873,
+              1680,
+              16811
+            ],
+            "actual_top5": [
+              101679,
+              98040,
+              3873,
+              16811,
+              1680
+            ],
+            "top1_match": true,
+            "top1_margin": 0.7329568862915039
+          },
+          "16": {
+            "expected_top5": [
+              8517,
+              16866,
+              20679,
+              35296,
+              44263
+            ],
+            "actual_top5": [
+              8517,
+              16866,
+              20679,
+              35296,
+              28658
+            ],
+            "top1_match": true,
+            "top1_margin": 0.8490505218505859
+          }
+        }
+      },
+      "routing_vs_bf16": {
+        "layers_compared": 28,
+        "total_token_layer_decisions": 448,
+        "exact_order_matches": 423,
+        "exact_set_matches": 434,
+        "selected_expert_agreement_pct": 94.4196,
+        "max_router_logit_abs_err": 1.3889307975769043,
+        "max_routing_prob_abs_err": 0.12073159217834473,
+        "max_selected_weight_abs_err": 0.09305155277252197,
+        "min_topk_margin_overall": 2.0977109670639038e-05,
+        "divergence_count": 25,
+        "first_divergences": [
+          {
+            "layer": 0,
+            "token": 9,
+            "ref_experts": [
+              5,
+              0
+            ],
+            "native_experts": [
+              5,
+              9
+            ],
+            "ref_weights": [
+              0.8816993236541748,
+              0.1183006539940834
+            ],
+            "native_weights": [
+              0.879143238067627,
+              0.12085679173469543
+            ],
+            "ref_topk_margin": 0.00046848878264427185,
+            "layer_max_router_logit_err": 0.07927832007408142
+          },
+          {
+            "layer": 0,
+            "token": 10,
+            "ref_experts": [
+              3,
+              8
+            ],
+            "native_experts": [
+              3,
+              10
+            ],
+            "ref_weights": [
+              0.8378685712814331,
+              0.1621314436197281
+            ],
+            "native_weights": [
+              0.831224262714386,
+              0.16877569258213043
+            ],
+            "ref_topk_margin": 0.00193718820810318,
+            "layer_max_router_logit_err": 0.07927832007408142
+          },
+          {
+            "layer": 1,
+            "token": 7,
+            "ref_experts": [
+              1,
+              3
+            ],
+            "native_experts": [
+              3,
+              7
+            ],
+            "ref_weights": [
+              0.5289946794509888,
+              0.47100532054901123
+            ],
+            "native_weights": [
+              0.5119106769561768,
+              0.488089382648468
+            ],
+            "ref_topk_margin": 0.00899466872215271,
+            "layer_max_router_logit_err": 0.18783694505691528
+          },
+          {
+            "layer": 2,
+            "token": 7,
+            "ref_experts": [
+              11,
+              4
+            ],
+            "native_experts": [
+              11,
+              8
+            ],
+            "ref_weights": [
+              0.7935114502906799,
+              0.20648856461048126
+            ],
+            "native_weights": [
+              0.7940759658813477,
+              0.20592406392097473
+            ],
+            "ref_topk_margin": 0.07421322166919708,
+            "layer_max_router_logit_err": 0.647651806473732
+          },
+          {
+            "layer": 5,
+            "token": 12,
+            "ref_experts": [
+              1,
+              2
+            ],
+            "native_experts": [
+              9,
+              1
+            ],
+            "ref_weights": [
+              0.542786717414856,
+              0.45721328258514404
+            ],
+            "native_weights": [
+              0.5165975689888,
+              0.48340243101119995
+            ],
+            "ref_topk_margin": 0.018598392605781555,
+            "layer_max_router_logit_err": 0.84292072057724
+          },
+          {
+            "layer": 6,
+            "token": 8,
+            "ref_experts": [
+              9,
+              7
+            ],
+            "native_experts": [
+              9,
+              4
+            ],
+            "ref_weights": [
+              0.6060839295387268,
+              0.3939160704612732
+            ],
+            "native_weights": [
+              0.6346238851547241,
+              0.3653761148452759
+            ],
+            "ref_topk_margin": 0.039592742919921875,
+            "layer_max_router_logit_err": 1.2388874888420105
+          },
+          {
+            "layer": 8,
+            "token": 5,
+            "ref_experts": [
+              8,
+              1
+            ],
+            "native_experts": [
+              8,
+              0
+            ],
+            "ref_weights": [
+              0.5606541633605957,
+              0.4393458068370819
+            ],
+            "native_weights": [
+              0.5194683074951172,
+              0.48053163290023804
+            ],
+            "ref_topk_margin": 0.010632634162902832,
+            "layer_max_router_logit_err": 1.1685999631881714
+          },
+          {
+            "layer": 8,
+            "token": 12,
+            "ref_experts": [
+              3,
+              1
+            ],
+            "native_experts": [
+              3,
+              8
+            ],
+            "ref_weights": [
+              0.5246688723564148,
+              0.4753310978412628
+            ],
+            "native_weights": [
+              0.5187621712684631,
+              0.48123782873153687
+            ],
+            "ref_topk_margin": 0.0011004358530044556,
+            "layer_max_router_logit_err": 1.1685999631881714
+          },
+          {
+            "layer": 8,
+            "token": 15,
+            "ref_experts": [
+              8,
+              1
+            ],
+            "native_experts": [
+              1,
+              8
+            ],
+            "ref_weights": [
+              0.5047616958618164,
+              0.495238333940506
+            ],
+            "native_weights": [
+              0.5100682973861694,
+              0.4899316728115082
+            ],
+            "ref_topk_margin": 0.3262538015842438,
+            "layer_max_router_logit_err": 1.1685999631881714
+          },
+          {
+            "layer": 9,
+            "token": 11,
+            "ref_experts": [
+              11,
+              10
+            ],
+            "native_experts": [
+              11,
+              8
+            ],
+            "ref_weights": [
+              0.5838806629180908,
+              0.41611936688423157
+            ],
+            "native_weights": [
+              0.576786994934082,
+              0.42321303486824036
+            ],
+            "ref_topk_margin": 0.006695985794067383,
+            "layer_max_router_logit_err": 0.5457732677459717
+          }
+        ],
+        "per_layer": [
+          {
+            "layer": 0,
+            "router_logit_max_abs": 0.07927832007408142,
+            "routing_prob_max_abs": 0.010159522294998169,
+            "selected_weight_max_abs": 0.011990547180175781,
+            "exact_token_matches": 14,
+            "num_tokens": 16,
+            "min_topk_margin": 7.934123277664185e-05,
+            "ref_expert_token_counts": [
+              5,
+              0,
+              4,
+              5,
+              3,
+              3,
+              2,
+              2,
+              2,
+              1,
+              2,
+              3
+            ],
+            "native_expert_token_counts": [
+              9,
+              1,
+              5,
+              11,
+              4,
+              3,
+              5,
+              5,
+              3,
+              4,
+              9,
+              5
+            ]
+          },
+          {
+            "layer": 1,
+            "router_logit_max_abs": 0.18783694505691528,
+            "routing_prob_max_abs": 0.04386928677558899,
+            "selected_weight_max_abs": 0.006545364856719971,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00899466872215271,
+            "ref_expert_token_counts": [
+              0,
+              2,
+              0,
+              16,
+              0,
+              0,
+              0,
+              14,
+              0,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              1,
+              1,
+              0,
+              32,
+              0,
+              0,
+              0,
+              27,
+              0,
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "layer": 2,
+            "router_logit_max_abs": 0.647651806473732,
+            "routing_prob_max_abs": 0.09735393524169922,
+            "selected_weight_max_abs": 0.03721645474433899,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.001028798520565033,
+            "ref_expert_token_counts": [
+              1,
+              2,
+              2,
+              2,
+              15,
+              0,
+              1,
+              2,
+              0,
+              1,
+              1,
+              5
+            ],
+            "native_expert_token_counts": [
+              3,
+              5,
+              3,
+              6,
+              28,
+              1,
+              2,
+              3,
+              3,
+              2,
+              1,
+              7
+            ]
+          },
+          {
+            "layer": 3,
+            "router_logit_max_abs": 1.0887221097946167,
+            "routing_prob_max_abs": 0.12073159217834473,
+            "selected_weight_max_abs": 0.05199933797121048,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0003263559192419052,
+            "ref_expert_token_counts": [
+              0,
+              2,
+              0,
+              4,
+              5,
+              0,
+              2,
+              4,
+              1,
+              2,
+              4,
+              8
+            ],
+            "native_expert_token_counts": [
+              9,
+              4,
+              4,
+              7,
+              7,
+              0,
+              2,
+              5,
+              1,
+              3,
+              5,
+              17
+            ]
+          },
+          {
+            "layer": 4,
+            "router_logit_max_abs": 0.8171384632587433,
+            "routing_prob_max_abs": 0.07037030160427094,
+            "selected_weight_max_abs": 0.03866124153137207,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00047356635332107544,
+            "ref_expert_token_counts": [
+              0,
+              1,
+              2,
+              0,
+              0,
+              16,
+              0,
+              12,
+              1,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              1,
+              3,
+              0,
+              1,
+              32,
+              0,
+              24,
+              2,
+              1,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 5,
+            "router_logit_max_abs": 0.84292072057724,
+            "routing_prob_max_abs": 0.07327894866466522,
+            "selected_weight_max_abs": 0.048991858959198,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00011800974607467651,
+            "ref_expert_token_counts": [
+              0,
+              2,
+              15,
+              1,
+              12,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              3,
+              29,
+              2,
+              21,
+              1,
+              0,
+              0,
+              3,
+              1,
+              4,
+              0
+            ]
+          },
+          {
+            "layer": 6,
+            "router_logit_max_abs": 1.2388874888420105,
+            "routing_prob_max_abs": 0.06102697551250458,
+            "selected_weight_max_abs": 0.05455636978149414,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0002993941307067871,
+            "ref_expert_token_counts": [
+              0,
+              2,
+              1,
+              0,
+              15,
+              0,
+              1,
+              1,
+              0,
+              12,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              2,
+              2,
+              2,
+              31,
+              0,
+              2,
+              1,
+              0,
+              24,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 7,
+            "router_logit_max_abs": 0.8575060367584229,
+            "routing_prob_max_abs": 0.04858767241239548,
+            "selected_weight_max_abs": 0.05354869365692139,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.002138368785381317,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              2,
+              0,
+              1,
+              1,
+              0,
+              16,
+              1,
+              11
+            ],
+            "native_expert_token_counts": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0,
+              1,
+              1,
+              0,
+              32,
+              1,
+              26
+            ]
+          },
+          {
+            "layer": 8,
+            "router_logit_max_abs": 1.1685999631881714,
+            "routing_prob_max_abs": 0.06762289255857468,
+            "selected_weight_max_abs": 0.08312869071960449,
+            "exact_token_matches": 13,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0011004358530044556,
+            "ref_expert_token_counts": [
+              0,
+              14,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              2
+            ],
+            "native_expert_token_counts": [
+              1,
+              25,
+              0,
+              1,
+              0,
+              0,
+              1,
+              0,
+              31,
+              0,
+              0,
+              5
+            ]
+          },
+          {
+            "layer": 9,
+            "router_logit_max_abs": 0.5457732677459717,
+            "routing_prob_max_abs": 0.07871511578559875,
+            "selected_weight_max_abs": 0.08171802759170532,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.004712000489234924,
+            "ref_expert_token_counts": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              1,
+              1,
+              8,
+              0,
+              0,
+              11,
+              9
+            ],
+            "native_expert_token_counts": [
+              1,
+              0,
+              2,
+              0,
+              0,
+              2,
+              1,
+              18,
+              1,
+              1,
+              22,
+              16
+            ]
+          },
+          {
+            "layer": 10,
+            "router_logit_max_abs": 1.1074094772338867,
+            "routing_prob_max_abs": 0.035595059394836426,
+            "selected_weight_max_abs": 0.04038882255554199,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.02508554607629776,
+            "ref_expert_token_counts": [
+              14,
+              2,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              13
+            ],
+            "native_expert_token_counts": [
+              29,
+              3,
+              0,
+              0,
+              6,
+              0,
+              0,
+              0,
+              1,
+              0,
+              1,
+              24
+            ]
+          },
+          {
+            "layer": 11,
+            "router_logit_max_abs": 0.6559584140777588,
+            "routing_prob_max_abs": 0.029041260480880737,
+            "selected_weight_max_abs": 0.024351298809051514,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.009971141815185547,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              14,
+              0,
+              0,
+              1,
+              16
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              1,
+              0,
+              29,
+              0,
+              0,
+              1,
+              32
+            ]
+          },
+          {
+            "layer": 12,
+            "router_logit_max_abs": 0.44160592555999756,
+            "routing_prob_max_abs": 0.03798019886016846,
+            "selected_weight_max_abs": 0.062166452407836914,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.013541638851165771,
+            "ref_expert_token_counts": [
+              13,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              5,
+              0,
+              3,
+              7,
+              2
+            ],
+            "native_expert_token_counts": [
+              29,
+              1,
+              1,
+              0,
+              0,
+              1,
+              0,
+              15,
+              0,
+              3,
+              10,
+              4
+            ]
+          },
+          {
+            "layer": 13,
+            "router_logit_max_abs": 0.8560428619384766,
+            "routing_prob_max_abs": 0.03636598587036133,
+            "selected_weight_max_abs": 0.02069014310836792,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.009876534342765808,
+            "ref_expert_token_counts": [
+              1,
+              0,
+              0,
+              0,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              16,
+              13
+            ],
+            "native_expert_token_counts": [
+              1,
+              0,
+              0,
+              0,
+              3,
+              1,
+              0,
+              0,
+              0,
+              0,
+              32,
+              27
+            ]
+          },
+          {
+            "layer": 14,
+            "router_logit_max_abs": 0.49764561653137207,
+            "routing_prob_max_abs": 0.04326401650905609,
+            "selected_weight_max_abs": 0.09305155277252197,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00021737068891525269,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              1,
+              0,
+              1,
+              0,
+              15,
+              11,
+              0,
+              0,
+              1,
+              3
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              1,
+              0,
+              1,
+              0,
+              31,
+              23,
+              0,
+              0,
+              1,
+              7
+            ]
+          },
+          {
+            "layer": 15,
+            "router_logit_max_abs": 0.6856387853622437,
+            "routing_prob_max_abs": 0.02863997220993042,
+            "selected_weight_max_abs": 0.018121719360351562,
+            "exact_token_matches": 14,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00011388957500457764,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              0,
+              16,
+              0,
+              1,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              1,
+              0,
+              0,
+              31,
+              0,
+              0,
+              0,
+              32,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 16,
+            "router_logit_max_abs": 0.6610109806060791,
+            "routing_prob_max_abs": 0.04328577220439911,
+            "selected_weight_max_abs": 0.05195954442024231,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00043692439794540405,
+            "ref_expert_token_counts": [
+              1,
+              4,
+              11,
+              0,
+              0,
+              1,
+              0,
+              15,
+              0,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              1,
+              14,
+              17,
+              0,
+              0,
+              1,
+              0,
+              31,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 17,
+            "router_logit_max_abs": 0.5520033836364746,
+            "routing_prob_max_abs": 0.04652723670005798,
+            "selected_weight_max_abs": 0.012198835611343384,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.00014173611998558044,
+            "ref_expert_token_counts": [
+              0,
+              1,
+              0,
+              15,
+              0,
+              0,
+              15,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "native_expert_token_counts": [
+              0,
+              1,
+              0,
+              31,
+              0,
+              0,
+              31,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "layer": 18,
+            "router_logit_max_abs": 1.0962226390838623,
+            "routing_prob_max_abs": 0.02913207933306694,
+            "selected_weight_max_abs": 0.00972449779510498,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 2.0977109670639038e-05,
+            "ref_expert_token_counts": [
+              15,
+              0,
+              0,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              15,
+              0
+            ],
+            "native_expert_token_counts": [
+              31,
+              0,
+              0,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              31,
+              0
+            ]
+          },
+          {
+            "layer": 19,
+            "router_logit_max_abs": 1.3889307975769043,
+            "routing_prob_max_abs": 0.018448173999786377,
+            "selected_weight_max_abs": 0.01573312282562256,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0007197856903076172,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              0,
+              1,
+              15,
+              0,
+              1
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              31,
+              0,
+              0,
+              0,
+              1,
+              31,
+              0,
+              1
+            ]
+          },
+          {
+            "layer": 20,
+            "router_logit_max_abs": 0.8940129280090332,
+            "routing_prob_max_abs": 0.01810043305158615,
+            "selected_weight_max_abs": 0.014235526323318481,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0022818520665168762,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              15,
+              0,
+              0,
+              15,
+              1,
+              1,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              31,
+              0,
+              0,
+              31,
+              1,
+              1,
+              0
+            ]
+          },
+          {
+            "layer": 21,
+            "router_logit_max_abs": 0.8310286998748779,
+            "routing_prob_max_abs": 0.09115558862686157,
+            "selected_weight_max_abs": 0.023636817932128906,
+            "exact_token_matches": 14,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0209924578666687,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              9,
+              16,
+              6,
+              1,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              18,
+              32,
+              13,
+              1,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 22,
+            "router_logit_max_abs": 0.905860185623169,
+            "routing_prob_max_abs": 0.0412311851978302,
+            "selected_weight_max_abs": 0.018854528665542603,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0017664432525634766,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              16,
+              0,
+              15,
+              0,
+              0,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              1,
+              0,
+              32,
+              0,
+              31,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "layer": 23,
+            "router_logit_max_abs": 0.9087014198303223,
+            "routing_prob_max_abs": 0.03753218054771423,
+            "selected_weight_max_abs": 0.03845834732055664,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0019834041595458984,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              14,
+              1,
+              0,
+              16
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              29,
+              2,
+              0,
+              32
+            ]
+          },
+          {
+            "layer": 24,
+            "router_logit_max_abs": 0.6464362144470215,
+            "routing_prob_max_abs": 0.03537021577358246,
+            "selected_weight_max_abs": 0.016746878623962402,
+            "exact_token_matches": 16,
+            "num_tokens": 16,
+            "min_topk_margin": 0.012202940881252289,
+            "ref_expert_token_counts": [
+              0,
+              0,
+              16,
+              1,
+              0,
+              0,
+              5,
+              0,
+              0,
+              0,
+              1,
+              9
+            ],
+            "native_expert_token_counts": [
+              0,
+              0,
+              31,
+              1,
+              0,
+              0,
+              10,
+              0,
+              0,
+              1,
+              1,
+              20
+            ]
+          },
+          {
+            "layer": 25,
+            "router_logit_max_abs": 0.4733227491378784,
+            "routing_prob_max_abs": 0.05281934142112732,
+            "selected_weight_max_abs": 0.050282299518585205,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0010062605142593384,
+            "ref_expert_token_counts": [
+              14,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2,
+              15,
+              1
+            ],
+            "native_expert_token_counts": [
+              29,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              3,
+              31,
+              1
+            ]
+          },
+          {
+            "layer": 26,
+            "router_logit_max_abs": 0.5156322121620178,
+            "routing_prob_max_abs": 0.049626708030700684,
+            "selected_weight_max_abs": 0.044955313205718994,
+            "exact_token_matches": 15,
+            "num_tokens": 16,
+            "min_topk_margin": 0.002952486276626587,
+            "ref_expert_token_counts": [
+              0,
+              3,
+              14,
+              8,
+              0,
+              0,
+              0,
+              0,
+              0,
+              7,
+              0,
+              0
+            ],
+            "native_expert_token_counts": [
+              0,
+              3,
+              26,
+              17,
+              0,
+              1,
+              1,
+              0,
+              0,
+              13,
+              0,
+              3
+            ]
+          },
+          {
+            "layer": 27,
+            "router_logit_max_abs": 0.3876441717147827,
+            "routing_prob_max_abs": 0.0594353973865509,
+            "selected_weight_max_abs": 0.010136187076568604,
+            "exact_token_matches": 13,
+            "num_tokens": 16,
+            "min_topk_margin": 0.0034328699111938477,
+            "ref_expert_token_counts": [
+              0,
+              1,
+              1,
+              0,
+              0,
+              4,
+              5,
+              1,
+              8,
+              0,
+              0,
+              12
+            ],
+            "native_expert_token_counts": [
+              0,
+              1,
+              1,
+              0,
+              0,
+              8,
+              11,
+              1,
+              15,
+              0,
+              0,
+              27
+            ]
+          }
+        ]
+      },
+      "teacher_forced": {
+        "mean_nll": 16.110220411226116,
+        "perplexity": 9921556.887252895
+      },
+      "greedy_4": [
+        1632,
+        1884,
+        2568,
+        20595
+      ]
+    }
+  }
+}

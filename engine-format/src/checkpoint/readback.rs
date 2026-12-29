@@ -33,6 +33,9 @@ impl Checkpoint {
         let descriptors = read_section(&mut input, section_end(model)?, table)?;
         let tensors = parse_tensors(&descriptors, weights, limits)?;
         self.check_output_descriptors(&tensors)?;
+        if let super::Source::Gguf(source_weights) = &self.source {
+            source_weights.verify_stacked_coverage(&self.plan)?;
+        }
 
         read_padding(&mut input, weights.offset - section_end(table)?)?;
         let mut section = SectionReader::new(&mut input, weights);

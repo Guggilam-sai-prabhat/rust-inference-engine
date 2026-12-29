@@ -2224,6 +2224,134 @@ impl Backend for CpuBackend {
         }
         Ok(self.wrap_tensor(vec![1, *cols], data))
     }
+
+    fn zeros(&self, shape: Vec<usize>) -> Result<Self::Tensor> {
+        let total = checked_numel(&shape, "zeros")?;
+        let (buf, _fresh) = self.buffer_pool.checkout_zeroed(total);
+        Ok(self.wrap_tensor(shape, buf))
+    }
+
+    fn gather_rows(&self, input: &Self::Tensor, row_indices: &[usize]) -> Result<Self::Tensor> {
+        let [rows, width] = input.shape.as_slice() else {
+            return Err(BackendError::ShapeMismatch {
+                op: "gather_rows",
+                message: format!(
+                    "expected rank-2 tensor [rows, width], got {:?}",
+                    input.shape
+                ),
+            });
+        };
+        let (rows, width) = (*rows, *width);
+        if row_indices.is_empty() {
+            return Err(BackendError::InvalidArgument {
+                op: "gather_rows",
+                message: "row_indices must be non-empty".into(),
+            });
+        }
+        for &idx in row_indices {
+            if idx >= rows {
+                return Err(BackendError::InvalidArgument {
+                    op: "gather_rows",
+                    message: format!("row index {idx} out of bounds for {rows} rows"),
+                });
+            }
+        }
+        // Zero-copy fast path when gathering all rows in identity order (including
+        // every single-token decode step: rows == 1, row_indices == &[0]).
+        if row_indices.len() == rows && row_indices.iter().enumerate().all(|(i, &r)| i == r) {
+            return Ok(input.clone());
+        }
+        let total =
+            row_indices
+                .len()
+                .checked_mul(width)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op: "gather_rows",
+                    message: "gathered tensor element count overflow".into(),
+                })?;
+        let (mut out, _fresh) = self.alloc_overwrite(total);
+        let src = input.as_slice();
+        for (dst_idx, &src_row) in row_indices.iter().enumerate() {
+            let s0 = src_row * width;
+            let d0 = dst_idx * width;
+            out[d0..d0 + width].copy_from_slice(&src[s0..s0 + width]);
+        }
+        Ok(self.wrap_tensor(vec![row_indices.len(), width], out))
+    }
+
+    fn scatter_add_weighted_rows(
+        &self,
+        dst: &mut Self::Tensor,
+        src: &Self::Tensor,
+        row_indices: &[usize],
+        weights: &[f32],
+    ) -> Result<()> {
+        let [dst_rows, width] = dst.shape.as_slice() else {
+            return Err(BackendError::ShapeMismatch {
+                op: "scatter_add_weighted_rows",
+                message: format!(
+                    "expected rank-2 destination [rows, width], got {:?}",
+                    dst.shape
+                ),
+            });
+        };
+        let [src_rows, src_width] = src.shape.as_slice() else {
+            return Err(BackendError::ShapeMismatch {
+                op: "scatter_add_weighted_rows",
+                message: format!("expected rank-2 source [m, width], got {:?}", src.shape),
+            });
+        };
+        let (dst_rows, width, src_rows) = (*dst_rows, *width, *src_rows);
+        if *src_width != width {
+            return Err(BackendError::ShapeMismatch {
+                op: "scatter_add_weighted_rows",
+                message: format!("width mismatch: dst width {width}, src width {src_width}"),
+            });
+        }
+        if row_indices.len() != src_rows || weights.len() != src_rows {
+            return Err(BackendError::InvalidArgument {
+                op: "scatter_add_weighted_rows",
+                message: format!(
+                    "row_indices ({}) and weights ({}) must match src rows ({src_rows})",
+                    row_indices.len(),
+                    weights.len()
+                ),
+            });
+        }
+        for (&idx, &w) in row_indices.iter().zip(weights.iter()) {
+            if idx >= dst_rows {
+                return Err(BackendError::InvalidArgument {
+                    op: "scatter_add_weighted_rows",
+                    message: format!("row index {idx} out of bounds for {dst_rows} rows"),
+                });
+            }
+            if !w.is_finite() {
+                return Err(BackendError::InvalidArgument {
+                    op: "scatter_add_weighted_rows",
+                    message: format!("non-finite routing weight {w}"),
+                });
+            }
+        }
+        let dst_slice = if let Some(pooled) = Arc::get_mut(&mut dst.data) {
+            pooled.as_mut_slice()
+        } else {
+            let (mut copy, _fresh) = self.alloc_overwrite(dst.data.len());
+            copy.copy_from_slice(dst.as_slice());
+            dst.data = self.buffer_pool.wrap(copy);
+            Arc::get_mut(&mut dst.data)
+                .expect("freshly wrapped buffer is uniquely owned")
+                .as_mut_slice()
+        };
+        let src_slice = src.as_slice();
+        for (src_idx, (&dst_row, &weight)) in row_indices.iter().zip(weights.iter()).enumerate() {
+            let s = &src_slice[src_idx * width..(src_idx + 1) * width];
+            let d = &mut dst_slice[dst_row * width..(dst_row + 1) * width];
+            for (dv, &sv) in d.iter_mut().zip(s.iter()) {
+                *dv += weight * sv;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Backend for CpuReferenceBackend {
@@ -2389,6 +2517,25 @@ impl Backend for CpuReferenceBackend {
 
     fn slice_last_row(&self, input: &Self::Tensor) -> Result<Self::Tensor> {
         self.inner.slice_last_row(input)
+    }
+
+    fn zeros(&self, shape: Vec<usize>) -> Result<Self::Tensor> {
+        self.inner.zeros(shape)
+    }
+
+    fn gather_rows(&self, input: &Self::Tensor, row_indices: &[usize]) -> Result<Self::Tensor> {
+        self.inner.gather_rows(input, row_indices)
+    }
+
+    fn scatter_add_weighted_rows(
+        &self,
+        dst: &mut Self::Tensor,
+        src: &Self::Tensor,
+        row_indices: &[usize],
+        weights: &[f32],
+    ) -> Result<()> {
+        self.inner
+            .scatter_add_weighted_rows(dst, src, row_indices, weights)
     }
 }
 

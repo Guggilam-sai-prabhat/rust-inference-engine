@@ -11,7 +11,7 @@ use engine_backend_cpu::{
 };
 use engine_format::{Limits, RifReader};
 use engine_models::{
-    DecoderModel, HybridCachePolicy, VocabStreamingMode, WeightResidencyConfig,
+    DecoderModel, HybridCachePolicy, LayerRoutingTrace, VocabStreamingMode, WeightResidencyConfig,
     WeightResidencyPolicy,
 };
 use serde_json::json;
@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.len() < 2 {
         eprintln!(
-            "usage: run_forward <model.rif> <tok0,tok1,...> [--snapshot-dir DIR] [--dump-logits PATH] [--weight-residency resident|mapped|streaming|hybrid] [--weight-memory-budget N | --max-weight-bytes N] [--weight-prefetch-depth N] [--hybrid-cache-policy pinned|lru] [--vocab-streaming auto|full|tiled] [--range-embedding on|off] [--trace-dir DIR] [--optimized-threads N] [--threads-prefill N] [--threads-decode N] [--kv-layout head-major|token-major] [--attn-algo auto|scalar|simd|tiled] [--attn-tile N] [--grouped-proj on|off] [--dump-cached-logits PATH] [--dump-prefill-logits PATH] [--skip-uncached] [--greedy-steps N] [--verify-kv-invariants] [--dump-report PATH]"
+            "usage: run_forward <model.rif> <tok0,tok1,...> [--snapshot-dir DIR] [--dump-logits PATH] [--dump-routing PATH] [--moe-per-token] [--weight-residency resident|mapped|streaming|hybrid] [--weight-memory-budget N | --max-weight-bytes N] [--weight-prefetch-depth N] [--hybrid-cache-policy pinned|lru|expert-aware] [--vocab-streaming auto|full|tiled] [--range-embedding on|off] [--trace-dir DIR] [--optimized-threads N] [--threads-prefill N] [--threads-decode N] [--kv-layout head-major|token-major] [--attn-algo auto|scalar|simd|tiled] [--attn-tile N] [--grouped-proj on|off] [--dump-cached-logits PATH] [--dump-prefill-logits PATH] [--skip-uncached] [--greedy-steps N] [--verify-kv-invariants] [--dump-report PATH]"
         );
         std::process::exit(2);
     }
@@ -50,6 +50,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut snapshot_dir: Option<PathBuf> = None;
     let mut dump_logits: Option<PathBuf> = None;
+    let mut dump_routing: Option<PathBuf> = None;
+    let mut moe_per_token = false;
     let mut trace_dir: Option<PathBuf> = None;
     let mut dump_cached: Option<PathBuf> = None;
     let mut dump_prefill: Option<PathBuf> = None;
@@ -85,6 +87,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dump_logits = Some(PathBuf::from(
                     args.get(i).ok_or("--dump-logits requires a value")?,
                 ));
+            }
+            "--dump-routing" => {
+                i += 1;
+                dump_routing = Some(PathBuf::from(
+                    args.get(i).ok_or("--dump-routing requires a value")?,
+                ));
+            }
+            "--moe-per-token" => {
+                moe_per_token = true;
             }
             "--dump-cached-logits" => {
                 i += 1;
@@ -293,36 +304,91 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut exec_s = 0.0f64;
     let mut last_logits_vec: Vec<f32> = Vec::new();
+    let mut captured_routing: Vec<LayerRoutingTrace> = Vec::new();
     if !skip_uncached {
         let t_exec = Instant::now();
-        let logits = if let Some(directory) = trace_dir {
-            std::fs::create_dir_all(&directory)?;
+        let logits = if moe_per_token {
+            model.forward_moe_per_token_last_logits(&token_ids)?
+        } else if trace_dir.is_some() || dump_routing.is_some() {
+            if let Some(ref directory) = trace_dir {
+                std::fs::create_dir_all(directory)?;
+            }
             let layers = model.config().layer_count;
-            let mut status: Result<(), Box<dyn std::error::Error>> = Ok(());
-            let values = model.forward_observed_logits(&token_ids, |layer, name, tensor| {
-                if status.is_err()
-                    || layer.is_some_and(|i| ![0, layers / 2, layers - 1].contains(&i))
-                {
-                    return;
-                }
-                let filename = layer.map_or_else(
-                    || format!("{name}.f32"),
-                    |i| format!("layer_{i}.{name}.f32"),
-                );
-                status = (|| {
-                    let vals = model.backend().tensor_to_f32_vec(tensor)?;
-                    Ok(write_f32(directory.join(filename), &vals)?)
-                })();
-            })?;
-            status?;
+            let mut status_tensor: Result<(), Box<dyn std::error::Error>> = Ok(());
+            let mut status_expert: Result<(), Box<dyn std::error::Error>> = Ok(());
+            let values = model.forward_observed_logits_with_routing(
+                &token_ids,
+                |layer, name, tensor| {
+                    let Some(ref directory) = trace_dir else {
+                        return;
+                    };
+                    if status_tensor.is_err()
+                        || layer.is_some_and(|i| ![0, layers / 2, layers - 1].contains(&i))
+                    {
+                        return;
+                    }
+                    let filename = layer.map_or_else(
+                        || format!("{name}.f32"),
+                        |i| format!("layer_{i}.{name}.f32"),
+                    );
+                    status_tensor = (|| {
+                        let vals = model.backend().tensor_to_f32_vec(tensor)?;
+                        Ok(write_f32(directory.join(filename), &vals)?)
+                    })();
+                },
+                |trace| {
+                    if dump_routing.is_some() {
+                        captured_routing.push(trace);
+                    }
+                },
+                |layer, expert_id, name, tensor| {
+                    let Some(ref directory) = trace_dir else {
+                        return;
+                    };
+                    if status_expert.is_err() || ![0, layers / 2, layers - 1].contains(&layer) {
+                        return;
+                    }
+                    let filename = format!("layer_{layer}.expert_{expert_id}.{name}.f32");
+                    status_expert = (|| {
+                        let vals = model.backend().tensor_to_f32_vec(tensor)?;
+                        Ok(write_f32(directory.join(filename), &vals)?)
+                    })();
+                },
+            )?;
+            status_tensor?;
+            status_expert?;
             values
         } else {
             model.forward_logits(&token_ids)?
         };
         exec_s = t_exec.elapsed().as_secs_f64();
-        last_logits_vec = logits[(seq_len - 1) * vocab..seq_len * vocab].to_vec();
+        last_logits_vec = if moe_per_token {
+            logits.clone()
+        } else {
+            logits[(seq_len - 1) * vocab..seq_len * vocab].to_vec()
+        };
         if let Some(path) = dump_logits {
             write_f32(path, &logits)?;
+        }
+        if let Some(path) = dump_routing {
+            let routing_json: Vec<_> = captured_routing
+                .iter()
+                .map(|t| {
+                    json!({
+                        "layer_index": t.layer_index,
+                        "num_tokens": t.num_tokens,
+                        "expert_count": t.expert_count,
+                        "experts_per_token": t.experts_per_token,
+                        "router_logits": t.router_logits,
+                        "routing_probs": t.routing_probs,
+                        "selected_experts": t.selected_experts,
+                        "selected_weights": t.selected_weights,
+                        "weight_sums": t.weight_sums,
+                        "expert_token_counts": t.expert_token_counts,
+                    })
+                })
+                .collect();
+            std::fs::write(path, serde_json::to_string_pretty(&routing_json)? + "\n")?;
         }
     }
 
@@ -685,10 +751,109 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "model_prepare_s".into(),
             json!(rstats.model_prepare_ns as f64 / 1e9),
         );
+        residency_map.insert(
+            "shared_model_weight_bytes".into(),
+            json!(rstats.shared_model_weight_bytes),
+        );
+        residency_map.insert(
+            "router_weight_bytes".into(),
+            json!(rstats.router_weight_bytes),
+        );
+        residency_map.insert(
+            "total_expert_weight_bytes".into(),
+            json!(rstats.total_expert_weight_bytes),
+        );
+        residency_map.insert(
+            "currently_resident_expert_bytes".into(),
+            json!(rstats.currently_resident_expert_bytes),
+        );
+        residency_map.insert(
+            "actively_leased_expert_bytes".into(),
+            json!(rstats.actively_leased_expert_bytes),
+        );
+        residency_map.insert(
+            "prefetched_expert_bytes".into(),
+            json!(rstats.prefetched_expert_bytes),
+        );
+        residency_map.insert(
+            "evictable_expert_cache_bytes".into(),
+            json!(rstats.evictable_expert_cache_bytes),
+        );
+        residency_map.insert(
+            "peak_resident_expert_bytes".into(),
+            json!(rstats.peak_resident_expert_bytes),
+        );
+        residency_map.insert(
+            "expert_acquisitions".into(),
+            json!(rstats.expert_acquisitions),
+        );
+        residency_map.insert("expert_cache_hits".into(), json!(rstats.expert_cache_hits));
+        residency_map.insert(
+            "expert_cache_hit_bytes".into(),
+            json!(rstats.expert_cache_hit_bytes),
+        );
+        residency_map.insert(
+            "expert_cache_misses".into(),
+            json!(rstats.expert_cache_misses),
+        );
+        residency_map.insert(
+            "expert_cache_miss_bytes".into(),
+            json!(rstats.expert_cache_miss_bytes),
+        );
+        residency_map.insert(
+            "expert_cache_hit_rate_pct".into(),
+            json!(rstats.expert_cache_hit_rate_pct()),
+        );
+        residency_map.insert(
+            "expert_byte_hit_rate_pct".into(),
+            json!(rstats.expert_byte_hit_rate_pct()),
+        );
+        residency_map.insert("expert_evictions".into(), json!(rstats.expert_evictions));
+        residency_map.insert(
+            "expert_evicted_bytes".into(),
+            json!(rstats.expert_evicted_bytes),
+        );
+        residency_map.insert(
+            "expert_storage_bytes_read".into(),
+            json!(rstats.expert_storage_bytes_read),
+        );
+        residency_map.insert(
+            "expert_acquisition_ms".into(),
+            json!(rstats.expert_acquisition_ns as f64 / 1e6),
+        );
+        residency_map.insert(
+            "expert_prefetch_wait_ms".into(),
+            json!(rstats.expert_prefetch_wait_ns as f64 / 1e6),
+        );
         let residency_json = serde_json::Value::Object(residency_map);
+        let moe_json = model.moe_stats().map(|m| {
+            json!({
+                "layer_count": m.layer_count,
+                "expert_count": m.expert_count,
+                "experts_per_token": m.experts_per_token,
+                "moe_layer_invocations": m.moe_layer_invocations,
+                "tokens_routed": m.tokens_routed,
+                "total_expert_assignments": m.total_expert_assignments,
+                "expert_ffns_executed": m.expert_ffns_executed,
+                "unused_experts_skipped": m.unused_experts_skipped,
+                "expert_param_bytes_processed": m.expert_param_bytes_processed,
+                "router_projection_ms": m.router_projection_ns as f64 / 1e6,
+                "topk_selection_ms": m.topk_selection_ns as f64 / 1e6,
+                "token_dispatch_ms": m.token_dispatch_ns as f64 / 1e6,
+                "expert_compute_ms": m.expert_compute_ns as f64 / 1e6,
+                "expert_aggregation_ms": m.expert_aggregation_ns as f64 / 1e6,
+                "peak_routing_buffer_bytes": m.peak_routing_buffer_bytes,
+                "peak_gather_scatter_buffer_bytes": m.peak_gather_scatter_buffer_bytes,
+                "peak_expert_accum_buffer_bytes": m.peak_expert_accum_buffer_bytes,
+                "layer_expert_executions": m.layer_expert_executions,
+                "layer_expert_tokens": m.layer_expert_tokens,
+            })
+        });
 
         let report = json!({
             "profile": format!("{:?}", model.profile()),
+            "is_moe": model.config().is_moe(),
+            "moe": moe_json,
             "cpu_mode": krep.execution_mode.as_str(),
             "active_tier": krep.active_tier.as_str(),
             "best_hardware_tier": krep.capabilities.best_hardware_tier.as_str(),

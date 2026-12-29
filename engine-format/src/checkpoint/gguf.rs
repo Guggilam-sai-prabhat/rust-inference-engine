@@ -1,8 +1,9 @@
-//! Snapshot-backed GGUF v3 import for the Llama and dense Dhir producer profiles.
+//! Snapshot-backed GGUF v3 import for the Llama, dense Dhir, and sparse Dhir MoE producer profiles.
 
 mod dhir;
 #[cfg(test)]
 mod dhir_tests;
+mod dhirmoe;
 mod llama;
 mod mapping;
 mod parse;
@@ -32,29 +33,103 @@ pub(super) struct Tensor {
     len: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Transform {
     Identity,
-    Qk { head_dim: u64 },
+    Qk {
+        head_dim: u64,
+    },
+    /// Contiguous slice for one expert along outermost axis 0 of a stacked
+    /// rank-3 `[expert_count, rows, cols]` GGUF expert tensor.
+    ExpertSlice {
+        expert_index: u64,
+        expert_count: u64,
+        slice_bytes: u64,
+    },
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Layout {
     Interleaved { head_dim: u64 },
     SplitHalf,
+    SplitHalfMoe { expert_count: u64 },
 }
 
 impl Layout {
-    fn expected_transform(self, source: &str) -> Transform {
+    /// Independently derive the expected payload transform from the canonical
+    /// RIF role name, GGUF source tensor name, and validated source descriptor
+    /// without trusting the writer's planned transform.
+    fn expected_transform(self, plan: &Plan, tensor: &Tensor) -> Result<Transform> {
         match self {
             Self::Interleaved { head_dim }
-                if source.ends_with(".attn_q.weight") || source.ends_with(".attn_k.weight") =>
+                if plan.source.ends_with(".attn_q.weight")
+                    || plan.source.ends_with(".attn_k.weight") =>
             {
-                Transform::Qk { head_dim }
+                Ok(Transform::Qk { head_dim })
             }
-            _ => Transform::Identity,
+            Self::SplitHalfMoe { expert_count } => {
+                if let Some((layer, expert_index, proj)) = parse_canonical_expert_role(&plan.name) {
+                    let expected_source = format!("blk.{layer}.ffn_{proj}_exps.weight");
+                    if plan.source != expected_source {
+                        return Err(invalid(format!(
+                            "expert role {:?} expected stacked GGUF source {expected_source:?}, got {:?}",
+                            plan.name, plan.source
+                        )));
+                    }
+                    if expert_index >= expert_count {
+                        return Err(invalid(format!(
+                            "expert index {expert_index} out of range for expert_count {expert_count}"
+                        )));
+                    }
+                    if tensor.shape.len() != 3
+                        || tensor.shape[0] != expert_count
+                        || tensor.shape[1..] != plan.shape[..]
+                    {
+                        return Err(invalid(format!(
+                            "stacked expert source {:?} shape {:?} does not match expert_count={expert_count} and slice shape {:?}",
+                            plan.source, tensor.shape, plan.shape
+                        )));
+                    }
+                    let slice_bytes = tensor.encoding.payload_len(tensor.dtype, &plan.shape)?;
+                    if slice_bytes.checked_mul(expert_count) != Some(tensor.len) {
+                        return Err(invalid(format!(
+                            "stacked expert source {:?} length {} does not equal {expert_count} * {slice_bytes}",
+                            plan.source, tensor.len
+                        )));
+                    }
+                    Ok(Transform::ExpertSlice {
+                        expert_index,
+                        expert_count,
+                        slice_bytes,
+                    })
+                } else {
+                    if plan.source.ends_with("_exps.weight") {
+                        return Err(invalid(format!(
+                            "non-expert role {:?} unexpectedly references stacked expert source {:?}",
+                            plan.name, plan.source
+                        )));
+                    }
+                    Ok(Transform::Identity)
+                }
+            }
+            _ => Ok(Transform::Identity),
         }
     }
+}
+
+fn parse_canonical_expert_role(name: &str) -> Option<(u64, u64, &'static str)> {
+    let rest = name.strip_prefix("layers.")?;
+    let (layer_str, rest) = rest.split_once(".moe.experts.")?;
+    let layer = layer_str.parse::<u64>().ok()?;
+    let (expert_str, suffix) = rest.split_once('.')?;
+    let expert = expert_str.parse::<u64>().ok()?;
+    let proj = match suffix {
+        "gate.weight" => "gate",
+        "up.weight" => "up",
+        "down.weight" => "down",
+        _ => return None,
+    };
+    Some((layer, expert, proj))
 }
 
 pub(super) struct Weights {
@@ -105,6 +180,7 @@ pub(super) fn load(path: &Path, options: &Options) -> Result<Checkpoint> {
     let adapter = match parsed.architecture() {
         "llama" => llama::plan(&parsed, options)?,
         "dhir" => dhir::plan(&parsed, options)?,
+        "dhirmoe" => dhirmoe::plan(&parsed, options)?,
         _ => unreachable!("parser admits only supported GGUF architectures"),
     };
     let metadata = mapping::provenance(&parsed, &adapter, options);
@@ -186,22 +262,44 @@ impl Weights {
             .get(&plan.source)
             .ok_or_else(|| invalid(format!("missing GGUF source tensor {:?}", plan.source)))?;
         let transform = if verify {
-            // Derive the expected operation from the source role instead of
-            // accepting the writer's transform as evidence of correctness.
-            self.layout.expected_transform(&plan.source)
+            // Derive the expected operation independently from the canonical
+            // role and source descriptor instead of accepting the writer's plan.
+            self.layout.expected_transform(plan, tensor)?
         } else {
             plan.transform
         };
-        let row_bytes = match transform {
-            Transform::Identity => 0,
-            Transform::Qk { .. } => tensor
-                .encoding
-                .payload_len(tensor.dtype, &tensor.shape[1..])?,
+        let (base_offset, total_len, row_bytes) = match transform {
+            Transform::Identity => (0, tensor.len, 0),
+            Transform::Qk { .. } => {
+                let row_bytes = tensor
+                    .encoding
+                    .payload_len(tensor.dtype, &tensor.shape[1..])?;
+                (0, tensor.len, row_bytes)
+            }
+            Transform::ExpertSlice {
+                expert_index,
+                expert_count,
+                slice_bytes,
+            } => {
+                if expert_index >= expert_count {
+                    return Err(invalid("expert slice index out of bounds"));
+                }
+                let start = expert_index
+                    .checked_mul(slice_bytes)
+                    .ok_or(Error::Overflow)?;
+                let end = start.checked_add(slice_bytes).ok_or(Error::Overflow)?;
+                if end > tensor.len {
+                    return Err(invalid("expert slice exceeds stacked GGUF tensor length"));
+                }
+                (start, slice_bytes, 0)
+            }
         };
         Ok(Payload {
             snapshot: &self.snapshot,
             tensor,
             transform,
+            base_offset,
+            total_len,
             row_bytes,
             verify,
             emitted: 0,
@@ -209,12 +307,80 @@ impl Weights {
             window_start: 0,
         })
     }
+
+    /// Independently verify that all stacked expert source tensors are covered
+    /// completely, contiguously, and without overlap by the planned expert slices.
+    pub fn verify_stacked_coverage(&self, plans: &[Plan]) -> Result<()> {
+        let Layout::SplitHalfMoe { expert_count } = self.layout else {
+            return Ok(());
+        };
+        let mut coverage: BTreeMap<&str, Vec<(u64, u64)>> = BTreeMap::new();
+        for plan in plans {
+            let tensor = self
+                .tensors
+                .get(&plan.source)
+                .ok_or_else(|| invalid(format!("missing GGUF source tensor {:?}", plan.source)))?;
+            if let Transform::ExpertSlice {
+                expert_index,
+                expert_count: expected_count,
+                slice_bytes,
+            } = self.layout.expected_transform(plan, tensor)?
+            {
+                if expected_count != expert_count {
+                    return Err(invalid("expert slice count mismatch during verification"));
+                }
+                let start = expert_index
+                    .checked_mul(slice_bytes)
+                    .ok_or(Error::Overflow)?;
+                let end = start.checked_add(slice_bytes).ok_or(Error::Overflow)?;
+                coverage
+                    .entry(plan.source.as_str())
+                    .or_default()
+                    .push((start, end));
+            }
+        }
+        for (source_name, tensor) in &self.tensors {
+            if !source_name.ends_with("_exps.weight") {
+                continue;
+            }
+            let Some(ranges) = coverage.get_mut(source_name.as_str()) else {
+                return Err(invalid(format!(
+                    "stacked GGUF expert tensor {source_name:?} has no mapped RIF expert slices"
+                )));
+            };
+            if ranges.len() as u64 != expert_count {
+                return Err(invalid(format!(
+                    "stacked GGUF expert tensor {source_name:?} mapped {} slices, expected {expert_count}",
+                    ranges.len()
+                )));
+            }
+            ranges.sort_unstable();
+            let mut cursor = 0u64;
+            for &(start, end) in ranges.iter() {
+                if start != cursor || end <= start {
+                    return Err(invalid(format!(
+                        "stacked GGUF expert tensor {source_name:?} has overlapping or non-contiguous expert slice [{start}..{end}), expected start {cursor}"
+                    )));
+                }
+                cursor = end;
+            }
+            if cursor != tensor.len {
+                return Err(invalid(format!(
+                    "stacked GGUF expert tensor {source_name:?} covered {cursor} of {} bytes",
+                    tensor.len
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct Payload<'a> {
     snapshot: &'a RefCell<Snapshot>,
     tensor: &'a Tensor,
     transform: Transform,
+    base_offset: u64,
+    total_len: u64,
     row_bytes: u64,
     verify: bool,
     emitted: u64,
@@ -268,12 +434,15 @@ impl Read for Payload<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let want = out
             .len()
-            .min((self.tensor.len - self.emitted).min(usize::MAX as u64) as usize);
+            .min((self.total_len - self.emitted).min(usize::MAX as u64) as usize);
         if want == 0 {
             return Ok(0);
         }
         let Transform::Qk { head_dim } = self.transform else {
-            read_range(self.snapshot, self.tensor, self.emitted, &mut out[..want])?;
+            let relative = self.base_offset.checked_add(self.emitted).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "GGUF slice offset overflow")
+            })?;
+            read_range(self.snapshot, self.tensor, relative, &mut out[..want])?;
             self.emitted += want as u64;
             return Ok(want);
         };

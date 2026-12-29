@@ -1,0 +1,134 @@
+{
+  "Q4_K_M": {
+    "wall_s": 45.7718,
+    "status": "PASS",
+    "reference": {
+      "tokenizers": "0.21.4",
+      "jinja2": "3.1.4"
+    },
+    "prompts": 1130,
+    "chat_cases": 10,
+    "decode_sequences": 131077,
+    "tokenizer_metadata": {
+      "vocab_size": 131072,
+      "merge_rules": 129608,
+      "added_tokens": 1394,
+      "normalizer": null,
+      "pre_tokenizer": {
+        "type": "ByteLevel",
+        "add_prefix_space": false,
+        "trim_offsets": false,
+        "use_regex": false
+      },
+      "byte_fallback": false
+    },
+    "comparisons": {
+      "input_echo": 1130,
+      "ids_with_special": 1130,
+      "ids_without_special": 1130,
+      "decoded_skip_special": 1130,
+      "decoded_with_special": 1130,
+      "streamed_skip_special": 1130,
+      "chat_rendered": 10,
+      "chat_ids": 10,
+      "sequence_decode_with_special": 131077,
+      "sequence_decode_skip_special": 131077,
+      "sequence_stream_skip_special": 131077,
+      "bos_token_id": 1,
+      "pad_token_id": 1,
+      "unk_token_id": 1,
+      "eos_token_ids": 1,
+      "vocab_size": 1
+    },
+    "elapsed_seconds": 1.9771655999938957,
+    "mismatches": []
+  },
+  "Q8_0": {
+    "wall_s": 70.5416,
+    "status": "PASS",
+    "reference": {
+      "tokenizers": "0.21.4",
+      "jinja2": "3.1.4"
+    },
+    "prompts": 1130,
+    "chat_cases": 10,
+    "decode_sequences": 131077,
+    "tokenizer_metadata": {
+      "vocab_size": 131072,
+      "merge_rules": 129608,
+      "added_tokens": 1394,
+      "normalizer": null,
+      "pre_tokenizer": {
+        "type": "ByteLevel",
+        "add_prefix_space": false,
+        "trim_offsets": false,
+        "use_regex": false
+      },
+      "byte_fallback": false
+    },
+    "comparisons": {
+      "input_echo": 1130,
+      "ids_with_special": 1130,
+      "ids_without_special": 1130,
+      "decoded_skip_special": 1130,
+      "decoded_with_special": 1130,
+      "streamed_skip_special": 1130,
+      "chat_rendered": 10,
+      "chat_ids": 10,
+      "sequence_decode_with_special": 131077,
+      "sequence_decode_skip_special": 131077,
+      "sequence_stream_skip_special": 131077,
+      "bos_token_id": 1,
+      "pad_token_id": 1,
+      "unk_token_id": 1,
+      "eos_token_ids": 1,
+      "vocab_size": 1
+    },
+    "elapsed_seconds": 1.5388869000016712,
+    "mismatches": []
+  },
+  "BF16": {
+    "wall_s": 293.6105,
+    "status": "PASS",
+    "reference": {
+      "tokenizers": "0.21.4",
+      "jinja2": "3.1.4"
+    },
+    "prompts": 1130,
+    "chat_cases": 10,
+    "decode_sequences": 131077,
+    "tokenizer_metadata": {
+      "vocab_size": 131072,
+      "merge_rules": 129608,
+      "added_tokens": 1394,
+      "normalizer": null,
+      "pre_tokenizer": {
+        "type": "ByteLevel",
+        "add_prefix_space": false,
+        "trim_offsets": false,
+        "use_regex": false
+      },
+      "byte_fallback": false
+    },
+    "comparisons": {
+      "input_echo": 1130,
+      "ids_with_special": 1130,
+      "ids_without_special": 1130,
+      "decoded_skip_special": 1130,
+      "decoded_with_special": 1130,
+      "streamed_skip_special": 1130,
+      "chat_rendered": 10,
+      "chat_ids": 10,
+      "sequence_decode_with_special": 131077,
+      "sequence_decode_skip_special": 131077,
+      "sequence_stream_skip_special": 131077,
+      "bos_token_id": 1,
+      "pad_token_id": 1,
+      "unk_token_id": 1,
+      "eos_token_ids": 1,
+      "vocab_size": 1
+    },
+    "elapsed_seconds": 1.438165100000333,
+    "mismatches": []
+  }
+}

@@ -1,0 +1,419 @@
+{
+  "status": "PASS",
+  "windows_x64_msvc": {
+    "toolchain": "stable-x86_64-pc-windows-msvc (rustc 1.100.1)",
+    "fmt_check": "PASS",
+    "clippy_all_targets_deny_warnings": "PASS",
+    "tests": {
+      "passed": 177,
+      "failed": 0,
+      "ignored": 0,
+      "doc_tests_note": "cargo test --all-targets runs unit + integration + binary/example test targets",
+      "non_empty_test_binaries": 28,
+      "suites": [
+        {
+          "suite": "unittests src\\lib.rs",
+          "passed": 21,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\cli.rs",
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\checkpoint_conversion.rs",
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\dhir_gguf_conversion.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\moe_conversion.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\rif_dense.rs",
+          "passed": 11,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\rif_v11.rs",
+          "passed": 9,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_cpu_attention.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_cpu_forward.rs",
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_cpu_multithreaded.rs",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_cpu_optimized.rs",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_dhir_quantized.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_generation.rs",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_kvcache.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_moe.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_moe_residency.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_quantized.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_streaming_inference.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\runtime_weight_residency.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\safetensors_reference.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src\\lib.rs",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src\\lib.rs",
+          "passed": 20,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\handoff.rs",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src\\lib.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src\\lib.rs",
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src\\lib.rs",
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src\\lib.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests\\loader.rs",
+          "passed": 13,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    }
+  },
+  "linux_x64_gnu_wsl": {
+    "environment": "Debian WSL (Linux 4.4.0-19041-Microsoft x86_64 GNU/Linux)",
+    "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25) / cargo 1.100.1",
+    "fmt_check": "PASS",
+    "clippy_all_targets_deny_warnings": "PASS",
+    "tests": {
+      "passed": 178,
+      "failed": 0,
+      "ignored": 0,
+      "doc_tests_note": "cargo test --all-targets runs unit + integration + binary/example test targets",
+      "non_empty_test_binaries": 28,
+      "suites": [
+        {
+          "suite": "unittests src/lib.rs",
+          "passed": 21,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/cli.rs",
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/checkpoint_conversion.rs",
+          "passed": 9,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/dhir_gguf_conversion.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/moe_conversion.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/rif_dense.rs",
+          "passed": 11,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/rif_v11.rs",
+          "passed": 9,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_cpu_attention.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_cpu_forward.rs",
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_cpu_multithreaded.rs",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_cpu_optimized.rs",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_dhir_quantized.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_generation.rs",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_kvcache.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_moe.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_moe_residency.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_quantized.rs",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_streaming_inference.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/runtime_weight_residency.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/safetensors_reference.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src/lib.rs",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src/lib.rs",
+          "passed": 20,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/handoff.rs",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src/lib.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src/lib.rs",
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src/lib.rs",
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "unittests src/lib.rs",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "suite": "tests/loader.rs",
+          "passed": 13,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    "note": "Workspace build/lint/test verification only; native Linux performance is not claimed from WSL."
+  },
+  "safety_and_compatibility_checks": {
+    "git_diff_check_exit_code": 0,
+    "git_diff_check_clean": true,
+    "cargo_lock_unchanged": true,
+    "rif_golden_fixtures_unchanged": true,
+    "mapped_snapshot_unsafe_boundary_unchanged": true,
+    "cpu_kernels_unsafe_crate_unchanged": true,
+    "added_unsafe_lines_in_modified_rs": [],
+    "unsafe_mentions_in_new_rs_files": [],
+    "new_unsafe_code_count": 0,
+    "mapped_mode_safety_review_status": "pending separate safety sign-off; excluded from mandatory MoE qualification",
+    "no_external_inference_runtime_deps": true,
+    "no_model_weights_or_credentials_tracked": true
+  },
+  "tracked_and_untracked_summary": [
+    "M backend-cpu/src/buffer_pool.rs",
+    " M backend-cpu/src/lib.rs",
+    " M backend/src/lib.rs",
+    " M cli/src/main.rs",
+    " M conformance/examples/bench_cpu_profile.rs",
+    " M conformance/examples/run_forward.rs",
+    " M conformance/tests/dhir_gguf_conversion.rs",
+    " M docs/CPU_OPTIMIZATION_ARCHITECTURE.md",
+    " M docs/RIF_CONVERSION_COMPATIBILITY.md",
+    " M docs/RIF_RUNTIME_INTEGRATION.md",
+    " M docs/WEIGHT_RESIDENCY_ARCHITECTURE.md",
+    " M engine-format/src/checkpoint/architecture.rs",
+    " M engine-format/src/checkpoint/gguf.rs",
+    " M engine-format/src/checkpoint/gguf/dhir_tests.rs",
+    " M engine-format/src/checkpoint/gguf/mapping.rs",
+    " M engine-format/src/checkpoint/gguf/parse.rs",
+    " M engine-format/src/checkpoint/gguf/tests.rs",
+    " M engine-format/src/checkpoint/mod.rs",
+    " M engine-format/src/checkpoint/readback.rs",
+    " M engine-format/src/runtime.rs",
+    " M models/src/config.rs",
+    " M models/src/decoder.rs",
+    " M models/src/lib.rs",
+    " M models/src/residency/manager.rs",
+    " M models/src/residency/mod.rs",
+    " M models/src/residency/plan.rs",
+    " M models/src/residency/policy.rs",
+    "?? conformance/tests/moe_conversion.rs",
+    "?? conformance/tests/runtime_moe.rs",
+    "?? conformance/tests/runtime_moe_residency.rs",
+    "?? docs/MOE_RUNTIME_ARCHITECTURE.md",
+    "?? engine-format/src/checkpoint/gguf/dhirmoe.rs",
+    "?? models/src/moe.rs",
+    "?? validation/runtime-5d3/"
+  ]
+}

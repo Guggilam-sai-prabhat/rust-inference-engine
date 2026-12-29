@@ -461,4 +461,38 @@ pub trait Backend {
 
     /// Extract the final row `[1, width]` from a rank-2 activation tensor `[rows, width]`.
     fn slice_last_row(&self, input: &Self::Tensor) -> Result<Self::Tensor>;
+
+    /// Allocate a zero-initialized FP32 activation tensor of logical `shape`.
+    fn zeros(&self, _shape: Vec<usize>) -> Result<Self::Tensor> {
+        Err(BackendError::Execution {
+            op: "zeros",
+            message: "zeros is not implemented by this backend".into(),
+        })
+    }
+
+    /// Gather selected rows `row_indices` from a rank-2 tensor `[rows, width]`
+    /// into a contiguous `[row_indices.len(), width]` activation tensor.
+    fn gather_rows(&self, _input: &Self::Tensor, _row_indices: &[usize]) -> Result<Self::Tensor> {
+        Err(BackendError::Execution {
+            op: "gather_rows",
+            message: "gather_rows is not implemented by this backend".into(),
+        })
+    }
+
+    /// Accumulate weighted rows of `src` (`[m, width]`) into `dst` (`[rows, width]`)
+    /// at the specified `row_indices`: `dst[row_indices[i], :] += weights[i] * src[i, :]`.
+    ///
+    /// Callers provide strictly validated, finite `weights` and in-bounds `row_indices`.
+    fn scatter_add_weighted_rows(
+        &self,
+        _dst: &mut Self::Tensor,
+        _src: &Self::Tensor,
+        _row_indices: &[usize],
+        _weights: &[f32],
+    ) -> Result<()> {
+        Err(BackendError::Execution {
+            op: "scatter_add_weighted_rows",
+            message: "scatter_add_weighted_rows is not implemented by this backend".into(),
+        })
+    }
 }

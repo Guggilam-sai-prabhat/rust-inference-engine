@@ -112,6 +112,7 @@ struct StagedOwnerBytes {
     bytes: Vec<u8>,
     byte_len: u64,
     io_ns: u64,
+    is_expert: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +183,12 @@ struct BudgetState {
     backend_owned_weight_bytes: u64,
     transient_active_bytes: u64,
 
+    currently_resident_expert_bytes: u64,
+    actively_leased_expert_bytes: u64,
+    prefetched_expert_bytes: u64,
+    evictable_expert_cache_bytes: u64,
+    peak_resident_expert_bytes: u64,
+
     peak_explicitly_resident_bytes: u64,
     peak_active_lease_bytes: u64,
     peak_in_flight_bytes: u64,
@@ -198,6 +205,17 @@ struct BudgetState {
     user_space_bytes_read: u64,
     io_read_ops: u64,
     coalesced_read_runs: u64,
+
+    expert_acquisitions: u64,
+    expert_cache_hits: u64,
+    expert_cache_hit_bytes: u64,
+    expert_cache_misses: u64,
+    expert_cache_miss_bytes: u64,
+    expert_evictions: u64,
+    expert_evicted_bytes: u64,
+    expert_storage_bytes_read: u64,
+    expert_acquisition_ns: u64,
+    expert_prefetch_wait_ns: u64,
 
     prefetch_requests_scheduled: u64,
     prefetch_requests_completed: u64,
@@ -254,6 +272,10 @@ impl BudgetState {
         self.peak_io_buffer_bytes = self
             .peak_io_buffer_bytes
             .max(self.temporary_io_buffer_bytes);
+        let expert_total = self
+            .currently_resident_expert_bytes
+            .saturating_add(self.prefetched_expert_bytes);
+        self.peak_resident_expert_bytes = self.peak_resident_expert_bytes.max(expert_total);
     }
 
     /// Evict oldest unconsumed staged prefetched buffers until `need` fits or
@@ -282,6 +304,13 @@ impl BudgetState {
             let evict_id = self.staged_order.remove(pos).expect("valid index");
             if let Some(entry) = self.staged.remove(&evict_id) {
                 self.prefetched_bytes = self.prefetched_bytes.saturating_sub(entry.byte_len);
+                if entry.is_expert {
+                    self.prefetched_expert_bytes =
+                        self.prefetched_expert_bytes.saturating_sub(entry.byte_len);
+                    self.expert_evictions = self.expert_evictions.saturating_add(1);
+                    self.expert_evicted_bytes =
+                        self.expert_evicted_bytes.saturating_add(entry.byte_len);
+                }
                 self.prefetch_wasted_bytes =
                     self.prefetch_wasted_bytes.saturating_add(entry.byte_len);
                 self.evictions = self.evictions.saturating_add(1);
@@ -354,6 +383,10 @@ impl BudgetAndStagingCore {
             while let Some(id) = guard.staged_order.pop_front() {
                 if let Some(entry) = guard.staged.remove(&id) {
                     guard.prefetched_bytes = guard.prefetched_bytes.saturating_sub(entry.byte_len);
+                    if entry.is_expert {
+                        guard.prefetched_expert_bytes =
+                            guard.prefetched_expert_bytes.saturating_sub(entry.byte_len);
+                    }
                     guard.prefetch_wasted_bytes =
                         guard.prefetch_wasted_bytes.saturating_add(entry.byte_len);
                     discarded.push(entry.bytes);
@@ -379,6 +412,10 @@ impl BudgetAndStagingCore {
             let drained: Vec<_> = guard.staged.drain().collect();
             for (_, entry) in drained {
                 guard.prefetched_bytes = guard.prefetched_bytes.saturating_sub(entry.byte_len);
+                if entry.is_expert {
+                    guard.prefetched_expert_bytes =
+                        guard.prefetched_expert_bytes.saturating_sub(entry.byte_len);
+                }
                 discarded.push(entry.bytes);
             }
             guard.staged_order.clear();
@@ -574,6 +611,17 @@ fn run_prefetch_worker(core: Arc<BudgetAndStagingCore>) {
                     guard.user_space_bytes_read = guard
                         .user_space_bytes_read
                         .saturating_add(io_stats.source_bytes_read);
+                    let expert_bytes_in_batch: u64 = filtered_owners
+                        .iter()
+                        .filter_map(|id| core.plan.owners.get(id))
+                        .filter(|s| s.role_category.is_expert())
+                        .map(|s| s.byte_len)
+                        .sum();
+                    if expert_bytes_in_batch > 0 {
+                        guard.expert_storage_bytes_read = guard
+                            .expert_storage_bytes_read
+                            .saturating_add(expert_bytes_in_batch);
+                    }
                     guard.io_read_ops = guard.io_read_ops.saturating_add(io_stats.read_ops);
                     guard.coalesced_read_runs = guard
                         .coalesced_read_runs
@@ -603,6 +651,11 @@ fn run_prefetch_worker(core: Arc<BudgetAndStagingCore>) {
                         };
                         for (id, buf) in buffers {
                             let len = buf.len() as u64;
+                            let is_expert = core
+                                .plan
+                                .owners
+                                .get(&id)
+                                .is_some_and(|s| s.role_category.is_expert());
                             if guard.resident_owner_ids.contains(&id) {
                                 // Already loaded concurrently by foreground.
                                 guard.prefetch_wasted_bytes =
@@ -611,16 +664,25 @@ fn run_prefetch_worker(core: Arc<BudgetAndStagingCore>) {
                                 continue;
                             }
                             guard.prefetched_bytes = guard.prefetched_bytes.saturating_add(len);
+                            if is_expert {
+                                guard.prefetched_expert_bytes =
+                                    guard.prefetched_expert_bytes.saturating_add(len);
+                            }
                             if let Some(old) = guard.staged.insert(
                                 id,
                                 StagedOwnerBytes {
                                     bytes: buf,
                                     byte_len: len,
                                     io_ns: per_owner_io,
+                                    is_expert,
                                 },
                             ) {
                                 guard.prefetched_bytes =
                                     guard.prefetched_bytes.saturating_sub(old.byte_len);
+                                if old.is_expert {
+                                    guard.prefetched_expert_bytes =
+                                        guard.prefetched_expert_bytes.saturating_sub(old.byte_len);
+                                }
                                 discard_buffers.push(old.bytes);
                             } else {
                                 guard.staged_order.push_back(id);
@@ -679,6 +741,7 @@ struct ResidentEntry<B: Backend> {
     /// Explicitly owned heap weight bytes (`0` for zero-copy mapped handles).
     owned_bytes: u64,
     is_pinned: bool,
+    is_expert: bool,
     active_leases: usize,
     last_touch_seq: u64,
 }
@@ -868,6 +931,12 @@ impl<B: Backend> WeightResidencyManager<B> {
                         io_buffer_bytes as u64,
                         &reqs,
                     ),
+                    HybridCachePolicy::ExpertAware => plan.select_expert_aware_pinned_subset(
+                        configured_budget,
+                        requested_prefetch_depth,
+                        io_buffer_bytes as u64,
+                        &reqs,
+                    ),
                     HybridCachePolicy::Lru => {
                         let pf = if granularity == LayerStreamingGranularity::FullLayer
                             && requested_prefetch_depth > 0
@@ -961,6 +1030,7 @@ impl<B: Backend> WeightResidencyManager<B> {
             let mut ordered: Vec<u32> = pinned_owners.iter().copied().collect();
             ordered.sort_unstable_by_key(|id| plan.owners[id].payload_offset);
             let mut pinned_bytes = 0u64;
+            let mut pinned_expert_bytes = 0u64;
             let mut read_bytes = 0u64;
             let mut read_ops = 0u64;
 
@@ -985,6 +1055,10 @@ impl<B: Backend> WeightResidencyManager<B> {
                 pinned_bytes = pinned_bytes
                     .checked_add(spec.byte_len)
                     .ok_or_else(|| ModelError::InvalidModel("pinned byte count overflow".into()))?;
+                let is_expert = spec.role_category.is_expert();
+                if is_expert {
+                    pinned_expert_bytes = pinned_expert_bytes.saturating_add(spec.byte_len);
+                }
                 read_bytes = read_bytes.saturating_add(spec.byte_len);
                 read_ops += 1;
                 cache.entries.insert(
@@ -993,6 +1067,7 @@ impl<B: Backend> WeightResidencyManager<B> {
                         weight,
                         owned_bytes: spec.byte_len,
                         is_pinned: true,
+                        is_expert,
                         active_leases: 0,
                         last_touch_seq: 0,
                     },
@@ -1003,6 +1078,8 @@ impl<B: Backend> WeightResidencyManager<B> {
                 guard.pinned_owner_count = pinned_owners.len();
                 guard.pinned_layer_count = pinned_layer_count;
                 guard.backend_owned_weight_bytes = pinned_bytes;
+                guard.currently_resident_expert_bytes = pinned_expert_bytes;
+                guard.expert_storage_bytes_read = pinned_expert_bytes;
                 guard.user_space_bytes_read = read_bytes;
                 guard.io_read_ops = read_ops;
                 guard.resident_owner_ids = pinned_owners;
@@ -1093,6 +1170,21 @@ impl<B: Backend> WeightResidencyManager<B> {
 
     pub fn configured_budget_bytes(&self) -> u64 {
         self.core.configured_budget_bytes
+    }
+
+    /// Approximate budget available for non-pinned dynamic allocations (excluding
+    /// permanently pinned owners and bounded coalescing I/O staging buffer).
+    pub fn remaining_unpinned_budget_bytes(&self) -> u64 {
+        let pinned = self
+            .core
+            .state
+            .lock()
+            .map(|g| g.permanently_resident_bytes)
+            .unwrap_or(0);
+        self.core
+            .configured_budget_bytes
+            .saturating_sub(pinned)
+            .saturating_sub(self.core.io_buffer_bytes as u64)
     }
 
     pub fn cancel_pending_prefetch(&self) {
@@ -1214,9 +1306,13 @@ impl<B: Backend> WeightResidencyManager<B> {
                 })?;
             for &owner_id in &unique_ids {
                 let spec = &self.core.plan.owners[&owner_id];
+                let is_expert = spec.role_category.is_expert();
                 budget.acquisitions = budget.acquisitions.saturating_add(1);
                 budget.requested_weight_bytes =
                     budget.requested_weight_bytes.saturating_add(spec.byte_len);
+                if is_expert {
+                    budget.expert_acquisitions = budget.expert_acquisitions.saturating_add(1);
+                }
 
                 let next_seq = cache.touch_seq.wrapping_add(1);
                 if let Some(entry) = cache.entries.get_mut(&owner_id) {
@@ -1225,6 +1321,7 @@ impl<B: Backend> WeightResidencyManager<B> {
                     entry.last_touch_seq = next_seq;
                     let owned_bytes = entry.owned_bytes;
                     let is_pinned = entry.is_pinned;
+                    let entry_expert = entry.is_expert;
                     let weight_clone = entry.weight.clone();
                     cache.touch_seq = next_seq;
                     if was_inactive {
@@ -1234,9 +1331,24 @@ impl<B: Backend> WeightResidencyManager<B> {
                             budget.evictable_cached_bytes =
                                 budget.evictable_cached_bytes.saturating_sub(owned_bytes);
                         }
+                        if entry_expert {
+                            budget.actively_leased_expert_bytes = budget
+                                .actively_leased_expert_bytes
+                                .saturating_add(owned_bytes);
+                            if !is_pinned {
+                                budget.evictable_expert_cache_bytes = budget
+                                    .evictable_expert_cache_bytes
+                                    .saturating_sub(owned_bytes);
+                            }
+                        }
                     }
                     budget.cache_hits = budget.cache_hits.saturating_add(1);
                     budget.cache_hit_bytes = budget.cache_hit_bytes.saturating_add(spec.byte_len);
+                    if is_expert {
+                        budget.expert_cache_hits = budget.expert_cache_hits.saturating_add(1);
+                        budget.expert_cache_hit_bytes =
+                            budget.expert_cache_hit_bytes.saturating_add(spec.byte_len);
+                    }
                     budget.update_peaks();
                     leased_weights.insert(owner_id, weight_clone);
                     leased_order.push(owner_id);
@@ -1298,12 +1410,14 @@ impl<B: Backend> WeightResidencyManager<B> {
                 })?;
                 cache.touch_seq = cache.touch_seq.wrapping_add(1);
                 let seq = cache.touch_seq;
+                let is_expert = spec.role_category.is_expert();
                 cache.entries.insert(
                     owner_id,
                     ResidentEntry {
                         weight: weight.clone(),
                         owned_bytes: 0,
                         is_pinned: true,
+                        is_expert,
                         active_leases: 1,
                         last_touch_seq: seq,
                     },
@@ -1311,6 +1425,11 @@ impl<B: Backend> WeightResidencyManager<B> {
                 budget.resident_owner_ids.insert(owner_id);
                 budget.cache_misses = budget.cache_misses.saturating_add(1);
                 budget.cache_miss_bytes = budget.cache_miss_bytes.saturating_add(spec.byte_len);
+                if is_expert {
+                    budget.expert_cache_misses = budget.expert_cache_misses.saturating_add(1);
+                    budget.expert_cache_miss_bytes =
+                        budget.expert_cache_miss_bytes.saturating_add(spec.byte_len);
+                }
                 leased_weights.insert(owner_id, weight);
                 leased_order.push(owner_id);
             }
@@ -1337,12 +1456,17 @@ impl<B: Backend> WeightResidencyManager<B> {
                 budget.in_flight_prefetch.get(&owner_id).cloned()
             };
             let mut wait_ns = 0u64;
+            let owner_is_expert = self.core.plan.owners[&owner_id].role_category.is_expert();
             if let Some(waiter) = waiter {
                 let t_wait = Instant::now();
                 let outcome = waiter.wait();
                 wait_ns = t_wait.elapsed().as_nanos() as u64;
                 if let Ok(mut budget) = self.core.state.lock() {
                     budget.prefetch_wait_ns = budget.prefetch_wait_ns.saturating_add(wait_ns);
+                    if owner_is_expert {
+                        budget.expert_prefetch_wait_ns =
+                            budget.expert_prefetch_wait_ns.saturating_add(wait_ns);
+                    }
                 }
                 if let PrefetchOutcome::Failed { message, fatal } = outcome {
                     if let Ok(mut budget) = self.core.state.lock() {
@@ -1394,6 +1518,15 @@ impl<B: Backend> WeightResidencyManager<B> {
                     // Transfer prefetched_bytes -> in_flight_reserved_bytes atomically.
                     budget.prefetched_bytes =
                         budget.prefetched_bytes.saturating_sub(entry.byte_len);
+                    if entry.is_expert {
+                        budget.prefetched_expert_bytes = budget
+                            .prefetched_expert_bytes
+                            .saturating_sub(entry.byte_len);
+                        budget.expert_cache_misses = budget.expert_cache_misses.saturating_add(1);
+                        budget.expert_cache_miss_bytes = budget
+                            .expert_cache_miss_bytes
+                            .saturating_add(entry.byte_len);
+                    }
                     budget.in_flight_reserved_bytes = budget
                         .in_flight_reserved_bytes
                         .saturating_add(entry.byte_len);
@@ -1419,6 +1552,7 @@ impl<B: Backend> WeightResidencyManager<B> {
 
             if let Some((raw_bytes, reservation)) = staged_hit {
                 let spec = &self.core.plan.owners[&owner_id];
+                let t_up = Instant::now();
                 let weight =
                     match backend.upload_weight(spec.encoding, spec.shape.clone(), raw_bytes) {
                         Ok(w) => w,
@@ -1428,7 +1562,15 @@ impl<B: Backend> WeightResidencyManager<B> {
                             return Err(err.into());
                         }
                     };
-                self.commit_loaded_owner(owner_id, spec.byte_len, weight.clone(), reservation)?;
+                let up_ns = t_up.elapsed().as_nanos() as u64;
+                self.commit_loaded_owner(
+                    owner_id,
+                    spec.byte_len,
+                    spec.role_category.is_expert(),
+                    up_ns,
+                    weight.clone(),
+                    reservation,
+                )?;
                 leased_weights.insert(owner_id, weight);
                 leased_order.push(owner_id);
             } else {
@@ -1553,11 +1695,18 @@ impl<B: Backend> WeightResidencyManager<B> {
                 .peak_io_buffer_bytes
                 .max(io_stats.peak_temp_buffer_bytes);
             budget.foreground_load_ns = budget.foreground_load_ns.saturating_add(fg_ns);
+            let any_expert = uploaded
+                .iter()
+                .any(|(id, _, _)| self.core.plan.owners[id].role_category.is_expert());
+            if any_expert {
+                budget.expert_acquisition_ns = budget.expert_acquisition_ns.saturating_add(fg_ns);
+            }
             if self.core.effective_prefetch_depth > 0 {
                 budget.prefetch_misses =
                     budget.prefetch_misses.saturating_add(uploaded.len() as u64);
             }
             for (owner_id, byte_len, weight) in uploaded {
+                let is_expert = self.core.plan.owners[&owner_id].role_category.is_expert();
                 cache.touch_seq = cache.touch_seq.wrapping_add(1);
                 let seq = cache.touch_seq;
                 cache.entries.insert(
@@ -1566,6 +1715,7 @@ impl<B: Backend> WeightResidencyManager<B> {
                         weight: weight.clone(),
                         owned_bytes: byte_len,
                         is_pinned: false,
+                        is_expert,
                         active_leases: 1,
                         last_touch_seq: seq,
                     },
@@ -1576,6 +1726,18 @@ impl<B: Backend> WeightResidencyManager<B> {
                 budget.active_leased_bytes = budget.active_leased_bytes.saturating_add(byte_len);
                 budget.cache_misses = budget.cache_misses.saturating_add(1);
                 budget.cache_miss_bytes = budget.cache_miss_bytes.saturating_add(byte_len);
+                if is_expert {
+                    budget.currently_resident_expert_bytes = budget
+                        .currently_resident_expert_bytes
+                        .saturating_add(byte_len);
+                    budget.actively_leased_expert_bytes =
+                        budget.actively_leased_expert_bytes.saturating_add(byte_len);
+                    budget.expert_cache_misses = budget.expert_cache_misses.saturating_add(1);
+                    budget.expert_cache_miss_bytes =
+                        budget.expert_cache_miss_bytes.saturating_add(byte_len);
+                    budget.expert_storage_bytes_read =
+                        budget.expert_storage_bytes_read.saturating_add(byte_len);
+                }
                 leased_weights.insert(owner_id, weight);
                 leased_order.push(owner_id);
             }
@@ -1589,13 +1751,14 @@ impl<B: Backend> WeightResidencyManager<B> {
         })
     }
 
-    /// Acquire a single-layer group lease in ascending physical offset order.
+    /// Acquire a single-layer entry group lease in ascending physical offset order
+    /// (full layer for dense decoders; shared attention + router ONLY for MoE layers).
     pub fn acquire_layer(
         self: &Arc<Self>,
         layer: &LayerRoleOwners,
         backend: &B,
     ) -> Result<WeightGroupLease<B>> {
-        self.acquire_owners(&layer.unique_owners, backend)
+        self.acquire_owners(layer.stage_entry_owners(), backend)
     }
 
     /// Execute a validated tensor-range embedding lookup without loading the
@@ -1923,6 +2086,9 @@ impl<B: Backend> WeightResidencyManager<B> {
 
             total_model_weight_bytes: self.core.plan.total_unique_weight_bytes,
             total_logical_weight_bytes: self.core.plan.total_logical_weight_bytes,
+            shared_model_weight_bytes: self.core.plan.shared_model_weight_bytes,
+            router_weight_bytes: self.core.plan.router_weight_bytes,
+            total_expert_weight_bytes: self.core.plan.total_expert_weight_bytes,
             minimum_feasible_budget_bytes: self.core.minimum_feasible_budget_bytes,
             configured_budget_bytes: self.core.configured_budget_bytes,
 
@@ -1943,6 +2109,12 @@ impl<B: Backend> WeightResidencyManager<B> {
             }),
             mapped_virtual_bytes: self.core.mapped_virtual_bytes,
 
+            currently_resident_expert_bytes: g.map_or(0, |s| s.currently_resident_expert_bytes),
+            actively_leased_expert_bytes: g.map_or(0, |s| s.actively_leased_expert_bytes),
+            prefetched_expert_bytes: g.map_or(0, |s| s.prefetched_expert_bytes),
+            evictable_expert_cache_bytes: g.map_or(0, |s| s.evictable_expert_cache_bytes),
+            peak_resident_expert_bytes: g.map_or(0, |s| s.peak_resident_expert_bytes),
+
             peak_explicitly_resident_bytes: g.map_or(0, |s| s.peak_explicitly_resident_bytes),
             peak_active_lease_bytes: g.map_or(0, |s| s.peak_active_lease_bytes),
             peak_in_flight_bytes: g.map_or(0, |s| s.peak_in_flight_bytes),
@@ -1959,6 +2131,17 @@ impl<B: Backend> WeightResidencyManager<B> {
             user_space_bytes_read: g.map_or(0, |s| s.user_space_bytes_read),
             io_read_ops: g.map_or(0, |s| s.io_read_ops),
             coalesced_read_runs: g.map_or(0, |s| s.coalesced_read_runs),
+
+            expert_acquisitions: g.map_or(0, |s| s.expert_acquisitions),
+            expert_cache_hits: g.map_or(0, |s| s.expert_cache_hits),
+            expert_cache_hit_bytes: g.map_or(0, |s| s.expert_cache_hit_bytes),
+            expert_cache_misses: g.map_or(0, |s| s.expert_cache_misses),
+            expert_cache_miss_bytes: g.map_or(0, |s| s.expert_cache_miss_bytes),
+            expert_evictions: g.map_or(0, |s| s.expert_evictions),
+            expert_evicted_bytes: g.map_or(0, |s| s.expert_evicted_bytes),
+            expert_storage_bytes_read: g.map_or(0, |s| s.expert_storage_bytes_read),
+            expert_acquisition_ns: g.map_or(0, |s| s.expert_acquisition_ns),
+            expert_prefetch_wait_ns: g.map_or(0, |s| s.expert_prefetch_wait_ns),
 
             prefetch_requests_scheduled: g.map_or(0, |s| s.prefetch_requests_scheduled),
             prefetch_requests_completed: g.map_or(0, |s| s.prefetch_requests_completed),
@@ -1993,6 +2176,19 @@ impl<B: Backend> WeightResidencyManager<B> {
             guard.user_space_bytes_read = 0;
             guard.io_read_ops = 0;
             guard.coalesced_read_runs = 0;
+            guard.expert_acquisitions = 0;
+            guard.expert_cache_hits = 0;
+            guard.expert_cache_hit_bytes = 0;
+            guard.expert_cache_misses = 0;
+            guard.expert_cache_miss_bytes = 0;
+            guard.expert_evictions = 0;
+            guard.expert_evicted_bytes = 0;
+            guard.expert_storage_bytes_read = 0;
+            guard.expert_acquisition_ns = 0;
+            guard.expert_prefetch_wait_ns = 0;
+            guard.peak_resident_expert_bytes = guard
+                .currently_resident_expert_bytes
+                .saturating_add(guard.prefetched_expert_bytes);
             guard.prefetch_requests_scheduled = 0;
             guard.prefetch_requests_completed = 0;
             guard.prefetch_hits = 0;
@@ -2037,6 +2233,18 @@ impl<B: Backend> WeightResidencyManager<B> {
                         .saturating_sub(entry.owned_bytes);
                     budget.evictions = budget.evictions.saturating_add(1);
                     budget.evicted_bytes = budget.evicted_bytes.saturating_add(entry.owned_bytes);
+                    if entry.is_expert {
+                        budget.currently_resident_expert_bytes = budget
+                            .currently_resident_expert_bytes
+                            .saturating_sub(entry.owned_bytes);
+                        budget.evictable_expert_cache_bytes = budget
+                            .evictable_expert_cache_bytes
+                            .saturating_sub(entry.owned_bytes);
+                        budget.expert_evictions = budget.expert_evictions.saturating_add(1);
+                        budget.expert_evicted_bytes = budget
+                            .expert_evicted_bytes
+                            .saturating_add(entry.owned_bytes);
+                    }
                     freed = freed.saturating_add(entry.owned_bytes);
                     dropped_weights.push(entry.weight);
                 }
@@ -2045,6 +2253,11 @@ impl<B: Backend> WeightResidencyManager<B> {
                 if let Some(entry) = budget.staged.remove(&id) {
                     budget.prefetched_bytes =
                         budget.prefetched_bytes.saturating_sub(entry.byte_len);
+                    if entry.is_expert {
+                        budget.prefetched_expert_bytes = budget
+                            .prefetched_expert_bytes
+                            .saturating_sub(entry.byte_len);
+                    }
                     budget.prefetch_wasted_bytes =
                         budget.prefetch_wasted_bytes.saturating_add(entry.byte_len);
                     freed = freed.saturating_add(entry.byte_len);
@@ -2113,6 +2326,18 @@ impl<B: Backend> WeightResidencyManager<B> {
                         budget.evictions = budget.evictions.saturating_add(1);
                         budget.evicted_bytes =
                             budget.evicted_bytes.saturating_add(entry.owned_bytes);
+                        if entry.is_expert {
+                            budget.currently_resident_expert_bytes = budget
+                                .currently_resident_expert_bytes
+                                .saturating_sub(entry.owned_bytes);
+                            budget.evictable_expert_cache_bytes = budget
+                                .evictable_expert_cache_bytes
+                                .saturating_sub(entry.owned_bytes);
+                            budget.expert_evictions = budget.expert_evictions.saturating_add(1);
+                            budget.expert_evicted_bytes = budget
+                                .expert_evicted_bytes
+                                .saturating_add(entry.owned_bytes);
+                        }
                         dropped_weights.push(entry.weight);
                     }
                 }
@@ -2179,6 +2404,8 @@ impl<B: Backend> WeightResidencyManager<B> {
         &self,
         owner_id: u32,
         byte_len: u64,
+        is_expert: bool,
+        upload_ns: u64,
         weight: B::Weight,
         reservation: InFlightReservation,
     ) -> Result<()> {
@@ -2201,6 +2428,7 @@ impl<B: Backend> WeightResidencyManager<B> {
                 weight,
                 owned_bytes: byte_len,
                 is_pinned: false,
+                is_expert,
                 active_leases: 1,
                 last_touch_seq: seq,
             },
@@ -2209,6 +2437,14 @@ impl<B: Backend> WeightResidencyManager<B> {
         budget.backend_owned_weight_bytes =
             budget.backend_owned_weight_bytes.saturating_add(byte_len);
         budget.active_leased_bytes = budget.active_leased_bytes.saturating_add(byte_len);
+        if is_expert {
+            budget.currently_resident_expert_bytes = budget
+                .currently_resident_expert_bytes
+                .saturating_add(byte_len);
+            budget.actively_leased_expert_bytes =
+                budget.actively_leased_expert_bytes.saturating_add(byte_len);
+            budget.expert_acquisition_ns = budget.expert_acquisition_ns.saturating_add(upload_ns);
+        }
         budget.update_peaks();
         Ok(())
     }
@@ -2254,16 +2490,30 @@ impl<B: Backend> WeightResidencyManager<B> {
                     if entry.active_leases == 0 {
                         budget.active_leased_bytes =
                             budget.active_leased_bytes.saturating_sub(entry.owned_bytes);
+                        if entry.is_expert {
+                            budget.actively_leased_expert_bytes = budget
+                                .actively_leased_expert_bytes
+                                .saturating_sub(entry.owned_bytes);
+                        }
                         if entry.is_pinned {
                             false
                         } else {
                             let retain_in_lru = self.core.selected_policy
                                 == WeightResidencyPolicy::Hybrid
-                                && self.core.hybrid_cache_policy == HybridCachePolicy::Lru;
+                                && match self.core.hybrid_cache_policy {
+                                    HybridCachePolicy::Lru => true,
+                                    HybridCachePolicy::ExpertAware => entry.is_expert,
+                                    HybridCachePolicy::StablePinned => false,
+                                };
                             if retain_in_lru {
                                 budget.evictable_cached_bytes = budget
                                     .evictable_cached_bytes
                                     .saturating_add(entry.owned_bytes);
+                                if entry.is_expert {
+                                    budget.evictable_expert_cache_bytes = budget
+                                        .evictable_expert_cache_bytes
+                                        .saturating_add(entry.owned_bytes);
+                                }
                                 false
                             } else {
                                 true
@@ -2283,6 +2533,15 @@ impl<B: Backend> WeightResidencyManager<B> {
                         .saturating_sub(entry.owned_bytes);
                     budget.evictions = budget.evictions.saturating_add(1);
                     budget.evicted_bytes = budget.evicted_bytes.saturating_add(entry.owned_bytes);
+                    if entry.is_expert {
+                        budget.currently_resident_expert_bytes = budget
+                            .currently_resident_expert_bytes
+                            .saturating_sub(entry.owned_bytes);
+                        budget.expert_evictions = budget.expert_evictions.saturating_add(1);
+                        budget.expert_evicted_bytes = budget
+                            .expert_evicted_bytes
+                            .saturating_add(entry.owned_bytes);
+                    }
                     dropped_weight = Some(entry.weight);
                 }
             }

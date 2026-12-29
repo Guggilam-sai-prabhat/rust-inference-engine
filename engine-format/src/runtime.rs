@@ -12,6 +12,7 @@ pub enum Profile {
     LlamaV1,
     DhirV1,
     LlamaV2,
+    DhirMoeV1,
 }
 
 impl Profile {
@@ -24,6 +25,7 @@ impl Profile {
             ("org.rif.llama", 1) => Ok(Self::LlamaV1),
             ("org.rif.dhir", 1) => Ok(Self::DhirV1),
             ("org.rif.llama", 2) => Ok(Self::LlamaV2),
+            ("org.rif.dhir_moe", 1) => Ok(Self::DhirMoeV1),
             (architecture, revision) => Err(AdmissionError::Profile {
                 architecture: architecture.into(),
                 revision,

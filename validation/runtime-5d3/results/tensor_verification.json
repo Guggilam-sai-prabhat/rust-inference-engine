@@ -1,0 +1,76 @@
+{
+  "Q4_K_M": {
+    "status": "PASS",
+    "source_kind": "gguf",
+    "source_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime-5d3\\models\\Dhir-5B-A1.7B-Q4_K_M.gguf",
+    "rif_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime-5d3\\rif\\Dhir-5B-A1.7B-Q4_K_M.rif",
+    "rif_bytes": 3361872389,
+    "rif_sha256": "9d8403f672343858be881bfd25c9b0413ebae6834ee3c9f140a060ddd72b4be1",
+    "source_tensors": 339,
+    "rif_tensors": 1263,
+    "stacked_tensors_verified": 84,
+    "expert_slices_verified": 1008,
+    "total_verified_payload_bytes": 3355318272,
+    "exact_byte_identity": true,
+    "stacked_coverage_disjoint_and_complete": true,
+    "encoding_counts": {
+      "Q6_K identity": 1,
+      "F32 identity": 141,
+      "Q4_K identity": 1,
+      "Q8_0 identity": 112,
+      "Q6_K expert-slice": 168,
+      "Q4_K expert-slice": 840
+    },
+    "sampled_block_decode_values": {
+      "Q6_K": 22272,
+      "Q4_K": 108288,
+      "Q8_0": 10752
+    },
+    "sampled_block_decode_max_abs": 0.0,
+    "elapsed_s": 151.723,
+    "verifier_peak_ws_mib": 3.47
+  },
+  "Q8_0": {
+    "status": "PASS",
+    "source_kind": "gguf",
+    "source_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime-5d3\\models\\Dhir-5B-A1.7B-Q8_0.gguf",
+    "rif_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime-5d3\\rif\\Dhir-5B-A1.7B-Q8_0.rif",
+    "rif_bytes": 5422404997,
+    "rif_sha256": "b18453212a9d0ff36e4eb9ffef9af38d25aff672debe2ff488530e9467db999f",
+    "source_tensors": 339,
+    "rif_tensors": 1263,
+    "stacked_tensors_verified": 84,
+    "expert_slices_verified": 1008,
+    "total_verified_payload_bytes": 5415852032,
+    "exact_byte_identity": true,
+    "stacked_coverage_disjoint_and_complete": true,
+    "encoding_counts": {
+      "Q8_0 identity": 114,
+      "F32 identity": 141,
+      "Q8_0 expert-slice": 1008
+    },
+    "sampled_block_decode_values": {
+      "Q8_0": 27072
+    },
+    "sampled_block_decode_max_abs": 0.0,
+    "elapsed_s": 191.491,
+    "verifier_peak_ws_mib": 3.46
+  },
+  "BF16": {
+    "status": "PASS",
+    "source_kind": "safetensors",
+    "source_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime-5d3\\models\\dhir-5b-bf16",
+    "rif_path": "D:\\rust-inference\\rust-inference-engine\\target\\runtime-5d3\\rif\\Dhir-5B-A1.7B-BF16.rif",
+    "rif_bytes": 10195977832,
+    "rif_sha256": "369a7478e12e2daf7e4ae8e8881ca1b3c239a118a6fabd3232f8c46db7cbd811",
+    "source_tensors": 1263,
+    "rif_tensors": 1263,
+    "total_verified_payload_bytes": 10188942336,
+    "exact_byte_identity": true,
+    "dtype_counts": {
+      "BF16": 1263
+    },
+    "elapsed_s": 342.319,
+    "verifier_peak_ws_mib": 3.48
+  }
+}

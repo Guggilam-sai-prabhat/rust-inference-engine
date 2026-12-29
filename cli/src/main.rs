@@ -5,10 +5,12 @@ use engine_backend_cpu::{
     CpuBackend, CpuBackendConfig, CpuExecutionMode, CpuReferenceConfig, ThreadCount,
     MAX_CPU_THREADS,
 };
+use engine_format::runtime::Profile;
 use engine_format::{checkpoint, RifReader, CHAT_TEMPLATES, GENERATION_DEFAULTS, TOKENIZER};
 use engine_models::{
-    generate_streaming, DecoderModel, GenerationConfig, GenerationExecutionMode, HybridCachePolicy,
-    PromptInput, WeightResidencyConfig, WeightResidencyPolicy, MAX_PREFETCH_DEPTH,
+    generate_streaming, DecoderConfig, DecoderModel, ExecutionPlan, GenerationConfig,
+    GenerationExecutionMode, HybridCachePolicy, PromptInput, WeightResidencyConfig,
+    WeightResidencyPolicy, MAX_PREFETCH_DEPTH,
 };
 use engine_sampler::{SamplingConfig, StopConfig};
 use engine_tokenizer::{ChatMessage, Tokenizer};
@@ -27,7 +29,7 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
                        [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]
                        [--weight-residency <resident|mapped|streaming|hybrid>]
                        [--weight-memory-budget <N> | --max-weight-bytes <N>]
-                       [--weight-prefetch-depth <N>] [--hybrid-cache-policy <pinned|lru>]
+                       [--weight-prefetch-depth <N>] [--hybrid-cache-policy <pinned|lru|expert-aware>]
                        [--max-kv-cache-bytes <N>] [--uncached]
                        [--cpu-mode <auto|scalar|optimized>]
                        [--threads <auto|N>] [--threads-prefill <N>] [--threads-decode <N>]
@@ -286,7 +288,7 @@ fn parse() -> Result<Option<Arguments>, String> {
             }
             "--hybrid-cache-policy" if !hybrid_cache_set => {
                 gen.hybrid_cache_policy = HybridCachePolicy::parse_str(utf8()?)
-                    .ok_or("--hybrid-cache-policy requires one of: pinned, lru")?;
+                    .ok_or("--hybrid-cache-policy requires one of: pinned, lru, expert-aware")?;
                 hybrid_cache_set = true;
             }
             "--max-weight-bytes" | "--weight-memory-budget" if !max_weight_set => {
@@ -458,10 +460,10 @@ fn run(args: Arguments) -> Result<(), Box<dyn std::error::Error>> {
             report.elapsed.as_secs_f64(),
         )?;
         if let Some(io) = report.gguf_io {
-            let source_architecture = report
-                .architecture
-                .strip_prefix("org.rif.")
-                .expect("native GGUF profile");
+            let source_architecture = match report.architecture.as_str() {
+                "org.rif.dhir_moe" => "dhirmoe",
+                other => other.strip_prefix("org.rif.").expect("native GGUF profile"),
+            };
             writeln!(
                 out,
                 "GGUF architecture {source_architecture}, RIF profile {} revision {}",
@@ -508,6 +510,61 @@ fn run(args: Arguments) -> Result<(), Box<dyn std::error::Error>> {
         "Architecture {:?}, configuration version {}",
         metadata.architecture, metadata.configuration_version
     )?;
+    if let Ok(profile) = Profile::resolve(index) {
+        if let Ok(cfg) = DecoderConfig::from_index(profile, index) {
+            if let Ok(plan) = ExecutionPlan::from_index(index, &cfg) {
+                let stream_cfg = WeightResidencyConfig::streaming(u64::MAX);
+                let min_stream_budget = plan
+                    .budget_requirements(&stream_cfg)
+                    .map(|r| r.selected_min_feasible_bytes)
+                    .unwrap_or(0);
+                if let Some(moe) = cfg.moe() {
+                    let mut expert_encs = std::collections::BTreeMap::<&'static str, usize>::new();
+                    for spec in plan.owners.values() {
+                        if spec.role_category.is_expert() {
+                            *expert_encs.entry(spec.encoding.name()).or_insert(0) += 1;
+                        }
+                    }
+                    let exp_enc_list = expert_encs
+                        .into_iter()
+                        .map(|(k, v)| format!("{k}:{v}"))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    writeln!(
+                        out,
+                        "Execution: sparse MoE ({} layers, {} experts/layer, top-{} active, expert_intermediate={}, router={:?}/{:?}, normalize_topk={}, scale={})",
+                        cfg.layer_count,
+                        moe.expert_count,
+                        moe.experts_per_token,
+                        moe.expert_intermediate_size,
+                        moe.routing.function,
+                        moe.routing.selection,
+                        moe.routing.normalize_topk_weights,
+                        moe.routing.scale,
+                    )?;
+                    writeln!(
+                        out,
+                        "Weights: total_unique={} bytes (shared={} bytes, router={} bytes, experts={} bytes), expert_encodings=[{exp_enc_list}], min_feasible_streaming_budget={min_stream_budget} bytes",
+                        plan.total_unique_weight_bytes,
+                        plan.shared_model_weight_bytes,
+                        plan.router_weight_bytes,
+                        plan.total_expert_weight_bytes,
+                    )?;
+                } else {
+                    writeln!(
+                        out,
+                        "Execution: dense Transformer ({} layers, hidden={}, intermediate={})",
+                        cfg.layer_count, cfg.hidden_size, cfg.intermediate_size,
+                    )?;
+                    writeln!(
+                        out,
+                        "Weights: total_unique={} bytes, min_feasible_streaming_budget={min_stream_budget} bytes",
+                        plan.total_unique_weight_bytes,
+                    )?;
+                }
+            }
+        }
+    }
     match index
         .sections()
         .iter()
@@ -801,6 +858,41 @@ fn run_generate(
         rstats.open_timings.snapshot_creation.as_secs_f64(),
         rstats.open_timings.validation.as_secs_f64(),
     )?;
+    if let Some(mstats) = model.moe_stats() {
+        writeln!(
+            stderr,
+            "[engine] moe: experts={} top_k={} layers_invoked={} tokens_routed={} assignments={} expert_ffns_executed={} unused_experts_skipped={} expert_param_bytes_processed={} shared_weight_bytes={} router_weight_bytes={} total_expert_weight_bytes={} resident_expert_bytes={} peak_resident_expert_bytes={} expert_cache_hits={} expert_cache_misses={} expert_hit_rate={:.1}% expert_byte_hit_rate={:.1}% expert_evictions={} expert_storage_reads={} expert_acq_ms={:.2} expert_prefetch_wait_ms={:.2} router_ms={:.2} topk_ms={:.2} dispatch_ms={:.2} compute_ms={:.2} agg_ms={:.2} peak_routing_buf_bytes={} peak_gather_scatter_bytes={} peak_accum_buf_bytes={}",
+            mstats.expert_count,
+            mstats.experts_per_token,
+            mstats.moe_layer_invocations,
+            mstats.tokens_routed,
+            mstats.total_expert_assignments,
+            mstats.expert_ffns_executed,
+            mstats.unused_experts_skipped,
+            mstats.expert_param_bytes_processed,
+            rstats.shared_model_weight_bytes,
+            rstats.router_weight_bytes,
+            rstats.total_expert_weight_bytes,
+            rstats.currently_resident_expert_bytes,
+            rstats.peak_resident_expert_bytes,
+            rstats.expert_cache_hits,
+            rstats.expert_cache_misses,
+            rstats.expert_cache_hit_rate_pct(),
+            rstats.expert_byte_hit_rate_pct(),
+            rstats.expert_evictions,
+            rstats.expert_storage_bytes_read,
+            rstats.expert_acquisition_ns as f64 / 1e6,
+            rstats.expert_prefetch_wait_ns as f64 / 1e6,
+            mstats.router_projection_ns as f64 / 1e6,
+            mstats.topk_selection_ns as f64 / 1e6,
+            mstats.token_dispatch_ns as f64 / 1e6,
+            mstats.expert_compute_ns as f64 / 1e6,
+            mstats.expert_aggregation_ns as f64 / 1e6,
+            mstats.peak_routing_buffer_bytes,
+            mstats.peak_gather_scatter_buffer_bytes,
+            mstats.peak_expert_accum_buffer_bytes,
+        )?;
+    }
     if let Some(stats) = result.kv_cache_stats {
         writeln!(
             stderr,

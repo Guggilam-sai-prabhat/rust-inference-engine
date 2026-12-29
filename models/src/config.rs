@@ -15,12 +15,70 @@ pub enum QkNormKind {
     PerHeadRmsBeforeRope,
 }
 
+/// Supported MoE router scoring functions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouterScoreFunction {
+    /// Numerically stable FP32 softmax across all experts.
+    Softmax,
+}
+
+impl RouterScoreFunction {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Softmax => "softmax",
+        }
+    }
+}
+
+/// Relative ordering of router scoring and top-k selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopKSelectionOrder {
+    /// Apply scoring function across all experts first, then select top-k.
+    AfterScoring,
+}
+
+impl TopKSelectionOrder {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AfterScoring => "top_k_after_scoring",
+        }
+    }
+}
+
+/// Hardware-neutral MoE routing semantics validated from RIF configuration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoutingConfig {
+    pub function: RouterScoreFunction,
+    pub selection: TopKSelectionOrder,
+    pub normalize_topk_weights: bool,
+    pub scale: f32,
+    pub router_bias: bool,
+}
+
+/// Reusable hardware-neutral Mixture of Experts configuration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoeConfig {
+    pub expert_count: usize,
+    pub experts_per_token: usize,
+    pub expert_intermediate_size: usize,
+    pub routing: RoutingConfig,
+}
+
+/// Decoder feed-forward block architecture (dense SwiGLU or sparse routed MoE).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FeedForwardConfig {
+    Dense { intermediate_size: usize },
+    Moe(MoeConfig),
+}
+
 /// Validated, normalized decoder configuration resolved from RIF 1.1 metadata.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecoderConfig {
     pub vocab_size: usize,
     pub hidden_size: usize,
+    /// Dense FFN width for dense profiles, or per-expert intermediate width for MoE profiles.
     pub intermediate_size: usize,
+    pub ffn: FeedForwardConfig,
     pub layer_count: usize,
     pub max_position_embeddings: usize,
     pub query_heads: usize,
@@ -33,7 +91,7 @@ pub struct DecoderConfig {
 }
 
 #[derive(Deserialize)]
-struct RawConfig {
+struct RawDenseConfig {
     vocab_size: u64,
     hidden_size: u64,
     intermediate_size: u64,
@@ -44,6 +102,41 @@ struct RawConfig {
     normalization: RawNormalization,
     mlp: RawMlp,
     tied_embeddings: bool,
+}
+
+#[derive(Deserialize)]
+struct RawMoeDecoderConfig {
+    vocab_size: u64,
+    hidden_size: u64,
+    layer_count: u64,
+    max_position_embeddings: u64,
+    attention: RawAttention,
+    rope: RawRope,
+    normalization: RawNormalization,
+    moe: RawMoeBlock,
+    tied_embeddings: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMoeBlock {
+    layer_placement: String,
+    expert_count: u64,
+    experts_per_token: u64,
+    expert_intermediate_size: u64,
+    routing: RawRouting,
+    expert_mlp: RawMlp,
+    shared_experts: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRouting {
+    function: String,
+    selection: String,
+    normalize_topk_weights: bool,
+    scale: f64,
+    router_bias: bool,
 }
 
 #[derive(Deserialize)]
@@ -87,39 +180,103 @@ struct RawMlp {
 impl DecoderConfig {
     pub fn from_index(profile: Profile, index: &Index) -> Result<Self, String> {
         let cfg_map = &index.metadata().configuration;
+        let is_moe_profile = matches!(profile, Profile::DhirMoeV1);
+
         for key in cfg_map.keys() {
-            let allowed = matches!(
-                key.as_str(),
-                "vocab_size"
-                    | "hidden_size"
-                    | "intermediate_size"
-                    | "layer_count"
-                    | "max_position_embeddings"
-                    | "attention"
-                    | "rope"
-                    | "normalization"
-                    | "mlp"
-                    | "tied_embeddings"
-            ) || (matches!(profile, Profile::LlamaV1 | Profile::DhirV1)
-                && key == "hugging_face_config");
+            let allowed = if is_moe_profile {
+                matches!(
+                    key.as_str(),
+                    "vocab_size"
+                        | "hidden_size"
+                        | "layer_count"
+                        | "max_position_embeddings"
+                        | "attention"
+                        | "rope"
+                        | "normalization"
+                        | "moe"
+                        | "tied_embeddings"
+                        | "hugging_face_config"
+                )
+            } else {
+                matches!(
+                    key.as_str(),
+                    "vocab_size"
+                        | "hidden_size"
+                        | "intermediate_size"
+                        | "layer_count"
+                        | "max_position_embeddings"
+                        | "attention"
+                        | "rope"
+                        | "normalization"
+                        | "mlp"
+                        | "tied_embeddings"
+                ) || (matches!(profile, Profile::LlamaV1 | Profile::DhirV1)
+                    && key == "hugging_face_config")
+            };
             if !allowed {
                 return Err(format!(
                     "unrecognized configuration key {key:?} for {profile:?}"
                 ));
             }
         }
-        let raw: RawConfig = serde_json::from_value(Value::Object(cfg_map.clone()))
-            .map_err(|err| format!("invalid normalized configuration: {err}"))?;
 
-        let vocab_size = positive_usize("vocab_size", raw.vocab_size)?;
-        let hidden_size = positive_usize("hidden_size", raw.hidden_size)?;
-        let intermediate_size = positive_usize("intermediate_size", raw.intermediate_size)?;
-        let layer_count = positive_usize("layer_count", raw.layer_count)?;
-        let max_position_embeddings =
-            positive_usize("max_position_embeddings", raw.max_position_embeddings)?;
-        let query_heads = positive_usize("attention.query_heads", raw.attention.query_heads)?;
-        let kv_heads = positive_usize("attention.kv_heads", raw.attention.kv_heads)?;
-        let head_dim = positive_usize("attention.head_dim", raw.attention.head_dim)?;
+        if is_moe_profile {
+            let raw: RawMoeDecoderConfig =
+                serde_json::from_value(Value::Object(cfg_map.clone()))
+                    .map_err(|err| format!("invalid normalized MoE configuration: {err}"))?;
+            Self::build_validated(
+                profile,
+                raw.vocab_size,
+                raw.hidden_size,
+                raw.layer_count,
+                raw.max_position_embeddings,
+                raw.attention,
+                raw.rope,
+                raw.normalization,
+                raw.tied_embeddings,
+                RawFfn::Moe(raw.moe),
+            )
+        } else {
+            let raw: RawDenseConfig = serde_json::from_value(Value::Object(cfg_map.clone()))
+                .map_err(|err| format!("invalid normalized configuration: {err}"))?;
+            Self::build_validated(
+                profile,
+                raw.vocab_size,
+                raw.hidden_size,
+                raw.layer_count,
+                raw.max_position_embeddings,
+                raw.attention,
+                raw.rope,
+                raw.normalization,
+                raw.tied_embeddings,
+                RawFfn::Dense {
+                    intermediate_size: raw.intermediate_size,
+                    mlp: raw.mlp,
+                },
+            )
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_validated(
+        profile: Profile,
+        raw_vocab: u64,
+        raw_hidden: u64,
+        raw_layers: u64,
+        raw_max_pos: u64,
+        raw_attn: RawAttention,
+        raw_rope: RawRope,
+        raw_norm: RawNormalization,
+        tied_embeddings: bool,
+        raw_ffn: RawFfn,
+    ) -> Result<Self, String> {
+        let vocab_size = positive_usize("vocab_size", raw_vocab)?;
+        let hidden_size = positive_usize("hidden_size", raw_hidden)?;
+        let layer_count = positive_usize("layer_count", raw_layers)?;
+        let max_position_embeddings = positive_usize("max_position_embeddings", raw_max_pos)?;
+        let query_heads = positive_usize("attention.query_heads", raw_attn.query_heads)?;
+        let kv_heads = positive_usize("attention.kv_heads", raw_attn.kv_heads)?;
+        let head_dim = positive_usize("attention.head_dim", raw_attn.head_dim)?;
 
         if query_heads % kv_heads != 0 {
             return Err(format!(
@@ -138,22 +295,24 @@ impl DecoderConfig {
             .checked_mul(head_dim)
             .ok_or_else(|| "KV projection width overflow".to_string())?;
 
-        if !raw.attention.causal {
+        if !raw_attn.causal {
             return Err("non-causal attention is not supported".into());
         }
-        if raw.attention.bias {
-            return Err("attention projection biases are not supported in Runtime 1".into());
+        if raw_attn.bias {
+            return Err("attention projection biases are not supported".into());
         }
-        if !raw.attention.dropout.is_finite() || raw.attention.dropout != 0.0 {
+        if !raw_attn.dropout.is_finite() || raw_attn.dropout != 0.0 {
             return Err(format!(
                 "unsupported attention.dropout {}; expected 0.0",
-                raw.attention.dropout
+                raw_attn.dropout
             ));
         }
 
-        let qk_norm = match (profile, raw.attention.qk_norm.as_str()) {
+        let qk_norm = match (profile, raw_attn.qk_norm.as_str()) {
             (Profile::LlamaV1 | Profile::LlamaV2, "none") => QkNormKind::None,
-            (Profile::DhirV1, "per_head_rms_before_rope") => QkNormKind::PerHeadRmsBeforeRope,
+            (Profile::DhirV1 | Profile::DhirMoeV1, "per_head_rms_before_rope") => {
+                QkNormKind::PerHeadRmsBeforeRope
+            }
             (_, other) => {
                 return Err(format!(
                     "unsupported attention.qk_norm {other:?} for {profile:?}"
@@ -161,82 +320,187 @@ impl DecoderConfig {
             }
         };
 
-        if raw.rope.layout != "split_half" {
+        if raw_rope.layout != "split_half" {
             return Err(format!(
                 "unsupported rope.layout {:?}; expected \"split_half\"",
-                raw.rope.layout
+                raw_rope.layout
             ));
         }
-        if raw.rope.kind != "default" {
+        if raw_rope.kind != "default" {
             return Err(format!(
-                "unsupported rope.type {:?}; only \"default\" RoPE is supported in Runtime 1",
-                raw.rope.kind
+                "unsupported rope.type {:?}; only \"default\" RoPE is supported",
+                raw_rope.kind
             ));
         }
-        if let Some(params) = &raw.rope.parameters {
+        if let Some(params) = &raw_rope.parameters {
             if !params.is_null() {
                 return Err(format!(
                     "unsupported rope.parameters {params}; expected null for default RoPE"
                 ));
             }
         }
-        if !raw.rope.theta.is_finite() || raw.rope.theta <= 0.0 {
-            return Err(format!("invalid rope.theta {}", raw.rope.theta));
+        if !raw_rope.theta.is_finite() || raw_rope.theta <= 0.0 {
+            return Err(format!("invalid rope.theta {}", raw_rope.theta));
         }
-        let rope_theta = raw.rope.theta as f32;
+        let rope_theta = raw_rope.theta as f32;
         if !rope_theta.is_finite() || rope_theta <= 0.0 {
             return Err(format!(
                 "rope.theta {} cannot be represented in f32",
-                raw.rope.theta
+                raw_rope.theta
             ));
         }
 
-        if raw.normalization.kind != "rms" {
+        if raw_norm.kind != "rms" {
             return Err(format!(
                 "unsupported normalization.kind {:?}; expected \"rms\"",
-                raw.normalization.kind
+                raw_norm.kind
             ));
         }
-        if raw.normalization.placement != "pre_sublayer" {
+        if raw_norm.placement != "pre_sublayer" {
             return Err(format!(
                 "unsupported normalization.placement {:?}; expected \"pre_sublayer\"",
-                raw.normalization.placement
+                raw_norm.placement
             ));
         }
-        if !raw.normalization.epsilon.is_finite() || raw.normalization.epsilon <= 0.0 {
+        if !raw_norm.epsilon.is_finite() || raw_norm.epsilon <= 0.0 {
             return Err(format!(
                 "invalid normalization.epsilon {}",
-                raw.normalization.epsilon
+                raw_norm.epsilon
             ));
         }
-        let rms_norm_eps = raw.normalization.epsilon as f32;
+        let rms_norm_eps = raw_norm.epsilon as f32;
         if !rms_norm_eps.is_finite() || rms_norm_eps <= 0.0 {
             return Err(format!(
                 "normalization.epsilon {} underflows or is invalid in f32",
-                raw.normalization.epsilon
+                raw_norm.epsilon
             ));
         }
 
-        if raw.mlp.kind != "gated" {
-            return Err(format!(
-                "unsupported mlp.kind {:?}; expected \"gated\"",
-                raw.mlp.kind
-            ));
-        }
-        if raw.mlp.activation != "silu" {
-            return Err(format!(
-                "unsupported mlp.activation {:?}; only \"silu\" (SwiGLU) is supported in Runtime 1",
-                raw.mlp.activation
-            ));
-        }
-        if raw.mlp.bias {
-            return Err("MLP projection biases are not supported in Runtime 1".into());
-        }
+        let (intermediate_size, ffn) = match raw_ffn {
+            RawFfn::Dense {
+                intermediate_size: raw_inter,
+                mlp,
+            } => {
+                let intermediate_size = positive_usize("intermediate_size", raw_inter)?;
+                if mlp.kind != "gated" {
+                    return Err(format!(
+                        "unsupported mlp.kind {:?}; expected \"gated\"",
+                        mlp.kind
+                    ));
+                }
+                if mlp.activation != "silu" {
+                    return Err(format!(
+                        "unsupported mlp.activation {:?}; only \"silu\" (SwiGLU) is supported",
+                        mlp.activation
+                    ));
+                }
+                if mlp.bias {
+                    return Err("MLP projection biases are not supported".into());
+                }
+                (
+                    intermediate_size,
+                    FeedForwardConfig::Dense { intermediate_size },
+                )
+            }
+            RawFfn::Moe(raw_moe) => {
+                if raw_moe.layer_placement != "all_layers" {
+                    return Err(format!(
+                        "unsupported moe.layer_placement {:?}; expected \"all_layers\"",
+                        raw_moe.layer_placement
+                    ));
+                }
+                let expert_count = positive_usize("moe.expert_count", raw_moe.expert_count)?;
+                let experts_per_token =
+                    positive_usize("moe.experts_per_token", raw_moe.experts_per_token)?;
+                if experts_per_token > expert_count {
+                    return Err(format!(
+                        "moe.experts_per_token ({experts_per_token}) exceeds moe.expert_count ({expert_count})"
+                    ));
+                }
+                let expert_intermediate_size = positive_usize(
+                    "moe.expert_intermediate_size",
+                    raw_moe.expert_intermediate_size,
+                )?;
+                let function = match raw_moe.routing.function.as_str() {
+                    "softmax" => RouterScoreFunction::Softmax,
+                    other => {
+                        return Err(format!(
+                            "unsupported moe.routing.function {other:?}; only \"softmax\" is supported"
+                        ));
+                    }
+                };
+                let selection = match raw_moe.routing.selection.as_str() {
+                    "top_k_after_scoring" => TopKSelectionOrder::AfterScoring,
+                    other => {
+                        return Err(format!(
+                            "unsupported moe.routing.selection {other:?}; only \"top_k_after_scoring\" is supported"
+                        ));
+                    }
+                };
+                if !raw_moe.routing.scale.is_finite() || raw_moe.routing.scale != 1.0 {
+                    return Err(format!(
+                        "unsupported moe.routing.scale {}; only unit scale 1.0 is supported",
+                        raw_moe.routing.scale
+                    ));
+                }
+                if raw_moe.routing.router_bias {
+                    return Err("moe.routing.router_bias = true is not supported".into());
+                }
+                if raw_moe.expert_mlp.kind != "gated" {
+                    return Err(format!(
+                        "unsupported moe.expert_mlp.kind {:?}; expected \"gated\"",
+                        raw_moe.expert_mlp.kind
+                    ));
+                }
+                if raw_moe.expert_mlp.activation != "silu" {
+                    return Err(format!(
+                        "unsupported moe.expert_mlp.activation {:?}; only \"silu\" (SwiGLU) is supported",
+                        raw_moe.expert_mlp.activation
+                    ));
+                }
+                if raw_moe.expert_mlp.bias {
+                    return Err("MoE expert projection biases are not supported".into());
+                }
+                if let Some(shared) = &raw_moe.shared_experts {
+                    if !shared.is_null() {
+                        return Err(format!(
+                            "unsupported moe.shared_experts {shared}; shared experts are not implemented in this profile"
+                        ));
+                    }
+                }
+                // Checked arithmetic on total expert tensor counts and dimensions.
+                layer_count
+                    .checked_mul(expert_count)
+                    .and_then(|v| v.checked_mul(3))
+                    .ok_or_else(|| "MoE expert tensor count overflow".to_string())?;
+                expert_count
+                    .checked_mul(hidden_size)
+                    .ok_or_else(|| "MoE router weight element count overflow".to_string())?;
+                expert_intermediate_size
+                    .checked_mul(hidden_size)
+                    .ok_or_else(|| "MoE expert projection element count overflow".to_string())?;
+
+                let moe = MoeConfig {
+                    expert_count,
+                    experts_per_token,
+                    expert_intermediate_size,
+                    routing: RoutingConfig {
+                        function,
+                        selection,
+                        normalize_topk_weights: raw_moe.routing.normalize_topk_weights,
+                        scale: raw_moe.routing.scale as f32,
+                        router_bias: false,
+                    },
+                };
+                (expert_intermediate_size, FeedForwardConfig::Moe(moe))
+            }
+        };
 
         Ok(Self {
             vocab_size,
             hidden_size,
             intermediate_size,
+            ffn,
             layer_count,
             max_position_embeddings,
             query_heads,
@@ -245,7 +509,7 @@ impl DecoderConfig {
             qk_norm,
             rope_theta,
             rms_norm_eps,
-            tied_embeddings: raw.tied_embeddings,
+            tied_embeddings,
         })
     }
 
@@ -257,7 +521,18 @@ impl DecoderConfig {
         self.kv_heads * self.head_dim
     }
 
-    /// Map a canonical Llama/Dhir tensor role name to its hardware-neutral
+    pub fn moe(&self) -> Option<&MoeConfig> {
+        match &self.ffn {
+            FeedForwardConfig::Dense { .. } => None,
+            FeedForwardConfig::Moe(moe) => Some(moe),
+        }
+    }
+
+    pub fn is_moe(&self) -> bool {
+        matches!(self.ffn, FeedForwardConfig::Moe(_))
+    }
+
+    /// Map a canonical Llama/Dhir/MoE tensor role name to its hardware-neutral
     /// backend operation class for capability preflight validation.
     pub fn role_op(name: &str) -> Option<WeightOp> {
         match name {
@@ -279,8 +554,19 @@ impl DecoderConfig {
                     | "attention.output.weight"
                     | "ffn.gate.weight"
                     | "ffn.up.weight"
-                    | "ffn.down.weight" => Some(WeightOp::LinearProjection),
-                    _ => None,
+                    | "ffn.down.weight"
+                    | "moe.router.weight" => Some(WeightOp::LinearProjection),
+                    _ => {
+                        let exp_rest = suffix.strip_prefix("moe.experts.")?;
+                        let (exp_str, exp_suffix) = exp_rest.split_once('.')?;
+                        exp_str.parse::<usize>().ok()?;
+                        match exp_suffix {
+                            "gate.weight" | "up.weight" | "down.weight" => {
+                                Some(WeightOp::LinearProjection)
+                            }
+                            _ => None,
+                        }
+                    }
                 }
             }
         }
@@ -291,7 +577,6 @@ impl DecoderConfig {
     pub fn expected_roles(&self) -> BTreeMap<String, Vec<u64>> {
         let v = self.vocab_size as u64;
         let h = self.hidden_size as u64;
-        let i = self.intermediate_size as u64;
         let q = self.query_width() as u64;
         let k = self.kv_width() as u64;
         let d = self.head_dim as u64;
@@ -310,9 +595,6 @@ impl DecoderConfig {
                 format!("layers.{layer}.attention.output.weight"),
                 vec![h, q],
             );
-            roles.insert(format!("layers.{layer}.ffn.gate.weight"), vec![i, h]);
-            roles.insert(format!("layers.{layer}.ffn.up.weight"), vec![i, h]);
-            roles.insert(format!("layers.{layer}.ffn.down.weight"), vec![h, i]);
             if self.qk_norm == QkNormKind::PerHeadRmsBeforeRope {
                 roles.insert(
                     format!("layers.{layer}.attention.query_norm.weight"),
@@ -320,9 +602,41 @@ impl DecoderConfig {
                 );
                 roles.insert(format!("layers.{layer}.attention.key_norm.weight"), vec![d]);
             }
+            match &self.ffn {
+                FeedForwardConfig::Dense { intermediate_size } => {
+                    let i = *intermediate_size as u64;
+                    roles.insert(format!("layers.{layer}.ffn.gate.weight"), vec![i, h]);
+                    roles.insert(format!("layers.{layer}.ffn.up.weight"), vec![i, h]);
+                    roles.insert(format!("layers.{layer}.ffn.down.weight"), vec![h, i]);
+                }
+                FeedForwardConfig::Moe(moe) => {
+                    let e = moe.expert_count as u64;
+                    let i_e = moe.expert_intermediate_size as u64;
+                    roles.insert(format!("layers.{layer}.moe.router.weight"), vec![e, h]);
+                    for expert in 0..moe.expert_count {
+                        roles.insert(
+                            format!("layers.{layer}.moe.experts.{expert}.gate.weight"),
+                            vec![i_e, h],
+                        );
+                        roles.insert(
+                            format!("layers.{layer}.moe.experts.{expert}.up.weight"),
+                            vec![i_e, h],
+                        );
+                        roles.insert(
+                            format!("layers.{layer}.moe.experts.{expert}.down.weight"),
+                            vec![h, i_e],
+                        );
+                    }
+                }
+            }
         }
         roles
     }
+}
+
+enum RawFfn {
+    Dense { intermediate_size: u64, mlp: RawMlp },
+    Moe(RawMoeBlock),
 }
 
 fn positive_usize(field: &str, value: u64) -> Result<usize, String> {

@@ -1,0 +1,32 @@
+{
+  "status": "PASS",
+  "conformance_tests_passed": [
+    "safetensors_moe_single_and_sharded_convert_deterministically_and_verify",
+    "moe_converters_reject_invalid_architecture_shapes_and_unsupported_features",
+    "gguf_moe_stacked_dense_and_mixed_packed_slices_losslessly_and_verifies",
+    "router_top1_top2_topk_eq_e_ties_large_ranges_normalization_and_nonfinite",
+    "sparse_execution_with_recognizable_experts_matches_exact_weighted_sum",
+    "moe_mixed_packed_scalar_vs_simd_grouped_cached_and_thread_determinism",
+    "streaming_acquires_only_selected_experts_and_never_reads_unselected",
+    "mid_moe_expert_io_failure_rolls_back_kv_cache_atomically_and_allows_retry",
+    "tight_budget_sequential_expert_fallback_and_cache_policies_stay_within_budget"
+  ],
+  "covers": [
+    "invalid expert count, top_k > E, missing expert, extra expert ID, wrong shapes",
+    "unsupported shared experts, router bias, non-softmax gating, gelu activation",
+    "wrong GGUF expert-axis ordering, invalid packed block geometry, truncated source",
+    "swapped expert slice detected by independent verification",
+    "non-finite router logits (NaN/+Inf/-Inf) rejected explicitly",
+    "selected-expert-only storage reads (0 reads on unselected experts)",
+    "tight-budget OperatorGroup sequential expert fallback",
+    "budget below minimum feasible matrix rejected fail-closed",
+    "mid-MoE transient expert I/O failure -> atomic KV rollback -> bit-exact retry",
+    "fatal truncated expert payload -> permanent residency session invalidation"
+  ],
+  "elapsed_s": 4.3794,
+  "real_dhir_5b_q4km_impossible_budget_rejected": {
+    "returncode": 1,
+    "rejected": true,
+    "stderr": "engine: \"backend rejected DhirMoeV1: configured streaming weight budget (1048576 bytes) is below minimum feasible budget (7225344 bytes; largest tensor \\\"output.weight\\\" = 275251200 bytes, largest layer = 17552384 bytes, io_buffer = 262144 bytes)\""
+  }
+}

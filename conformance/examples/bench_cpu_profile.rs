@@ -44,8 +44,9 @@ use engine_backend_cpu::{
 };
 use engine_format::{Limits, RifReader};
 use engine_models::{
-    DecoderModel, HybridCachePolicy, ResidencyStats, VocabStreamingMode, WeightResidencyConfig,
-    WeightResidencyPolicy,
+    compute_routing_plan, DecoderModel, HybridCachePolicy, MoeConfig, MoeExecutionStats,
+    ResidencyStats, RouterScoreFunction, RoutingConfig, TopKSelectionOrder, VocabStreamingMode,
+    WeightResidencyConfig, WeightResidencyPolicy,
 };
 use engine_sampler::{Sampler, SamplingConfig, StopSequenceFilter};
 use engine_tensor::{decode_block_validated, BlockFieldType, DType};
@@ -318,6 +319,28 @@ struct ResidencyReportJson {
     effective_prefetch_depth: usize,
     total_model_weight_bytes: u64,
     total_logical_weight_bytes: u64,
+    shared_model_weight_bytes: u64,
+    router_weight_bytes: u64,
+    total_expert_weight_bytes: u64,
+    currently_resident_expert_bytes: u64,
+    actively_leased_expert_bytes: u64,
+    prefetched_expert_bytes: u64,
+    evictable_expert_cache_bytes: u64,
+    peak_resident_expert_bytes: u64,
+    expert_acquisitions: u64,
+    expert_cache_hits: u64,
+    expert_cache_hit_bytes: u64,
+    expert_cache_misses: u64,
+    expert_cache_miss_bytes: u64,
+    expert_cache_hit_rate_pct: f64,
+    expert_byte_hit_rate_pct: f64,
+    expert_evictions: u64,
+    expert_evicted_bytes: u64,
+    expert_storage_bytes_read: u64,
+    decode_expert_storage_bytes_read: u64,
+    expert_storage_bytes_read_per_token: f64,
+    expert_acquisition_ms: f64,
+    expert_prefetch_wait_ms: f64,
     minimum_feasible_budget_bytes: u64,
     configured_budget_bytes: u64,
     permanently_resident_bytes: u64,
@@ -371,10 +394,16 @@ impl ResidencyReportJson {
         s: &ResidencyStats,
         prefill_bytes_read: u64,
         decode_bytes_read: u64,
+        decode_expert_bytes_read: u64,
         decode_steps: usize,
     ) -> Self {
         let bytes_per_tok = if decode_steps > 0 {
             decode_bytes_read as f64 / decode_steps as f64
+        } else {
+            0.0
+        };
+        let expert_bytes_per_tok = if decode_steps > 0 {
+            decode_expert_bytes_read as f64 / decode_steps as f64
         } else {
             0.0
         };
@@ -391,6 +420,28 @@ impl ResidencyReportJson {
             effective_prefetch_depth: s.effective_prefetch_depth,
             total_model_weight_bytes: s.total_model_weight_bytes,
             total_logical_weight_bytes: s.total_logical_weight_bytes,
+            shared_model_weight_bytes: s.shared_model_weight_bytes,
+            router_weight_bytes: s.router_weight_bytes,
+            total_expert_weight_bytes: s.total_expert_weight_bytes,
+            currently_resident_expert_bytes: s.currently_resident_expert_bytes,
+            actively_leased_expert_bytes: s.actively_leased_expert_bytes,
+            prefetched_expert_bytes: s.prefetched_expert_bytes,
+            evictable_expert_cache_bytes: s.evictable_expert_cache_bytes,
+            peak_resident_expert_bytes: s.peak_resident_expert_bytes,
+            expert_acquisitions: s.expert_acquisitions,
+            expert_cache_hits: s.expert_cache_hits,
+            expert_cache_hit_bytes: s.expert_cache_hit_bytes,
+            expert_cache_misses: s.expert_cache_misses,
+            expert_cache_miss_bytes: s.expert_cache_miss_bytes,
+            expert_cache_hit_rate_pct: s.expert_cache_hit_rate_pct(),
+            expert_byte_hit_rate_pct: s.expert_byte_hit_rate_pct(),
+            expert_evictions: s.expert_evictions,
+            expert_evicted_bytes: s.expert_evicted_bytes,
+            expert_storage_bytes_read: s.expert_storage_bytes_read,
+            decode_expert_storage_bytes_read: decode_expert_bytes_read,
+            expert_storage_bytes_read_per_token: expert_bytes_per_tok,
+            expert_acquisition_ms: s.expert_acquisition_ns as f64 / 1e6,
+            expert_prefetch_wait_ms: s.expert_prefetch_wait_ns as f64 / 1e6,
             minimum_feasible_budget_bytes: s.minimum_feasible_budget_bytes,
             configured_budget_bytes: s.configured_budget_bytes,
             permanently_resident_bytes: s.permanently_resident_bytes,
@@ -442,6 +493,55 @@ impl ResidencyReportJson {
 }
 
 #[derive(Serialize)]
+struct MoeStatsJson {
+    layer_count: usize,
+    expert_count: usize,
+    experts_per_token: usize,
+    moe_layer_invocations: u64,
+    tokens_routed: u64,
+    total_expert_assignments: u64,
+    expert_ffns_executed: u64,
+    unused_experts_skipped: u64,
+    expert_param_bytes_processed: u64,
+    router_projection_ms: f64,
+    topk_selection_ms: f64,
+    token_dispatch_ms: f64,
+    expert_compute_ms: f64,
+    expert_aggregation_ms: f64,
+    peak_routing_buffer_bytes: u64,
+    peak_gather_scatter_buffer_bytes: u64,
+    peak_expert_accum_buffer_bytes: u64,
+    layer_expert_executions: Vec<Vec<u64>>,
+    layer_expert_tokens: Vec<Vec<u64>>,
+}
+
+impl From<MoeExecutionStats> for MoeStatsJson {
+    fn from(m: MoeExecutionStats) -> Self {
+        Self {
+            layer_count: m.layer_count,
+            expert_count: m.expert_count,
+            experts_per_token: m.experts_per_token,
+            moe_layer_invocations: m.moe_layer_invocations,
+            tokens_routed: m.tokens_routed,
+            total_expert_assignments: m.total_expert_assignments,
+            expert_ffns_executed: m.expert_ffns_executed,
+            unused_experts_skipped: m.unused_experts_skipped,
+            expert_param_bytes_processed: m.expert_param_bytes_processed,
+            router_projection_ms: m.router_projection_ns as f64 / 1e6,
+            topk_selection_ms: m.topk_selection_ns as f64 / 1e6,
+            token_dispatch_ms: m.token_dispatch_ns as f64 / 1e6,
+            expert_compute_ms: m.expert_compute_ns as f64 / 1e6,
+            expert_aggregation_ms: m.expert_aggregation_ns as f64 / 1e6,
+            peak_routing_buffer_bytes: m.peak_routing_buffer_bytes,
+            peak_gather_scatter_buffer_bytes: m.peak_gather_scatter_buffer_bytes,
+            peak_expert_accum_buffer_bytes: m.peak_expert_accum_buffer_bytes,
+            layer_expert_executions: m.layer_expert_executions,
+            layer_expert_tokens: m.layer_expert_tokens,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct E2eReport {
     model_path: String,
     cpu_mode: String,
@@ -449,6 +549,10 @@ struct E2eReport {
     profile_mode: String,
     sampling_mode: String,
     architecture_profile: String,
+    is_moe: bool,
+    expert_count: Option<usize>,
+    experts_per_token: Option<usize>,
+    expert_intermediate_size: Option<usize>,
     layers: usize,
     hidden_size: usize,
     intermediate_size: usize,
@@ -477,7 +581,10 @@ struct E2eReport {
     decode_s: f64,
     decode_ms_per_tok: f64,
     decode_tok_per_s: f64,
+    decode_active_weight_bytes_per_token: u64,
     decode_effective_weight_gb_s: f64,
+    decode_shared_gb_s: f64,
+    decode_expert_gb_s: f64,
     transformed_weight_bytes: u64,
     peak_temp_buffer_bytes: u64,
     peak_worker_scratch_bytes: u64,
@@ -518,6 +625,8 @@ struct E2eReport {
     kv_growth_copied_bytes: u64,
     kv_growth_time_ms: f64,
     residency: ResidencyReportJson,
+    moe_prefill: Option<MoeStatsJson>,
+    moe_decode: Option<MoeStatsJson>,
     prefill_profile: Option<PhaseProfileJson>,
     decode_profile: Option<PhaseProfileJson>,
 }
@@ -1778,8 +1887,12 @@ fn run_e2e(
     let mut decode_dispatches_per_run = 0u64;
     let mut last_prefill_bytes_read = 0u64;
     let mut last_decode_bytes_read = 0u64;
+    let mut last_decode_expert_bytes_read = 0u64;
+    let mut last_moe_prefill: Option<MoeExecutionStats> = None;
+    let mut last_moe_decode: Option<MoeExecutionStats> = None;
 
     model.reset_residency_counters();
+    model.reset_moe_stats();
 
     for rep_idx in 0..reps {
         if rep_idx + 1 == reps {
@@ -1804,6 +1917,7 @@ fn run_e2e(
         if let Some(p) = &profiler {
             p.reset();
         }
+        model.reset_moe_stats();
         let disp_pre_before = model.backend().thread_pool_stats().parallel_dispatches;
         let read_pre_before = model.residency_stats().user_space_bytes_read;
         let t_prefill = Instant::now();
@@ -1813,6 +1927,7 @@ fn run_e2e(
             model.prefill(&prompt_ids, &mut cache)?
         };
         let rep_prefill_s = t_prefill.elapsed().as_secs_f64();
+        last_moe_prefill = model.moe_stats();
         last_prefill_bytes_read = model
             .residency_stats()
             .user_space_bytes_read
@@ -1849,8 +1964,11 @@ fn run_e2e(
         if let Some(p) = &profiler {
             p.reset();
         }
+        model.reset_moe_stats();
         let disp_dec_before = model.backend().thread_pool_stats().parallel_dispatches;
-        let read_dec_before = model.residency_stats().user_space_bytes_read;
+        let rstats_before_dec = model.residency_stats();
+        let read_dec_before = rstats_before_dec.user_space_bytes_read;
+        let exp_read_dec_before = rstats_before_dec.expert_storage_bytes_read;
         let mut rep_decode_s = 0.0f64;
         decode_steps = 0;
         for _ in 1..gen_tokens {
@@ -1879,15 +1997,19 @@ fn run_e2e(
             detok_ns += t_d.elapsed().as_nanos() as u64;
             detok_calls += 1;
         }
+        last_moe_decode = model.moe_stats();
         decode_dispatches_per_run = model
             .backend()
             .thread_pool_stats()
             .parallel_dispatches
             .saturating_sub(disp_dec_before);
-        last_decode_bytes_read = model
-            .residency_stats()
+        let rstats_after_dec = model.residency_stats();
+        last_decode_bytes_read = rstats_after_dec
             .user_space_bytes_read
             .saturating_sub(read_dec_before);
+        last_decode_expert_bytes_read = rstats_after_dec
+            .expert_storage_bytes_read
+            .saturating_sub(exp_read_dec_before);
         let tail = stream_decoder.finish();
         if !tail.is_empty() {
             let (safe, _) = stop_filter.push(&tail);
@@ -1936,9 +2058,35 @@ fn run_e2e(
     } else {
         0.0
     };
-    // Effective unique weight bandwidth during single-token decode (bytes/tok * tok/s).
+    let rstats_final = model.residency_stats();
+    // Logical active weight traffic during single-token decode: for dense models
+    // this equals unique_weight_bytes; for sparse MoE models this uses shared +
+    // router + actual per-token active expert bytes processed (NEVER the whole MoE total).
+    let (
+        decode_active_weight_bytes_per_token,
+        decode_shared_bytes_per_tok,
+        decode_expert_bytes_per_tok,
+    ) = if let Some(ref md) = last_moe_decode {
+        let shared_plus_router = rstats_final
+            .shared_model_weight_bytes
+            .saturating_add(rstats_final.router_weight_bytes);
+        let exp_per_tok = if decode_steps > 0 {
+            md.expert_param_bytes_processed / (decode_steps as u64)
+        } else {
+            0
+        };
+        (
+            shared_plus_router.saturating_add(exp_per_tok),
+            shared_plus_router,
+            exp_per_tok,
+        )
+    } else {
+        (model.unique_weight_bytes(), model.unique_weight_bytes(), 0)
+    };
     let decode_effective_weight_gb_s =
-        (model.unique_weight_bytes() as f64 * decode_tok_per_s) / 1e9;
+        (decode_active_weight_bytes_per_token as f64 * decode_tok_per_s) / 1e9;
+    let decode_shared_gb_s = (decode_shared_bytes_per_tok as f64 * decode_tok_per_s) / 1e9;
+    let decode_expert_gb_s = (decode_expert_bytes_per_tok as f64 * decode_tok_per_s) / 1e9;
     let prefill_sync_overhead_ms = prefill_profile
         .as_ref()
         .and_then(|p| p.ops.iter().find(|o| o.op == "thread_pool_sync"))
@@ -1954,6 +2102,10 @@ fn run_e2e(
         profile_mode,
         sampling_mode,
         architecture_profile: format!("{:?}", model.profile()),
+        is_moe: cfg.is_moe(),
+        expert_count: cfg.moe().map(|m| m.expert_count),
+        experts_per_token: cfg.moe().map(|m| m.experts_per_token),
+        expert_intermediate_size: cfg.moe().map(|m| m.expert_intermediate_size),
         layers: cfg.layer_count,
         hidden_size: cfg.hidden_size,
         intermediate_size: cfg.intermediate_size,
@@ -1994,7 +2146,10 @@ fn run_e2e(
             0.0
         },
         decode_tok_per_s,
+        decode_active_weight_bytes_per_token,
         decode_effective_weight_gb_s,
+        decode_shared_gb_s,
+        decode_expert_gb_s,
         transformed_weight_bytes: krep.transformed_weight_bytes,
         peak_temp_buffer_bytes: krep.peak_temp_buffer_bytes,
         peak_worker_scratch_bytes: krep.peak_worker_scratch_bytes,
@@ -2035,11 +2190,14 @@ fn run_e2e(
         kv_growth_copied_bytes: kv_det.growth_copied_bytes,
         kv_growth_time_ms: kv_det.growth_time_ns as f64 / 1e6,
         residency: ResidencyReportJson::from_stats(
-            &model.residency_stats(),
+            &rstats_final,
             last_prefill_bytes_read,
             last_decode_bytes_read,
+            last_decode_expert_bytes_read,
             decode_steps,
         ),
+        moe_prefill: last_moe_prefill.map(MoeStatsJson::from),
+        moe_decode: last_moe_decode.map(MoeStatsJson::from),
         prefill_profile,
         decode_profile,
     };
@@ -3952,11 +4110,377 @@ fn run_stability(
     Ok(())
 }
 
+#[derive(Serialize)]
+struct MoeGroupingRow {
+    prompt_len: usize,
+    per_token_ms: f64,
+    grouped_ms: f64,
+    speedup: f64,
+    per_token_tok_per_s: f64,
+    grouped_tok_per_s: f64,
+    max_abs_err: f64,
+    cosine_sim: f64,
+    top1_match: bool,
+    moe_grouped_stats: Option<MoeStatsJson>,
+}
+
+#[derive(Serialize)]
+struct MoeGroupingReport {
+    model_path: String,
+    cpu_mode: String,
+    active_tier: String,
+    threads: usize,
+    residency_policy: String,
+    rows: Vec<MoeGroupingRow>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_bench_moe_grouping(
+    model_path: PathBuf,
+    snapshot_dir: Option<PathBuf>,
+    prompt_text: Option<String>,
+    prompt_ids_override: Option<Vec<u32>>,
+    prompt_len: usize,
+    cpu_mode: CpuExecutionMode,
+    threads: ThreadCount,
+    residency_cfg: WeightResidencyConfig,
+    reps: usize,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut reader =
+        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
+    let tokenizer = Tokenizer::from_rif(&mut reader)?;
+    let max_weight_bytes = residency_cfg.weight_memory_budget.unwrap_or(16 << 30);
+    let backend = CpuBackend::try_with_config(
+        CpuBackendConfig {
+            max_weight_bytes,
+            ..CpuBackendConfig::default()
+        }
+        .with_mode(cpu_mode)
+        .with_thread_count(threads),
+    )?;
+    let model = DecoderModel::load_from_reader_with_residency(reader, &residency_cfg, backend)?;
+    let (pids, _) = build_prompt_ids(
+        &tokenizer,
+        prompt_text.as_deref(),
+        prompt_ids_override.as_deref(),
+        prompt_len,
+    )?;
+
+    let reps = reps.max(1);
+    let mut per_tok_samples = Vec::with_capacity(reps);
+    let mut grouped_samples = Vec::with_capacity(reps);
+    let mut per_tok_logits = Vec::new();
+    let mut grouped_logits = Vec::new();
+
+    for _ in 0..reps {
+        model.reset_moe_stats();
+        let t0 = Instant::now();
+        per_tok_logits = model.forward_moe_per_token_last_logits(&pids)?;
+        per_tok_samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+
+        model.reset_moe_stats();
+        let t1 = Instant::now();
+        grouped_logits = model.forward_last_logits(&pids)?;
+        grouped_samples.push(t1.elapsed().as_secs_f64() * 1000.0);
+    }
+    let moe_grouped_stats = model.moe_stats().map(MoeStatsJson::from);
+    let (max_abs, _mean_abs, cos, top1, _) = logit_metrics(&per_tok_logits, &grouped_logits);
+    let pt_ms = median(&mut per_tok_samples);
+    let grp_ms = median(&mut grouped_samples);
+    let krep = model.backend().kernel_report();
+    let row = MoeGroupingRow {
+        prompt_len: pids.len(),
+        per_token_ms: pt_ms,
+        grouped_ms: grp_ms,
+        speedup: pt_ms / grp_ms.max(1e-9),
+        per_token_tok_per_s: pids.len() as f64 / (pt_ms / 1000.0).max(1e-9),
+        grouped_tok_per_s: pids.len() as f64 / (grp_ms / 1000.0).max(1e-9),
+        max_abs_err: max_abs,
+        cosine_sim: cos,
+        top1_match: top1,
+        moe_grouped_stats,
+    };
+    let report = MoeGroupingReport {
+        model_path: model_path.display().to_string(),
+        cpu_mode: krep.execution_mode.as_str().into(),
+        active_tier: krep.active_tier.as_str().into(),
+        threads: krep.worker_count,
+        residency_policy: model.residency_policy().as_str().into(),
+        rows: vec![row],
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        let r = &report.rows[0];
+        println!(
+            "moe_grouping len={} per_tok={:.2}ms grouped={:.2}ms speedup={:.2}x max_abs={:.2e} top1={}",
+            r.prompt_len, r.per_token_ms, r.grouped_ms, r.speedup, r.max_abs_err, r.top1_match
+        );
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct SyntheticRoutingDistRow {
+    distribution: String,
+    encoding: String,
+    tokens: usize,
+    expert_count: usize,
+    top_k: usize,
+    active_experts: usize,
+    min_batch: usize,
+    max_batch: usize,
+    topk_ms: f64,
+    dispatch_ms: f64,
+    compute_ms: f64,
+    aggregation_ms: f64,
+    total_ms: f64,
+    per_token_total_ms: f64,
+    grouping_speedup: f64,
+}
+
+#[derive(Serialize)]
+struct SyntheticRoutingDistReport {
+    note: String,
+    active_tier: String,
+    threads: usize,
+    hidden_size: usize,
+    expert_intermediate_size: usize,
+    rows: Vec<SyntheticRoutingDistRow>,
+}
+
+fn run_bench_moe_routing_dist(
+    threads: ThreadCount,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Synthetic Dhir-5B single-layer geometry (H=2560, I=1536, E=12, k=2, M=32)
+    // kept strictly separate from real trained-model routing traces.
+    let hidden = 2560usize;
+    let inter = 1536usize;
+    let expert_count = 12usize;
+    let top_k = 2usize;
+    let seq_len = 32usize;
+    let moe_cfg = MoeConfig {
+        expert_count,
+        experts_per_token: top_k,
+        expert_intermediate_size: inter,
+        routing: RoutingConfig {
+            function: RouterScoreFunction::Softmax,
+            selection: TopKSelectionOrder::AfterScoring,
+            normalize_topk_weights: true,
+            scale: 1.0,
+            router_bias: false,
+        },
+    };
+    let backend = CpuBackend::try_with_config(
+        CpuBackendConfig::default()
+            .with_mode(CpuExecutionMode::Optimized)
+            .with_thread_count(threads),
+    )?;
+    let krep = backend.kernel_report();
+    let x = CpuTensor::from_vec(
+        vec![seq_len, hidden],
+        (0..seq_len * hidden)
+            .map(|i| ((i % 37) as f32 - 18.0) * 0.03)
+            .collect(),
+    )?;
+
+    // Build synthetic router logits producing each required Workload H distribution.
+    let build_logits = |kind: &str| -> Vec<f32> {
+        let mut logits = vec![-10.0f32; seq_len * expert_count];
+        for t in 0..seq_len {
+            let (e0, e1) = match kind {
+                "concentrated" | "repeated" => (0, 1),
+                "uniform" | "balanced" => ((t * 2) % expert_count, (t * 2 + 1) % expert_count),
+                "changing" => (t % expert_count, (t + 5) % expert_count),
+                "imbalanced" => {
+                    if t < 24 {
+                        (0, 1)
+                    } else {
+                        ((t - 22) % expert_count, (t - 21) % expert_count)
+                    }
+                }
+                _ => unreachable!(),
+            };
+            logits[t * expert_count + e0] = 6.0;
+            logits[t * expert_count + e1] = 4.5;
+        }
+        logits
+    };
+
+    let mut rows = Vec::new();
+    for enc_label in ["Q4_K", "Q8_0"] {
+        let block_enc = if enc_label == "Q4_K" {
+            BlockEncoding::Q4_K
+        } else {
+            BlockEncoding::Q8_0
+        };
+        let mut experts = Vec::with_capacity(expert_count);
+        for e in 0..expert_count {
+            let g_raw = make_packed(block_enc, (inter * hidden) / block_enc.block_elements());
+            let u_raw = make_packed(block_enc, (inter * hidden) / block_enc.block_elements());
+            let d_raw = make_packed(block_enc, (hidden * inter) / block_enc.block_elements());
+            let _ = e;
+            experts.push((
+                backend.upload_quantized_weight(block_enc, vec![inter, hidden], g_raw)?,
+                backend.upload_quantized_weight(block_enc, vec![inter, hidden], u_raw)?,
+                backend.upload_quantized_weight(block_enc, vec![hidden, inter], d_raw)?,
+            ));
+        }
+
+        for dist in [
+            "concentrated",
+            "uniform",
+            "repeated",
+            "changing",
+            "balanced",
+            "imbalanced",
+        ] {
+            let logits = build_logits(dist);
+            let t_topk = Instant::now();
+            let (plan, _) = compute_routing_plan(&logits, seq_len, &moe_cfg, false)?;
+            let topk_ms = t_topk.elapsed().as_secs_f64() * 1000.0;
+
+            let min_b = plan
+                .active_batches
+                .iter()
+                .map(|b| b.token_indices.len())
+                .min()
+                .unwrap_or(0);
+            let max_b = plan
+                .active_batches
+                .iter()
+                .map(|b| b.token_indices.len())
+                .max()
+                .unwrap_or(0);
+
+            let mut disp_samples = Vec::new();
+            let mut comp_samples = Vec::new();
+            let mut agg_samples = Vec::new();
+            let mut tot_samples = Vec::new();
+            for _ in 0..3 {
+                let mut accum = backend.zeros(vec![seq_len, hidden])?;
+                let mut d_ns = 0u64;
+                let mut c_ns = 0u64;
+                let mut a_ns = 0u64;
+                let t_all = Instant::now();
+                for batch in &plan.active_batches {
+                    let (ref gw, ref uw, ref dw) = experts[batch.expert_id];
+                    let td = Instant::now();
+                    let xin = backend.gather_rows(&x, &batch.token_indices)?;
+                    d_ns += td.elapsed().as_nanos() as u64;
+
+                    let tc = Instant::now();
+                    let mut gu = backend.linear_grouped(
+                        &xin,
+                        &[
+                            LinearProjection::new(gw, None),
+                            LinearProjection::new(uw, None),
+                        ],
+                    )?;
+                    let up = gu.pop().unwrap();
+                    let gate = gu.pop().unwrap();
+                    let act = backend.swiglu(&gate, &up)?;
+                    let out = backend.linear(&act, dw, None)?;
+                    c_ns += tc.elapsed().as_nanos() as u64;
+
+                    let ta = Instant::now();
+                    backend.scatter_add_weighted_rows(
+                        &mut accum,
+                        &out,
+                        &batch.token_indices,
+                        &batch.weights,
+                    )?;
+                    a_ns += ta.elapsed().as_nanos() as u64;
+                }
+                tot_samples.push(t_all.elapsed().as_secs_f64() * 1000.0);
+                disp_samples.push(d_ns as f64 / 1e6);
+                comp_samples.push(c_ns as f64 / 1e6);
+                agg_samples.push(a_ns as f64 / 1e6);
+                black_box(accum);
+            }
+
+            // Per-token baseline for identical synthetic route assignments.
+            let mut pt_samples = Vec::new();
+            for _ in 0..2 {
+                let mut accum = backend.zeros(vec![seq_len, hidden])?;
+                let t_pt = Instant::now();
+                for tok in 0..seq_len {
+                    let xin = backend.gather_rows(&x, &[tok])?;
+                    for (&eid, &w) in plan.selected_experts[tok]
+                        .iter()
+                        .zip(plan.selected_weights[tok].iter())
+                    {
+                        let (ref gw, ref uw, ref dw) = experts[eid];
+                        let mut gu = backend.linear_grouped(
+                            &xin,
+                            &[
+                                LinearProjection::new(gw, None),
+                                LinearProjection::new(uw, None),
+                            ],
+                        )?;
+                        let up = gu.pop().unwrap();
+                        let gate = gu.pop().unwrap();
+                        let act = backend.swiglu(&gate, &up)?;
+                        let out = backend.linear(&act, dw, None)?;
+                        backend.scatter_add_weighted_rows(&mut accum, &out, &[tok], &[w])?;
+                    }
+                }
+                pt_samples.push(t_pt.elapsed().as_secs_f64() * 1000.0);
+                black_box(accum);
+            }
+
+            let tot_ms = median(&mut tot_samples);
+            let pt_ms = median(&mut pt_samples);
+            rows.push(SyntheticRoutingDistRow {
+                distribution: dist.into(),
+                encoding: enc_label.into(),
+                tokens: seq_len,
+                expert_count,
+                top_k,
+                active_experts: plan.active_expert_count(),
+                min_batch: min_b,
+                max_batch: max_b,
+                topk_ms,
+                dispatch_ms: median(&mut disp_samples),
+                compute_ms: median(&mut comp_samples),
+                aggregation_ms: median(&mut agg_samples),
+                total_ms: tot_ms,
+                per_token_total_ms: pt_ms,
+                grouping_speedup: pt_ms / tot_ms.max(1e-9),
+            });
+        }
+    }
+
+    let report = SyntheticRoutingDistReport {
+        note: "Synthetic routing distributions (Workload H), separate from trained-model routing"
+            .into(),
+        active_tier: krep.active_tier.as_str().into(),
+        threads: krep.worker_count,
+        hidden_size: hidden,
+        expert_intermediate_size: inter,
+        rows,
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        for r in &report.rows {
+            println!(
+                "{:<13} {:<4} active={:>2} batch=[{},{}] grouped={:>6.2}ms per_tok={:>6.2}ms ({:.2}x)",
+                r.distribution, r.encoding, r.active_experts, r.min_batch, r.max_batch,
+                r.total_ms, r.per_token_total_ms, r.grouping_speedup
+            );
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(subcmd) = args.first().map(String::as_str) else {
         return Err(
-            "expected subcommand: hardware | micro | threading | bench-elementwise | bench-attention | bench-dhir-attention | bench-kvcache | bench-grouped | e2e | overhead | verify | stability"
+            "expected subcommand: hardware | micro | threading | bench-elementwise | bench-attention | bench-dhir-attention | bench-kvcache | bench-grouped | bench-moe-grouping | bench-moe-routing-dist | e2e | overhead | verify | stability"
                 .into(),
         );
     };
@@ -4148,6 +4672,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "bench-dhir-attention" => run_bench_attention(json, true),
         "bench-kvcache" => run_bench_kvcache(json),
         "bench-grouped" => run_bench_grouped(json),
+        "bench-moe-routing-dist" => run_bench_moe_routing_dist(threads, json),
+        "bench-moe-grouping" => {
+            let mut residency_cfg = match weight_residency {
+                WeightResidencyPolicy::Resident => WeightResidencyConfig::resident(),
+                WeightResidencyPolicy::Mapped => WeightResidencyConfig::mapped(),
+                WeightResidencyPolicy::Streaming => {
+                    WeightResidencyConfig::streaming(weight_memory_budget.unwrap_or(1 << 30))
+                }
+                WeightResidencyPolicy::Hybrid => {
+                    WeightResidencyConfig::hybrid(weight_memory_budget.unwrap_or(2 << 30))
+                        .with_hybrid_cache_policy(hybrid_cache_policy)
+                }
+            };
+            if let Some(budget) = weight_memory_budget {
+                residency_cfg = residency_cfg.with_budget(budget);
+            }
+            if let Some(depth) = weight_prefetch_depth {
+                residency_cfg = residency_cfg.with_prefetch_depth(depth);
+            }
+            run_bench_moe_grouping(
+                model_path.ok_or("missing --model")?,
+                snapshot_dir,
+                prompt_text,
+                prompt_ids_override,
+                prompt_len,
+                cpu_mode,
+                threads,
+                residency_cfg,
+                reps,
+                json,
+            )
+        }
         "e2e" => {
             let mut residency_cfg = match weight_residency {
                 WeightResidencyPolicy::Resident => WeightResidencyConfig::resident(),

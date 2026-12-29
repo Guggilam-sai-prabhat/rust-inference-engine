@@ -1,8 +1,10 @@
 use crate::config::DecoderConfig;
+use crate::moe::{compute_routing_plan, LayerRoutingTrace, MoeExecutionStats, MoeExecutionTracker};
 use crate::preflight::DecoderPreflight;
 use crate::residency::{
-    ExecutionPlan, ExecutionStage, HybridCachePolicy, LayerRoleOwners, LayerStreamingGranularity,
-    ResidencyStats, WeightResidencyConfig, WeightResidencyManager, WeightResidencyPolicy,
+    ExecutionPlan, ExecutionStage, ExpertRoleOwners, HybridCachePolicy, LayerFfnOwners,
+    LayerRoleOwners, LayerStreamingGranularity, ResidencyStats, WeightResidencyConfig,
+    WeightResidencyManager, WeightResidencyPolicy,
 };
 use crate::{ModelError, Result};
 use engine_backend::{
@@ -20,6 +22,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Callback observing per-expert intermediate tensors (`layer_idx`, `expert_id`,
+/// stage label `"gate"|"up"|"swiglu"|"down"`, tensor).
+type ExpertTensorObserver<'a, T> = dyn FnMut(usize, usize, &'static str, &T) + 'a;
+
 /// Per-encoding aggregate count and byte residency for a loaded model's unique
 /// weight owners (aliases are counted once under their owner).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +33,25 @@ pub struct WeightEncodingSummary {
     pub encoding: WeightEncoding,
     pub owner_count: usize,
     pub byte_len: u64,
+}
+
+struct ExpertWeights<B: Backend> {
+    gate: B::Weight,
+    up: B::Weight,
+    down: B::Weight,
+    byte_len: u64,
+}
+
+enum DecoderLayerFfn<B: Backend> {
+    Dense {
+        ffn_gate: B::Weight,
+        ffn_up: B::Weight,
+        ffn_down: B::Weight,
+    },
+    Moe {
+        router: B::Weight,
+        experts: Vec<ExpertWeights<B>>,
+    },
 }
 
 struct DecoderLayer<B: Backend> {
@@ -38,9 +63,19 @@ struct DecoderLayer<B: Backend> {
     attn_q_norm: Option<B::Weight>,
     attn_k_norm: Option<B::Weight>,
     ffn_norm: B::Weight,
-    ffn_gate: B::Weight,
-    ffn_up: B::Weight,
-    ffn_down: B::Weight,
+    ffn: DecoderLayerFfn<B>,
+}
+
+enum LayerFfnRefs<'a, B: Backend> {
+    Dense {
+        ffn_gate: &'a B::Weight,
+        ffn_up: &'a B::Weight,
+        ffn_down: &'a B::Weight,
+    },
+    Moe {
+        router: &'a B::Weight,
+        experts: &'a [ExpertWeights<B>],
+    },
 }
 
 struct LayerWeightRefs<'a, B: Backend> {
@@ -52,14 +87,24 @@ struct LayerWeightRefs<'a, B: Backend> {
     attn_q_norm: Option<&'a B::Weight>,
     attn_k_norm: Option<&'a B::Weight>,
     ffn_norm: &'a B::Weight,
-    ffn_gate: &'a B::Weight,
-    ffn_up: &'a B::Weight,
-    ffn_down: &'a B::Weight,
+    ffn: LayerFfnRefs<'a, B>,
 }
 
 impl<B: Backend> DecoderLayer<B> {
     #[inline]
     fn as_refs(&self) -> LayerWeightRefs<'_, B> {
+        let ffn = match &self.ffn {
+            DecoderLayerFfn::Dense {
+                ffn_gate,
+                ffn_up,
+                ffn_down,
+            } => LayerFfnRefs::Dense {
+                ffn_gate,
+                ffn_up,
+                ffn_down,
+            },
+            DecoderLayerFfn::Moe { router, experts } => LayerFfnRefs::Moe { router, experts },
+        };
         LayerWeightRefs {
             attention_norm: &self.attention_norm,
             attn_q: &self.attn_q,
@@ -69,9 +114,7 @@ impl<B: Backend> DecoderLayer<B> {
             attn_q_norm: self.attn_q_norm.as_ref(),
             attn_k_norm: self.attn_k_norm.as_ref(),
             ffn_norm: &self.ffn_norm,
-            ffn_gate: &self.ffn_gate,
-            ffn_up: &self.ffn_up,
-            ffn_down: &self.ffn_down,
+            ffn,
         }
     }
 }
@@ -91,8 +134,8 @@ enum ModelWeights<B: Backend> {
     Managed(Arc<WeightResidencyManager<B>>),
 }
 
-/// Hardware-neutral Llama / Dhir causal decoder loaded from a validated RIF 1.1
-/// artifact and executed purely through `B: Backend`.
+/// Hardware-neutral Llama / Dhir / MoE causal decoder loaded from a validated
+/// RIF 1.1 artifact and executed purely through `B: Backend`.
 pub struct DecoderModel<B: Backend> {
     backend: B,
     profile: Profile,
@@ -103,6 +146,7 @@ pub struct DecoderModel<B: Backend> {
     unique_owner_count: usize,
     shared_output_owner: bool,
     weight_encodings: Vec<WeightEncodingSummary>,
+    moe_tracker: Option<Arc<MoeExecutionTracker>>,
 }
 
 impl<B: Backend> DecoderModel<B> {
@@ -235,6 +279,13 @@ impl<B: Backend> DecoderModel<B> {
         let logical_weight_bytes = plan.total_logical_weight_bytes;
         let unique_owner_count = plan.owners.len();
         let shared_output_owner = plan.token_embedding == plan.output_weight;
+        let moe_tracker = config.moe().map(|moe| {
+            Arc::new(MoeExecutionTracker::new(
+                config.layer_count,
+                moe.expert_count,
+                moe.experts_per_token,
+            ))
+        });
 
         Ok(Self {
             backend,
@@ -246,6 +297,7 @@ impl<B: Backend> DecoderModel<B> {
             unique_owner_count,
             shared_output_owner,
             weight_encodings,
+            moe_tracker,
         })
     }
 
@@ -421,6 +473,35 @@ impl<B: Backend> DecoderModel<B> {
                 Some(id) => Some(get_owner(id)?),
                 None => None,
             };
+            let ffn = match &layer.ffn {
+                LayerFfnOwners::Dense {
+                    ffn_gate,
+                    ffn_up,
+                    ffn_down,
+                    ..
+                } => DecoderLayerFfn::Dense {
+                    ffn_gate: get_owner(*ffn_gate)?,
+                    ffn_up: get_owner(*ffn_up)?,
+                    ffn_down: get_owner(*ffn_down)?,
+                },
+                LayerFfnOwners::Moe {
+                    router, experts, ..
+                } => {
+                    let mut expert_weights = Vec::with_capacity(experts.len());
+                    for exp in experts {
+                        expert_weights.push(ExpertWeights {
+                            gate: get_owner(exp.gate)?,
+                            up: get_owner(exp.up)?,
+                            down: get_owner(exp.down)?,
+                            byte_len: exp.unique_bytes,
+                        });
+                    }
+                    DecoderLayerFfn::Moe {
+                        router: get_owner(*router)?,
+                        experts: expert_weights,
+                    }
+                }
+            };
             layers.push(DecoderLayer {
                 attention_norm: get_owner(layer.attention_norm)?,
                 attn_q: get_owner(layer.attn_q)?,
@@ -430,9 +511,7 @@ impl<B: Backend> DecoderModel<B> {
                 attn_q_norm,
                 attn_k_norm,
                 ffn_norm: get_owner(layer.ffn_norm)?,
-                ffn_gate: get_owner(layer.ffn_gate)?,
-                ffn_up: get_owner(layer.ffn_up)?,
-                ffn_down: get_owner(layer.ffn_down)?,
+                ffn,
             });
         }
 
@@ -459,6 +538,9 @@ impl<B: Backend> DecoderModel<B> {
             effective_prefetch_depth: 0,
             total_model_weight_bytes: unique_weight_bytes,
             total_logical_weight_bytes: logical_weight_bytes,
+            shared_model_weight_bytes: plan.shared_model_weight_bytes,
+            router_weight_bytes: plan.router_weight_bytes,
+            total_expert_weight_bytes: plan.total_expert_weight_bytes,
             minimum_feasible_budget_bytes: unique_weight_bytes,
             configured_budget_bytes: configured_budget,
             permanently_resident_bytes: unique_weight_bytes,
@@ -471,6 +553,11 @@ impl<B: Backend> DecoderModel<B> {
             temporary_io_buffer_bytes: 0,
             backend_owned_weight_bytes: unique_weight_bytes,
             mapped_virtual_bytes: 0,
+            currently_resident_expert_bytes: plan.total_expert_weight_bytes,
+            actively_leased_expert_bytes: 0,
+            prefetched_expert_bytes: 0,
+            evictable_expert_cache_bytes: 0,
+            peak_resident_expert_bytes: plan.total_expert_weight_bytes,
             peak_explicitly_resident_bytes: unique_weight_bytes,
             peak_active_lease_bytes: 0,
             peak_in_flight_bytes: 0,
@@ -486,6 +573,16 @@ impl<B: Backend> DecoderModel<B> {
             user_space_bytes_read: unique_weight_bytes,
             io_read_ops: unique_owner_count as u64,
             coalesced_read_runs: 0,
+            expert_acquisitions: 0,
+            expert_cache_hits: 0,
+            expert_cache_hit_bytes: 0,
+            expert_cache_misses: 0,
+            expert_cache_miss_bytes: 0,
+            expert_evictions: 0,
+            expert_evicted_bytes: 0,
+            expert_storage_bytes_read: plan.total_expert_weight_bytes,
+            expert_acquisition_ns: 0,
+            expert_prefetch_wait_ns: 0,
             prefetch_requests_scheduled: 0,
             prefetch_requests_completed: 0,
             prefetch_hits: 0,
@@ -500,6 +597,13 @@ impl<B: Backend> DecoderModel<B> {
             open_timings,
             model_prepare_ns,
         };
+        let moe_tracker = config.moe().map(|moe| {
+            Arc::new(MoeExecutionTracker::new(
+                config.layer_count,
+                moe.expert_count,
+                moe.experts_per_token,
+            ))
+        });
 
         Ok(Self {
             backend,
@@ -517,6 +621,7 @@ impl<B: Backend> DecoderModel<B> {
             unique_owner_count,
             shared_output_owner,
             weight_encodings,
+            moe_tracker,
         })
     }
 
@@ -571,6 +676,19 @@ impl<B: Backend> DecoderModel<B> {
     pub fn reset_residency_counters(&self) {
         if let ModelWeights::Managed(mgr) = &self.weights {
             mgr.reset_runtime_counters();
+        }
+    }
+
+    /// Cumulative sparse MoE execution counters, timings, and routing buffer
+    /// accounting (`None` for dense decoder models).
+    pub fn moe_stats(&self) -> Option<MoeExecutionStats> {
+        self.moe_tracker.as_ref().map(|t| t.snapshot())
+    }
+
+    /// Reset cumulative sparse MoE execution counters (no-op for dense models).
+    pub fn reset_moe_stats(&self) {
+        if let Some(tracker) = &self.moe_tracker {
+            tracker.reset();
         }
     }
 
@@ -651,6 +769,625 @@ impl<B: Backend> DecoderModel<B> {
         }
     }
 
+    /// Execute one MoE expert FFN on `exp_input` (`[m, hidden_size]`), optionally
+    /// emitting per-expert diagnostic tensors (`gate`, `up`, `swiglu`, `down`).
+    #[allow(clippy::too_many_arguments)]
+    fn execute_expert_ffn_weights(
+        &self,
+        layer_idx: usize,
+        expert_id: usize,
+        exp_input: &B::Tensor,
+        gate_w: &B::Weight,
+        up_w: &B::Weight,
+        down_w: &B::Weight,
+        expert_observer: &mut Option<&mut ExpertTensorObserver<'_, B::Tensor>>,
+    ) -> Result<B::Tensor> {
+        let mut gate_up = self.backend.linear_grouped(
+            exp_input,
+            &[
+                LinearProjection::new(gate_w, None),
+                LinearProjection::new(up_w, None),
+            ],
+        )?;
+        let up = gate_up
+            .pop()
+            .expect("2 grouped Gate/Up projections return 2 tensors");
+        let gate = gate_up
+            .pop()
+            .expect("2 grouped Gate/Up projections return 2 tensors");
+        if let Some(obs) = expert_observer.as_deref_mut() {
+            obs(layer_idx, expert_id, "gate", &gate);
+            obs(layer_idx, expert_id, "up", &up);
+        }
+        let gated = self.backend.swiglu(&gate, &up)?;
+        if let Some(obs) = expert_observer.as_deref_mut() {
+            obs(layer_idx, expert_id, "swiglu", &gated);
+        }
+        let exp_out = self.backend.linear(&gated, down_w, None)?;
+        if let Some(obs) = expert_observer.as_deref_mut() {
+            obs(layer_idx, expert_id, "down", &exp_out);
+        }
+        Ok(exp_out)
+    }
+
+    /// Execute the sparse MoE feed-forward block using resident expert handles.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_moe_ffn_resident(
+        &self,
+        layer_idx: usize,
+        seq_len: usize,
+        normed: &B::Tensor,
+        router: &B::Weight,
+        experts: &[ExpertWeights<B>],
+        group_moe_tokens: bool,
+        observe: &mut impl FnMut(Option<usize>, &'static str, &B::Tensor),
+        routing_observer: &mut Option<&mut dyn FnMut(LayerRoutingTrace)>,
+        expert_observer: &mut Option<&mut ExpertTensorObserver<'_, B::Tensor>>,
+    ) -> Result<B::Tensor> {
+        let moe_cfg = self.config.moe().ok_or_else(|| {
+            ModelError::InvalidModel("MoE layer weights loaded without MoeConfig".into())
+        })?;
+        let hidden_size = self.config.hidden_size;
+
+        let t_router = Instant::now();
+        let router_logits_tensor = self.backend.linear(normed, router, None)?;
+        let router_logits = self.backend.tensor_to_f32_vec(&router_logits_tensor)?;
+        let router_projection_ns = t_router.elapsed().as_nanos() as u64;
+        observe(Some(layer_idx), "router_logits", &router_logits_tensor);
+        drop(router_logits_tensor);
+
+        let t_topk = Instant::now();
+        let capture_probs = routing_observer.is_some();
+        let (plan, probs_opt) =
+            compute_routing_plan(&router_logits, seq_len, moe_cfg, capture_probs)?;
+        let topk_selection_ns = t_topk.elapsed().as_nanos() as u64;
+
+        if let Some(obs) = routing_observer.as_deref_mut() {
+            obs(LayerRoutingTrace {
+                layer_index: layer_idx,
+                num_tokens: seq_len,
+                expert_count: plan.expert_count,
+                experts_per_token: plan.experts_per_token,
+                router_logits,
+                routing_probs: probs_opt.unwrap_or_default(),
+                selected_experts: plan.selected_experts.clone(),
+                selected_weights: plan.selected_weights.clone(),
+                weight_sums: plan.weight_sums.clone(),
+                expert_token_counts: plan.expert_token_counts.clone(),
+            });
+        }
+
+        let mut moe_accum = self.backend.zeros(vec![seq_len, hidden_size])?;
+        let accum_bytes = (seq_len * hidden_size * std::mem::size_of::<f32>()) as u64;
+        let routing_buf_bytes = plan.buffer_bytes();
+        let mut token_dispatch_ns = 0u64;
+        let mut expert_compute_ns = 0u64;
+        let mut expert_aggregation_ns = 0u64;
+        let mut peak_gather_scatter_bytes = 0u64;
+        let mut expert_param_bytes = 0u64;
+
+        if seq_len == 1 && plan.active_batches.len() > 1 {
+            // Single-token decode optimization: every selected expert consumes
+            // the identical `[1, hidden_size]` activation vector, so dispatch
+            // all selected experts' Gate/Up projections in ONE grouped backend
+            // call (halving thread-pool wakeups while preserving bit-exact outputs).
+            let mut projs = Vec::with_capacity(plan.active_batches.len() * 2);
+            for batch in &plan.active_batches {
+                let exp = &experts[batch.expert_id];
+                expert_param_bytes = expert_param_bytes.saturating_add(exp.byte_len);
+                projs.push(LinearProjection::new(&exp.gate, None));
+                projs.push(LinearProjection::new(&exp.up, None));
+            }
+            let t_comp = Instant::now();
+            let mut gate_up_outs = self.backend.linear_grouped(normed, &projs)?;
+            expert_compute_ns =
+                expert_compute_ns.saturating_add(t_comp.elapsed().as_nanos() as u64);
+
+            // Extract pairs in original ascending `expert_id` order.
+            let mut pairs = Vec::with_capacity(plan.active_batches.len());
+            for _ in 0..plan.active_batches.len() {
+                let up = gate_up_outs
+                    .pop()
+                    .expect("grouped expert Gate/Up returns 2 tensors per expert");
+                let gate = gate_up_outs
+                    .pop()
+                    .expect("grouped expert Gate/Up returns 2 tensors per expert");
+                pairs.push((gate, up));
+            }
+            pairs.reverse();
+
+            let row_bytes = (hidden_size * std::mem::size_of::<f32>()) as u64;
+            peak_gather_scatter_bytes = peak_gather_scatter_bytes.max(row_bytes);
+
+            for (batch, (gate, up)) in plan.active_batches.iter().zip(pairs) {
+                let exp = &experts[batch.expert_id];
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "gate", &gate);
+                    obs(layer_idx, batch.expert_id, "up", &up);
+                }
+                let t_c = Instant::now();
+                let gated = self.backend.swiglu(&gate, &up)?;
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "swiglu", &gated);
+                }
+                let exp_out = self.backend.linear(&gated, &exp.down, None)?;
+                expert_compute_ns =
+                    expert_compute_ns.saturating_add(t_c.elapsed().as_nanos() as u64);
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "down", &exp_out);
+                }
+                let t_agg = Instant::now();
+                self.backend.scatter_add_weighted_rows(
+                    &mut moe_accum,
+                    &exp_out,
+                    &batch.token_indices,
+                    &batch.weights,
+                )?;
+                expert_aggregation_ns =
+                    expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+            }
+        } else if group_moe_tokens {
+            // Expert-grouped prefill (and single-expert fallback): run each
+            // active expert once on its contiguous gathered token batch in
+            // strictly ascending `expert_id` order; skip all unused experts.
+            for batch in &plan.active_batches {
+                let exp = &experts[batch.expert_id];
+                expert_param_bytes = expert_param_bytes.saturating_add(exp.byte_len);
+
+                let t_disp = Instant::now();
+                let exp_input = self.backend.gather_rows(normed, &batch.token_indices)?;
+                token_dispatch_ns =
+                    token_dispatch_ns.saturating_add(t_disp.elapsed().as_nanos() as u64);
+                let batch_io_bytes =
+                    (batch.token_indices.len() * hidden_size * std::mem::size_of::<f32>() * 2)
+                        as u64;
+                peak_gather_scatter_bytes = peak_gather_scatter_bytes.max(batch_io_bytes);
+
+                let t_comp = Instant::now();
+                let exp_out = self.execute_expert_ffn_weights(
+                    layer_idx,
+                    batch.expert_id,
+                    &exp_input,
+                    &exp.gate,
+                    &exp.up,
+                    &exp.down,
+                    expert_observer,
+                )?;
+                expert_compute_ns =
+                    expert_compute_ns.saturating_add(t_comp.elapsed().as_nanos() as u64);
+                drop(exp_input);
+
+                let t_agg = Instant::now();
+                self.backend.scatter_add_weighted_rows(
+                    &mut moe_accum,
+                    &exp_out,
+                    &batch.token_indices,
+                    &batch.weights,
+                )?;
+                expert_aggregation_ns =
+                    expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+            }
+        } else {
+            // Un-grouped per-token scalar/baseline reference mode (used to
+            // compare per-token vs expert-grouped prefill under identical routes).
+            let row_io_bytes = (hidden_size * std::mem::size_of::<f32>() * 2) as u64;
+            peak_gather_scatter_bytes = peak_gather_scatter_bytes.max(row_io_bytes);
+            let mut tok_pairs: Vec<(usize, f32)> = Vec::with_capacity(plan.experts_per_token);
+            for tok in 0..seq_len {
+                tok_pairs.clear();
+                for (&eid, &w) in plan.selected_experts[tok]
+                    .iter()
+                    .zip(plan.selected_weights[tok].iter())
+                {
+                    tok_pairs.push((eid, w));
+                }
+                tok_pairs.sort_unstable_by_key(|&(eid, _)| eid);
+                let t_disp = Instant::now();
+                let tok_input = self.backend.gather_rows(normed, &[tok])?;
+                token_dispatch_ns =
+                    token_dispatch_ns.saturating_add(t_disp.elapsed().as_nanos() as u64);
+                for &(eid, w) in &tok_pairs {
+                    let exp = &experts[eid];
+                    expert_param_bytes = expert_param_bytes.saturating_add(exp.byte_len);
+                    let t_comp = Instant::now();
+                    let exp_out = self.execute_expert_ffn_weights(
+                        layer_idx,
+                        eid,
+                        &tok_input,
+                        &exp.gate,
+                        &exp.up,
+                        &exp.down,
+                        expert_observer,
+                    )?;
+                    expert_compute_ns =
+                        expert_compute_ns.saturating_add(t_comp.elapsed().as_nanos() as u64);
+                    let t_agg = Instant::now();
+                    self.backend.scatter_add_weighted_rows(
+                        &mut moe_accum,
+                        &exp_out,
+                        &[tok],
+                        &[w],
+                    )?;
+                    expert_aggregation_ns =
+                        expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+                }
+            }
+        }
+
+        if let Some(tracker) = &self.moe_tracker {
+            tracker.record_layer(
+                layer_idx,
+                &plan,
+                expert_param_bytes,
+                router_projection_ns,
+                topk_selection_ns,
+                token_dispatch_ns,
+                expert_compute_ns,
+                expert_aggregation_ns,
+                routing_buf_bytes,
+                peak_gather_scatter_bytes,
+                accum_bytes,
+            );
+        }
+        observe(Some(layer_idx), "moe_output", &moe_accum);
+        Ok(moe_accum)
+    }
+
+    /// Acquire and execute one selected MoE expert under `mgr`, automatically
+    /// falling back from full-expert (`[gate, up, down]`) -> grouped `[gate, up]`
+    /// and `down` -> sequential `gate` / `up` / `down` when operating under tight
+    /// memory budgets.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_managed_single_expert(
+        &self,
+        mgr: &Arc<WeightResidencyManager<B>>,
+        layer_idx: usize,
+        exp_roles: &ExpertRoleOwners,
+        exp_input: &B::Tensor,
+        dynamic_budget: u64,
+        full_layer_mode: bool,
+        expert_observer: &mut Option<&mut ExpertTensorObserver<'_, B::Tensor>>,
+    ) -> Result<(B::Tensor, u64)> {
+        if full_layer_mode || exp_roles.unique_bytes <= dynamic_budget {
+            let exp_lease = mgr.acquire_owners(&exp_roles.unique_owners, &self.backend)?;
+            let gate_w = exp_lease
+                .get(exp_roles.gate)
+                .expect("leased expert gate weight");
+            let up_w = exp_lease
+                .get(exp_roles.up)
+                .expect("leased expert up weight");
+            let down_w = exp_lease
+                .get(exp_roles.down)
+                .expect("leased expert down weight");
+            let t_comp = Instant::now();
+            let out = self.execute_expert_ffn_weights(
+                layer_idx,
+                exp_roles.expert_index,
+                exp_input,
+                gate_w,
+                up_w,
+                down_w,
+                expert_observer,
+            )?;
+            let comp_ns = t_comp.elapsed().as_nanos() as u64;
+            drop(exp_lease);
+            return Ok((out, comp_ns));
+        }
+
+        // Tight-budget fallback: split [gate, up] and [down] (or all three
+        // individually) while releasing each lease before acquiring the next.
+        let mut comp_ns = 0u64;
+        let (gate, up) = if exp_roles.gate_up_group_bytes <= dynamic_budget {
+            let gu_lease = mgr.acquire_owners(&[exp_roles.gate, exp_roles.up], &self.backend)?;
+            let wg = gu_lease
+                .get(exp_roles.gate)
+                .expect("leased expert gate weight");
+            let wu = gu_lease.get(exp_roles.up).expect("leased expert up weight");
+            let t_c = Instant::now();
+            let mut gu = self.backend.linear_grouped(
+                exp_input,
+                &[
+                    LinearProjection::new(wg, None),
+                    LinearProjection::new(wu, None),
+                ],
+            )?;
+            comp_ns = comp_ns.saturating_add(t_c.elapsed().as_nanos() as u64);
+            let up = gu.pop().expect("2 grouped expert Gate/Up projections");
+            let gate = gu.pop().expect("2 grouped expert Gate/Up projections");
+            drop(gu_lease);
+            (gate, up)
+        } else {
+            let gate = {
+                let l = mgr.acquire_owner(exp_roles.gate, &self.backend)?;
+                let t_c = Instant::now();
+                let g = self.backend.linear(exp_input, l.weight(), None)?;
+                comp_ns = comp_ns.saturating_add(t_c.elapsed().as_nanos() as u64);
+                g
+            };
+            let up = {
+                let l = mgr.acquire_owner(exp_roles.up, &self.backend)?;
+                let t_c = Instant::now();
+                let u = self.backend.linear(exp_input, l.weight(), None)?;
+                comp_ns = comp_ns.saturating_add(t_c.elapsed().as_nanos() as u64);
+                u
+            };
+            (gate, up)
+        };
+        if let Some(obs) = expert_observer.as_deref_mut() {
+            obs(layer_idx, exp_roles.expert_index, "gate", &gate);
+            obs(layer_idx, exp_roles.expert_index, "up", &up);
+        }
+        let t_s = Instant::now();
+        let gated = self.backend.swiglu(&gate, &up)?;
+        comp_ns = comp_ns.saturating_add(t_s.elapsed().as_nanos() as u64);
+        drop(gate);
+        drop(up);
+        if let Some(obs) = expert_observer.as_deref_mut() {
+            obs(layer_idx, exp_roles.expert_index, "swiglu", &gated);
+        }
+        let exp_out = {
+            let d_lease = mgr.acquire_owner(exp_roles.down, &self.backend)?;
+            let t_d = Instant::now();
+            let o = self.backend.linear(&gated, d_lease.weight(), None)?;
+            comp_ns = comp_ns.saturating_add(t_d.elapsed().as_nanos() as u64);
+            o
+        };
+        if let Some(obs) = expert_observer.as_deref_mut() {
+            obs(layer_idx, exp_roles.expert_index, "down", &exp_out);
+        }
+        Ok((exp_out, comp_ns))
+    }
+
+    /// Execute selective MoE expert dispatch under `WeightResidencyManager`,
+    /// acquiring ONLY selected experts (never unselected experts), scheduling
+    /// known next-expert and next-layer shared prefetches, and preserving
+    /// deterministic ascending-`expert_id` weighted aggregation.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_managed_moe_experts(
+        &self,
+        mgr: &Arc<WeightResidencyManager<B>>,
+        layer_idx: usize,
+        seq_len: usize,
+        normed: &B::Tensor,
+        router_logits: Vec<f32>,
+        router_projection_ns: u64,
+        experts: &[ExpertRoleOwners],
+        dynamic_budget: u64,
+        full_layer_mode: bool,
+        group_moe_tokens: bool,
+        observe: &mut impl FnMut(Option<usize>, &'static str, &B::Tensor),
+        routing_observer: &mut Option<&mut dyn FnMut(LayerRoutingTrace)>,
+        expert_observer: &mut Option<&mut ExpertTensorObserver<'_, B::Tensor>>,
+    ) -> Result<B::Tensor> {
+        let moe_cfg = self.config.moe().ok_or_else(|| {
+            ModelError::InvalidModel("MoE layer plan loaded without MoeConfig".into())
+        })?;
+        let hidden_size = self.config.hidden_size;
+
+        let t_topk = Instant::now();
+        let capture_probs = routing_observer.is_some();
+        let (plan, probs_opt) =
+            compute_routing_plan(&router_logits, seq_len, moe_cfg, capture_probs)?;
+        let topk_selection_ns = t_topk.elapsed().as_nanos() as u64;
+
+        if let Some(obs) = routing_observer.as_deref_mut() {
+            obs(LayerRoutingTrace {
+                layer_index: layer_idx,
+                num_tokens: seq_len,
+                expert_count: plan.expert_count,
+                experts_per_token: plan.experts_per_token,
+                router_logits,
+                routing_probs: probs_opt.unwrap_or_default(),
+                selected_experts: plan.selected_experts.clone(),
+                selected_weights: plan.selected_weights.clone(),
+                weight_sums: plan.weight_sums.clone(),
+                expert_token_counts: plan.expert_token_counts.clone(),
+            });
+        }
+
+        let mut moe_accum = self.backend.zeros(vec![seq_len, hidden_size])?;
+        let accum_bytes = (seq_len * hidden_size * std::mem::size_of::<f32>()) as u64;
+        let routing_buf_bytes = plan.buffer_bytes();
+        let mut token_dispatch_ns = 0u64;
+        let mut expert_compute_ns = 0u64;
+        let mut expert_aggregation_ns = 0u64;
+        let mut peak_gather_scatter_bytes = 0u64;
+        let mut expert_param_bytes = 0u64;
+
+        // Single-token decode fast path: if ALL selected experts are already
+        // resident in the residency cache (zero new budget bytes needed), lock
+        // them together and dispatch their Gate/Up projections in one grouped call.
+        let can_group_cached_decode = seq_len == 1
+            && plan.active_batches.len() > 1
+            && plan.active_batches.iter().all(|b| {
+                experts[b.expert_id]
+                    .unique_owners
+                    .iter()
+                    .all(|&id| mgr.is_owner_resident(id))
+            });
+
+        if can_group_cached_decode {
+            if full_layer_mode {
+                mgr.schedule_next_stage_prefetch(ExecutionStage::Layer(layer_idx));
+            }
+            let mut all_owner_ids = Vec::with_capacity(plan.active_batches.len() * 3);
+            for batch in &plan.active_batches {
+                let er = &experts[batch.expert_id];
+                expert_param_bytes = expert_param_bytes.saturating_add(er.unique_bytes);
+                all_owner_ids.extend_from_slice(&er.unique_owners);
+            }
+            let group_lease = mgr.acquire_owners(&all_owner_ids, &self.backend)?;
+            let mut projs = Vec::with_capacity(plan.active_batches.len() * 2);
+            for batch in &plan.active_batches {
+                let er = &experts[batch.expert_id];
+                projs.push(LinearProjection::new(
+                    group_lease.get(er.gate).expect("leased cached expert gate"),
+                    None,
+                ));
+                projs.push(LinearProjection::new(
+                    group_lease.get(er.up).expect("leased cached expert up"),
+                    None,
+                ));
+            }
+            let t_comp = Instant::now();
+            let mut gate_up_outs = self.backend.linear_grouped(normed, &projs)?;
+            expert_compute_ns =
+                expert_compute_ns.saturating_add(t_comp.elapsed().as_nanos() as u64);
+
+            let mut pairs = Vec::with_capacity(plan.active_batches.len());
+            for _ in 0..plan.active_batches.len() {
+                let up = gate_up_outs.pop().expect("2 grouped expert outputs");
+                let gate = gate_up_outs.pop().expect("2 grouped expert outputs");
+                pairs.push((gate, up));
+            }
+            pairs.reverse();
+            peak_gather_scatter_bytes =
+                peak_gather_scatter_bytes.max((hidden_size * std::mem::size_of::<f32>()) as u64);
+
+            for (batch, (gate, up)) in plan.active_batches.iter().zip(pairs) {
+                let er = &experts[batch.expert_id];
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "gate", &gate);
+                    obs(layer_idx, batch.expert_id, "up", &up);
+                }
+                let t_c = Instant::now();
+                let gated = self.backend.swiglu(&gate, &up)?;
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "swiglu", &gated);
+                }
+                let down_w = group_lease.get(er.down).expect("leased cached expert down");
+                let exp_out = self.backend.linear(&gated, down_w, None)?;
+                expert_compute_ns =
+                    expert_compute_ns.saturating_add(t_c.elapsed().as_nanos() as u64);
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "down", &exp_out);
+                }
+                let t_agg = Instant::now();
+                self.backend.scatter_add_weighted_rows(
+                    &mut moe_accum,
+                    &exp_out,
+                    &batch.token_indices,
+                    &batch.weights,
+                )?;
+                expert_aggregation_ns =
+                    expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+            }
+            drop(group_lease);
+        } else if group_moe_tokens {
+            let batch_count = plan.active_batches.len();
+            for (batch_pos, batch) in plan.active_batches.iter().enumerate() {
+                let exp_roles = &experts[batch.expert_id];
+                expert_param_bytes = expert_param_bytes.saturating_add(exp_roles.unique_bytes);
+
+                // Overlap I/O ONLY for known upcoming work: next selected expert
+                // in this layer, or next layer's shared weights + router on the
+                // final active expert (NEVER speculatively loading unselected experts).
+                if full_layer_mode {
+                    if batch_pos + 1 < batch_count {
+                        let next_exp = &experts[plan.active_batches[batch_pos + 1].expert_id];
+                        mgr.schedule_prefetch(next_exp.unique_owners.clone());
+                    } else {
+                        mgr.schedule_next_stage_prefetch(ExecutionStage::Layer(layer_idx));
+                    }
+                }
+
+                let t_disp = Instant::now();
+                let exp_input = self.backend.gather_rows(normed, &batch.token_indices)?;
+                token_dispatch_ns =
+                    token_dispatch_ns.saturating_add(t_disp.elapsed().as_nanos() as u64);
+                let batch_io_bytes =
+                    (batch.token_indices.len() * hidden_size * std::mem::size_of::<f32>() * 2)
+                        as u64;
+                peak_gather_scatter_bytes = peak_gather_scatter_bytes.max(batch_io_bytes);
+
+                let (exp_out, comp_ns) = self.execute_managed_single_expert(
+                    mgr,
+                    layer_idx,
+                    exp_roles,
+                    &exp_input,
+                    dynamic_budget,
+                    full_layer_mode,
+                    expert_observer,
+                )?;
+                expert_compute_ns = expert_compute_ns.saturating_add(comp_ns);
+                drop(exp_input);
+
+                let t_agg = Instant::now();
+                self.backend.scatter_add_weighted_rows(
+                    &mut moe_accum,
+                    &exp_out,
+                    &batch.token_indices,
+                    &batch.weights,
+                )?;
+                expert_aggregation_ns =
+                    expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+            }
+        } else {
+            // Un-grouped per-token execution for Workload E baseline comparisons.
+            let row_io_bytes = (hidden_size * std::mem::size_of::<f32>() * 2) as u64;
+            peak_gather_scatter_bytes = peak_gather_scatter_bytes.max(row_io_bytes);
+            let mut tok_pairs: Vec<(usize, f32)> = Vec::with_capacity(plan.experts_per_token);
+            for tok in 0..seq_len {
+                tok_pairs.clear();
+                for (&eid, &w) in plan.selected_experts[tok]
+                    .iter()
+                    .zip(plan.selected_weights[tok].iter())
+                {
+                    tok_pairs.push((eid, w));
+                }
+                tok_pairs.sort_unstable_by_key(|&(eid, _)| eid);
+                let t_disp = Instant::now();
+                let tok_input = self.backend.gather_rows(normed, &[tok])?;
+                token_dispatch_ns =
+                    token_dispatch_ns.saturating_add(t_disp.elapsed().as_nanos() as u64);
+                for &(eid, w) in &tok_pairs {
+                    let exp_roles = &experts[eid];
+                    expert_param_bytes = expert_param_bytes.saturating_add(exp_roles.unique_bytes);
+                    let (exp_out, comp_ns) = self.execute_managed_single_expert(
+                        mgr,
+                        layer_idx,
+                        exp_roles,
+                        &tok_input,
+                        dynamic_budget,
+                        full_layer_mode,
+                        expert_observer,
+                    )?;
+                    expert_compute_ns = expert_compute_ns.saturating_add(comp_ns);
+                    let t_agg = Instant::now();
+                    self.backend.scatter_add_weighted_rows(
+                        &mut moe_accum,
+                        &exp_out,
+                        &[tok],
+                        &[w],
+                    )?;
+                    expert_aggregation_ns =
+                        expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+                }
+            }
+            if full_layer_mode {
+                mgr.schedule_next_stage_prefetch(ExecutionStage::Layer(layer_idx));
+            }
+        }
+
+        if let Some(tracker) = &self.moe_tracker {
+            tracker.record_layer(
+                layer_idx,
+                &plan,
+                expert_param_bytes,
+                router_projection_ns,
+                topk_selection_ns,
+                token_dispatch_ns,
+                expert_compute_ns,
+                expert_aggregation_ns,
+                routing_buf_bytes,
+                peak_gather_scatter_bytes,
+                accum_bytes,
+            );
+        }
+        observe(Some(layer_idx), "moe_output", &moe_accum);
+        Ok(moe_accum)
+    }
+
     /// Shared transformer-layer mathematical execution (used identically by
     /// `Resident`, `Mapped`, `Streaming`, and `Hybrid` modes for both uncached
     /// and cached forward passes).
@@ -663,7 +1400,10 @@ impl<B: Backend> DecoderModel<B> {
         hidden: B::Tensor,
         w: &LayerWeightRefs<'_, B>,
         cache: Option<&mut B::KvCache>,
+        group_moe_tokens: bool,
         mut observe: impl FnMut(Option<usize>, &'static str, &B::Tensor),
+        routing_observer: &mut Option<&mut dyn FnMut(LayerRoutingTrace)>,
+        expert_observer: &mut Option<&mut ExpertTensorObserver<'_, B::Tensor>>,
     ) -> Result<B::Tensor> {
         let q_heads = self.config.query_heads;
         let kv_heads = self.config.kv_heads;
@@ -673,9 +1413,8 @@ impl<B: Backend> DecoderModel<B> {
         let theta = self.config.rope_theta;
         let attn_scale = (head_dim as f32).powf(-0.5);
 
-        let mut trace = |name, tensor: &B::Tensor| observe(Some(layer_idx), name, tensor);
         let normed = self.backend.rms_norm(&hidden, w.attention_norm, eps)?;
-        trace("input_norm", &normed);
+        observe(Some(layer_idx), "input_norm", &normed);
 
         let mut qkv = self.backend.linear_grouped(
             &normed,
@@ -703,23 +1442,23 @@ impl<B: Backend> DecoderModel<B> {
             .backend
             .reshape(&v, vec![seq_len, kv_heads, head_dim])?;
 
-        trace("query_projection", &q);
-        trace("key_projection", &k);
-        trace("value_projection", &v);
+        observe(Some(layer_idx), "query_projection", &q);
+        observe(Some(layer_idx), "key_projection", &k);
+        observe(Some(layer_idx), "value_projection", &v);
 
         // Preserve Dhir-specific per-head Q/K RMSNorm before RoPE.
         if let (Some(q_norm), Some(k_norm)) = (w.attn_q_norm, w.attn_k_norm) {
             q = self.backend.rms_norm(&q, q_norm, eps)?;
             k = self.backend.rms_norm(&k, k_norm, eps)?;
-            trace("query_norm", &q);
-            trace("key_norm", &k);
+            observe(Some(layer_idx), "query_norm", &q);
+            observe(Some(layer_idx), "key_norm", &k);
         }
 
         // Apply split-half RoPE at the exact absolute position before caching K.
         q = self.backend.rope_split_half(&q, theta, start_pos)?;
         k = self.backend.rope_split_half(&k, theta, start_pos)?;
-        trace("query_rope", &q);
-        trace("key_rope", &k);
+        observe(Some(layer_idx), "query_rope", &q);
+        observe(Some(layer_idx), "key_rope", &k);
 
         let attn = match cache {
             Some(kv) => self
@@ -728,43 +1467,64 @@ impl<B: Backend> DecoderModel<B> {
             None => self.backend.causal_gqa(&q, &k, &v, attn_scale)?,
         };
         let attn = self.backend.reshape(&attn, vec![seq_len, q_width])?;
-        trace("attention", &attn);
+        observe(Some(layer_idx), "attention", &attn);
         let attn_out = self.backend.linear(&attn, w.attn_o, None)?;
-        trace("attention_projection", &attn_out);
+        observe(Some(layer_idx), "attention_projection", &attn_out);
         let hidden = self.backend.add(&hidden, &attn_out)?;
-        trace("attention_residual", &hidden);
+        observe(Some(layer_idx), "attention_residual", &hidden);
 
         let normed = self.backend.rms_norm(&hidden, w.ffn_norm, eps)?;
-        trace("ffn_norm", &normed);
+        observe(Some(layer_idx), "ffn_norm", &normed);
 
-        let mut gate_up = self.backend.linear_grouped(
-            &normed,
-            &[
-                LinearProjection::new(w.ffn_gate, None),
-                LinearProjection::new(w.ffn_up, None),
-            ],
-        )?;
-        let up = gate_up
-            .pop()
-            .expect("2 grouped Gate/Up projections return 2 tensors");
-        let gate = gate_up
-            .pop()
-            .expect("2 grouped Gate/Up projections return 2 tensors");
-        trace("gate", &gate);
-        trace("up", &up);
-        let gated = self.backend.swiglu(&gate, &up)?;
-        trace("swiglu", &gated);
-        let mlp_out = self.backend.linear(&gated, w.ffn_down, None)?;
-        trace("down", &mlp_out);
-        let hidden = self.backend.add(&hidden, &mlp_out)?;
-        trace("output", &hidden);
+        let ffn_out = match &w.ffn {
+            LayerFfnRefs::Dense {
+                ffn_gate,
+                ffn_up,
+                ffn_down,
+            } => {
+                let mut gate_up = self.backend.linear_grouped(
+                    &normed,
+                    &[
+                        LinearProjection::new(ffn_gate, None),
+                        LinearProjection::new(ffn_up, None),
+                    ],
+                )?;
+                let up = gate_up
+                    .pop()
+                    .expect("2 grouped Gate/Up projections return 2 tensors");
+                let gate = gate_up
+                    .pop()
+                    .expect("2 grouped Gate/Up projections return 2 tensors");
+                observe(Some(layer_idx), "gate", &gate);
+                observe(Some(layer_idx), "up", &up);
+                let gated = self.backend.swiglu(&gate, &up)?;
+                observe(Some(layer_idx), "swiglu", &gated);
+                let mlp_out = self.backend.linear(&gated, ffn_down, None)?;
+                observe(Some(layer_idx), "down", &mlp_out);
+                mlp_out
+            }
+            LayerFfnRefs::Moe { router, experts } => self.execute_moe_ffn_resident(
+                layer_idx,
+                seq_len,
+                &normed,
+                router,
+                experts,
+                group_moe_tokens,
+                &mut observe,
+                routing_observer,
+                expert_observer,
+            )?,
+        };
+        let hidden = self.backend.add(&hidden, &ffn_out)?;
+        observe(Some(layer_idx), "output", &hidden);
         Ok(hidden)
     }
 
     /// Operator-group streaming execution for tight budgets smaller than one
-    /// complete transformer layer. Uses grouped `Q/K/V` and `Gate/Up` when the
-    /// combined group fits within the configured budget, and automatically
-    /// selects the mathematically equivalent sequential fallback otherwise.
+    /// complete transformer layer (or MoE stage). Uses grouped `Q/K/V` and
+    /// `Gate/Up` when the combined group fits within the remaining dynamic
+    /// budget, and automatically selects the mathematically equivalent
+    /// sequential fallback otherwise.
     #[allow(clippy::too_many_arguments)]
     fn execute_layer_operator_streaming(
         &self,
@@ -774,7 +1534,10 @@ impl<B: Backend> DecoderModel<B> {
         start_pos: usize,
         hidden: B::Tensor,
         cache: Option<&mut B::KvCache>,
+        group_moe_tokens: bool,
         mut observe: impl FnMut(Option<usize>, &'static str, &B::Tensor),
+        routing_observer: &mut Option<&mut dyn FnMut(LayerRoutingTrace)>,
+        expert_observer: &mut Option<&mut ExpertTensorObserver<'_, B::Tensor>>,
     ) -> Result<B::Tensor> {
         let layer_idx = layer.layer_index;
         let q_heads = self.config.query_heads;
@@ -784,17 +1547,17 @@ impl<B: Backend> DecoderModel<B> {
         let eps = self.config.rms_norm_eps;
         let theta = self.config.rope_theta;
         let attn_scale = (head_dim as f32).powf(-0.5);
-        let budget = mgr.configured_budget_bytes();
-
-        let mut trace = |name, tensor: &B::Tensor| observe(Some(layer_idx), name, tensor);
+        let dynamic_budget = mgr
+            .configured_budget_bytes()
+            .saturating_sub(mgr.stats().permanently_resident_bytes);
 
         let normed = {
             let norm_lease = mgr.acquire_owner(layer.attention_norm, &self.backend)?;
             self.backend.rms_norm(&hidden, norm_lease.weight(), eps)?
         };
-        trace("input_norm", &normed);
+        observe(Some(layer_idx), "input_norm", &normed);
 
-        let (q_lin, k_lin, v_lin) = if layer.qkv_group_bytes <= budget {
+        let (q_lin, k_lin, v_lin) = if layer.qkv_group_bytes <= dynamic_budget {
             let group =
                 mgr.acquire_owners(&[layer.attn_q, layer.attn_k, layer.attn_v], &self.backend)?;
             let wq = group.get(layer.attn_q).expect("leased attn_q");
@@ -838,9 +1601,9 @@ impl<B: Backend> DecoderModel<B> {
         let v = self
             .backend
             .reshape(&v_lin, vec![seq_len, kv_heads, head_dim])?;
-        trace("query_projection", &q);
-        trace("key_projection", &k);
-        trace("value_projection", &v);
+        observe(Some(layer_idx), "query_projection", &q);
+        observe(Some(layer_idx), "key_projection", &k);
+        observe(Some(layer_idx), "value_projection", &v);
 
         if let (Some(qn_id), Some(kn_id)) = (layer.attn_q_norm, layer.attn_k_norm) {
             let qn = mgr.acquire_owner(qn_id, &self.backend)?;
@@ -849,14 +1612,14 @@ impl<B: Backend> DecoderModel<B> {
             let kn = mgr.acquire_owner(kn_id, &self.backend)?;
             k = self.backend.rms_norm(&k, kn.weight(), eps)?;
             drop(kn);
-            trace("query_norm", &q);
-            trace("key_norm", &k);
+            observe(Some(layer_idx), "query_norm", &q);
+            observe(Some(layer_idx), "key_norm", &k);
         }
 
         q = self.backend.rope_split_half(&q, theta, start_pos)?;
         k = self.backend.rope_split_half(&k, theta, start_pos)?;
-        trace("query_rope", &q);
-        trace("key_rope", &k);
+        observe(Some(layer_idx), "query_rope", &q);
+        observe(Some(layer_idx), "key_rope", &k);
 
         let attn = match cache {
             Some(kv) => self
@@ -865,71 +1628,114 @@ impl<B: Backend> DecoderModel<B> {
             None => self.backend.causal_gqa(&q, &k, &v, attn_scale)?,
         };
         let attn = self.backend.reshape(&attn, vec![seq_len, q_width])?;
-        trace("attention", &attn);
+        observe(Some(layer_idx), "attention", &attn);
 
         let attn_out = {
             let o_lease = mgr.acquire_owner(layer.attn_o, &self.backend)?;
             self.backend.linear(&attn, o_lease.weight(), None)?
         };
-        trace("attention_projection", &attn_out);
+        observe(Some(layer_idx), "attention_projection", &attn_out);
         let hidden = self.backend.add(&hidden, &attn_out)?;
-        trace("attention_residual", &hidden);
+        observe(Some(layer_idx), "attention_residual", &hidden);
 
         let normed = {
             let fn_lease = mgr.acquire_owner(layer.ffn_norm, &self.backend)?;
             self.backend.rms_norm(&hidden, fn_lease.weight(), eps)?
         };
-        trace("ffn_norm", &normed);
+        observe(Some(layer_idx), "ffn_norm", &normed);
 
-        let (gate, up) = if layer.gate_up_group_bytes <= budget {
-            let group = mgr.acquire_owners(&[layer.ffn_gate, layer.ffn_up], &self.backend)?;
-            let wg = group.get(layer.ffn_gate).expect("leased ffn_gate");
-            let wu = group.get(layer.ffn_up).expect("leased ffn_up");
-            let mut gu = self.backend.linear_grouped(
-                &normed,
-                &[
-                    LinearProjection::new(wg, None),
-                    LinearProjection::new(wu, None),
-                ],
-            )?;
-            let up = gu.pop().expect("2 grouped Gate/Up projections");
-            let gate = gu.pop().expect("2 grouped Gate/Up projections");
-            (gate, up)
-        } else {
-            let gate = {
-                let l = mgr.acquire_owner(layer.ffn_gate, &self.backend)?;
-                self.backend.linear(&normed, l.weight(), None)?
-            };
-            let up = {
-                let l = mgr.acquire_owner(layer.ffn_up, &self.backend)?;
-                self.backend.linear(&normed, l.weight(), None)?
-            };
-            (gate, up)
+        let ffn_out = match &layer.ffn {
+            LayerFfnOwners::Dense {
+                ffn_gate,
+                ffn_up,
+                ffn_down,
+                gate_up_group_bytes,
+            } => {
+                let (gate, up) = if *gate_up_group_bytes <= dynamic_budget {
+                    let group = mgr.acquire_owners(&[*ffn_gate, *ffn_up], &self.backend)?;
+                    let wg = group.get(*ffn_gate).expect("leased ffn_gate");
+                    let wu = group.get(*ffn_up).expect("leased ffn_up");
+                    let mut gu = self.backend.linear_grouped(
+                        &normed,
+                        &[
+                            LinearProjection::new(wg, None),
+                            LinearProjection::new(wu, None),
+                        ],
+                    )?;
+                    let up = gu.pop().expect("2 grouped Gate/Up projections");
+                    let gate = gu.pop().expect("2 grouped Gate/Up projections");
+                    (gate, up)
+                } else {
+                    let gate = {
+                        let l = mgr.acquire_owner(*ffn_gate, &self.backend)?;
+                        self.backend.linear(&normed, l.weight(), None)?
+                    };
+                    let up = {
+                        let l = mgr.acquire_owner(*ffn_up, &self.backend)?;
+                        self.backend.linear(&normed, l.weight(), None)?
+                    };
+                    (gate, up)
+                };
+                drop(normed);
+                observe(Some(layer_idx), "gate", &gate);
+                observe(Some(layer_idx), "up", &up);
+
+                let gated = self.backend.swiglu(&gate, &up)?;
+                observe(Some(layer_idx), "swiglu", &gated);
+
+                let mlp_out = {
+                    let d_lease = mgr.acquire_owner(*ffn_down, &self.backend)?;
+                    self.backend.linear(&gated, d_lease.weight(), None)?
+                };
+                observe(Some(layer_idx), "down", &mlp_out);
+                mlp_out
+            }
+            LayerFfnOwners::Moe {
+                router, experts, ..
+            } => {
+                let (router_logits, router_projection_ns) = {
+                    let r_lease = mgr.acquire_owner(*router, &self.backend)?;
+                    let t_r = Instant::now();
+                    let r_tensor = self.backend.linear(&normed, r_lease.weight(), None)?;
+                    let logits = self.backend.tensor_to_f32_vec(&r_tensor)?;
+                    let r_ns = t_r.elapsed().as_nanos() as u64;
+                    observe(Some(layer_idx), "router_logits", &r_tensor);
+                    drop(r_tensor);
+                    (logits, r_ns)
+                };
+                self.execute_managed_moe_experts(
+                    mgr,
+                    layer_idx,
+                    seq_len,
+                    &normed,
+                    router_logits,
+                    router_projection_ns,
+                    experts,
+                    dynamic_budget,
+                    false,
+                    group_moe_tokens,
+                    &mut observe,
+                    routing_observer,
+                    expert_observer,
+                )?
+            }
         };
-        drop(normed);
-        trace("gate", &gate);
-        trace("up", &up);
-
-        let gated = self.backend.swiglu(&gate, &up)?;
-        trace("swiglu", &gated);
-
-        let mlp_out = {
-            let d_lease = mgr.acquire_owner(layer.ffn_down, &self.backend)?;
-            self.backend.linear(&gated, d_lease.weight(), None)?
-        };
-        trace("down", &mlp_out);
-        let hidden = self.backend.add(&hidden, &mlp_out)?;
-        trace("output", &hidden);
+        let hidden = self.backend.add(&hidden, &ffn_out)?;
+        observe(Some(layer_idx), "output", &hidden);
         Ok(hidden)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn execute_managed_layers(
         &self,
         mgr: &Arc<WeightResidencyManager<B>>,
         token_ids: &[u32],
         start_pos: usize,
         mut cache: Option<&mut B::KvCache>,
+        group_moe_tokens: bool,
         mut observe: impl FnMut(Option<usize>, &'static str, &B::Tensor),
+        routing_observer: &mut Option<&mut dyn FnMut(LayerRoutingTrace)>,
+        expert_observer: &mut Option<&mut ExpertTensorObserver<'_, B::Tensor>>,
     ) -> Result<B::Tensor> {
         let seq_len = token_ids.len();
         let mut hidden = mgr.embedding_lookup_ranged(token_ids, &self.backend)?;
@@ -940,46 +1746,185 @@ impl<B: Backend> DecoderModel<B> {
         let plan = mgr.plan();
         match mgr.layer_granularity() {
             LayerStreamingGranularity::FullLayer => {
+                let q_heads = self.config.query_heads;
+                let kv_heads = self.config.kv_heads;
+                let head_dim = self.config.head_dim;
+                let q_width = self.config.query_width();
+                let eps = self.config.rms_norm_eps;
+                let theta = self.config.rope_theta;
+                let attn_scale = (head_dim as f32).powf(-0.5);
+                let dynamic_budget = mgr
+                    .configured_budget_bytes()
+                    .saturating_sub(mgr.stats().permanently_resident_bytes);
+
                 for layer_roles in &plan.layers {
-                    let layer_lease = mgr.acquire_layer(layer_roles, &self.backend)?;
-                    mgr.schedule_next_stage_prefetch(ExecutionStage::Layer(
-                        layer_roles.layer_index,
-                    ));
-                    let refs = LayerWeightRefs {
-                        attention_norm: layer_lease
-                            .get(layer_roles.attention_norm)
-                            .expect("leased attention_norm"),
-                        attn_q: layer_lease.get(layer_roles.attn_q).expect("leased attn_q"),
-                        attn_k: layer_lease.get(layer_roles.attn_k).expect("leased attn_k"),
-                        attn_v: layer_lease.get(layer_roles.attn_v).expect("leased attn_v"),
-                        attn_o: layer_lease.get(layer_roles.attn_o).expect("leased attn_o"),
-                        attn_q_norm: layer_roles
-                            .attn_q_norm
-                            .map(|id| layer_lease.get(id).expect("leased attn_q_norm")),
-                        attn_k_norm: layer_roles
-                            .attn_k_norm
-                            .map(|id| layer_lease.get(id).expect("leased attn_k_norm")),
-                        ffn_norm: layer_lease
-                            .get(layer_roles.ffn_norm)
-                            .expect("leased ffn_norm"),
-                        ffn_gate: layer_lease
-                            .get(layer_roles.ffn_gate)
-                            .expect("leased ffn_gate"),
-                        ffn_up: layer_lease.get(layer_roles.ffn_up).expect("leased ffn_up"),
-                        ffn_down: layer_lease
-                            .get(layer_roles.ffn_down)
-                            .expect("leased ffn_down"),
-                    };
-                    hidden = self.execute_layer_with_weights(
-                        layer_roles.layer_index,
-                        seq_len,
-                        start_pos,
-                        hidden,
-                        &refs,
-                        cache.as_deref_mut(),
-                        &mut observe,
-                    )?;
-                    drop(layer_lease);
+                    let layer_idx = layer_roles.layer_index;
+                    match &layer_roles.ffn {
+                        LayerFfnOwners::Dense {
+                            ffn_gate,
+                            ffn_up,
+                            ffn_down,
+                            ..
+                        } => {
+                            let layer_lease = mgr.acquire_layer(layer_roles, &self.backend)?;
+                            mgr.schedule_next_stage_prefetch(ExecutionStage::Layer(layer_idx));
+                            let refs = LayerWeightRefs {
+                                attention_norm: layer_lease
+                                    .get(layer_roles.attention_norm)
+                                    .expect("leased attention_norm"),
+                                attn_q: layer_lease.get(layer_roles.attn_q).expect("leased attn_q"),
+                                attn_k: layer_lease.get(layer_roles.attn_k).expect("leased attn_k"),
+                                attn_v: layer_lease.get(layer_roles.attn_v).expect("leased attn_v"),
+                                attn_o: layer_lease.get(layer_roles.attn_o).expect("leased attn_o"),
+                                attn_q_norm: layer_roles
+                                    .attn_q_norm
+                                    .map(|id| layer_lease.get(id).expect("leased attn_q_norm")),
+                                attn_k_norm: layer_roles
+                                    .attn_k_norm
+                                    .map(|id| layer_lease.get(id).expect("leased attn_k_norm")),
+                                ffn_norm: layer_lease
+                                    .get(layer_roles.ffn_norm)
+                                    .expect("leased ffn_norm"),
+                                ffn: LayerFfnRefs::Dense {
+                                    ffn_gate: layer_lease.get(*ffn_gate).expect("leased ffn_gate"),
+                                    ffn_up: layer_lease.get(*ffn_up).expect("leased ffn_up"),
+                                    ffn_down: layer_lease.get(*ffn_down).expect("leased ffn_down"),
+                                },
+                            };
+                            hidden = self.execute_layer_with_weights(
+                                layer_idx,
+                                seq_len,
+                                start_pos,
+                                hidden,
+                                &refs,
+                                cache.as_deref_mut(),
+                                group_moe_tokens,
+                                &mut observe,
+                                routing_observer,
+                                expert_observer,
+                            )?;
+                            drop(layer_lease);
+                        }
+                        LayerFfnOwners::Moe {
+                            router, experts, ..
+                        } => {
+                            // Stage 1: Acquire ONLY shared attention + norm + router
+                            // weights (never unselected experts!).
+                            let (normed, router_logits, router_projection_ns) = {
+                                let shared_lease = mgr.acquire_layer(layer_roles, &self.backend)?;
+                                let attention_norm = shared_lease
+                                    .get(layer_roles.attention_norm)
+                                    .expect("leased attention_norm");
+                                let attn_q =
+                                    shared_lease.get(layer_roles.attn_q).expect("leased attn_q");
+                                let attn_k =
+                                    shared_lease.get(layer_roles.attn_k).expect("leased attn_k");
+                                let attn_v =
+                                    shared_lease.get(layer_roles.attn_v).expect("leased attn_v");
+                                let attn_o =
+                                    shared_lease.get(layer_roles.attn_o).expect("leased attn_o");
+                                let attn_q_norm = layer_roles
+                                    .attn_q_norm
+                                    .map(|id| shared_lease.get(id).expect("leased attn_q_norm"));
+                                let attn_k_norm = layer_roles
+                                    .attn_k_norm
+                                    .map(|id| shared_lease.get(id).expect("leased attn_k_norm"));
+                                let ffn_norm = shared_lease
+                                    .get(layer_roles.ffn_norm)
+                                    .expect("leased ffn_norm");
+                                let router_w =
+                                    shared_lease.get(*router).expect("leased moe router");
+
+                                let normed_in =
+                                    self.backend.rms_norm(&hidden, attention_norm, eps)?;
+                                observe(Some(layer_idx), "input_norm", &normed_in);
+
+                                let mut qkv = self.backend.linear_grouped(
+                                    &normed_in,
+                                    &[
+                                        LinearProjection::new(attn_q, None),
+                                        LinearProjection::new(attn_k, None),
+                                        LinearProjection::new(attn_v, None),
+                                    ],
+                                )?;
+                                let v = qkv.pop().expect("3 grouped Q/K/V projections");
+                                let k = qkv.pop().expect("3 grouped Q/K/V projections");
+                                let q = qkv.pop().expect("3 grouped Q/K/V projections");
+
+                                let mut q =
+                                    self.backend.reshape(&q, vec![seq_len, q_heads, head_dim])?;
+                                let mut k = self
+                                    .backend
+                                    .reshape(&k, vec![seq_len, kv_heads, head_dim])?;
+                                let v = self
+                                    .backend
+                                    .reshape(&v, vec![seq_len, kv_heads, head_dim])?;
+                                observe(Some(layer_idx), "query_projection", &q);
+                                observe(Some(layer_idx), "key_projection", &k);
+                                observe(Some(layer_idx), "value_projection", &v);
+
+                                if let (Some(qn), Some(kn)) = (attn_q_norm, attn_k_norm) {
+                                    q = self.backend.rms_norm(&q, qn, eps)?;
+                                    k = self.backend.rms_norm(&k, kn, eps)?;
+                                    observe(Some(layer_idx), "query_norm", &q);
+                                    observe(Some(layer_idx), "key_norm", &k);
+                                }
+
+                                q = self.backend.rope_split_half(&q, theta, start_pos)?;
+                                k = self.backend.rope_split_half(&k, theta, start_pos)?;
+                                observe(Some(layer_idx), "query_rope", &q);
+                                observe(Some(layer_idx), "key_rope", &k);
+
+                                let attn = match cache.as_deref_mut() {
+                                    Some(kv) => self.backend.cached_causal_gqa(
+                                        kv, layer_idx, &q, &k, &v, start_pos, attn_scale,
+                                    )?,
+                                    None => self.backend.causal_gqa(&q, &k, &v, attn_scale)?,
+                                };
+                                let attn = self.backend.reshape(&attn, vec![seq_len, q_width])?;
+                                observe(Some(layer_idx), "attention", &attn);
+                                let attn_out = self.backend.linear(&attn, attn_o, None)?;
+                                observe(Some(layer_idx), "attention_projection", &attn_out);
+                                hidden = self.backend.add(&hidden, &attn_out)?;
+                                observe(Some(layer_idx), "attention_residual", &hidden);
+
+                                let ffn_in = self.backend.rms_norm(&hidden, ffn_norm, eps)?;
+                                observe(Some(layer_idx), "ffn_norm", &ffn_in);
+
+                                let t_r = Instant::now();
+                                let r_tensor = self.backend.linear(&ffn_in, router_w, None)?;
+                                let logits = self.backend.tensor_to_f32_vec(&r_tensor)?;
+                                let r_ns = t_r.elapsed().as_nanos() as u64;
+                                observe(Some(layer_idx), "router_logits", &r_tensor);
+                                drop(r_tensor);
+                                // Drop `shared_lease` BEFORE acquiring selected
+                                // experts so tight budgets can immediately reuse
+                                // non-pinned attention capacity for experts.
+                                (ffn_in, logits, r_ns)
+                            };
+
+                            // Stage 2: Selective sparse expert execution (only
+                            // active experts are acquired and executed).
+                            let moe_out = self.execute_managed_moe_experts(
+                                mgr,
+                                layer_idx,
+                                seq_len,
+                                &normed,
+                                router_logits,
+                                router_projection_ns,
+                                experts,
+                                dynamic_budget,
+                                true,
+                                group_moe_tokens,
+                                &mut observe,
+                                routing_observer,
+                                expert_observer,
+                            )?;
+                            drop(normed);
+                            hidden = self.backend.add(&hidden, &moe_out)?;
+                            observe(Some(layer_idx), "output", &hidden);
+                        }
+                    }
                 }
             }
             LayerStreamingGranularity::OperatorGroup => {
@@ -991,7 +1936,10 @@ impl<B: Backend> DecoderModel<B> {
                         start_pos,
                         hidden,
                         cache.as_deref_mut(),
+                        group_moe_tokens,
                         &mut observe,
+                        routing_observer,
+                        expert_observer,
                     )?;
                 }
             }
@@ -1001,10 +1949,13 @@ impl<B: Backend> DecoderModel<B> {
 
     /// Execute an uncached full-sequence forward pass up through the final
     /// transformer block, returning hidden states `[seq_len, hidden_size]`.
-    fn forward_hidden(
+    fn forward_hidden_with_options(
         &self,
         token_ids: &[u32],
+        group_moe_tokens: bool,
         mut observe: impl FnMut(Option<usize>, &'static str, &B::Tensor),
+        mut routing_observer: Option<&mut dyn FnMut(LayerRoutingTrace)>,
+        mut expert_observer: Option<&mut ExpertTensorObserver<'_, B::Tensor>>,
     ) -> Result<B::Tensor> {
         if token_ids.is_empty() {
             return Err(ModelError::InvalidInput(
@@ -1035,13 +1986,25 @@ impl<B: Backend> DecoderModel<B> {
                         hidden,
                         &refs,
                         None,
+                        group_moe_tokens,
                         &mut observe,
+                        &mut routing_observer,
+                        &mut expert_observer,
                     )?;
                 }
                 Ok(hidden)
             }
             ModelWeights::Managed(mgr) => {
-                match self.execute_managed_layers(mgr, token_ids, 0, None, observe) {
+                match self.execute_managed_layers(
+                    mgr,
+                    token_ids,
+                    0,
+                    None,
+                    group_moe_tokens,
+                    observe,
+                    &mut routing_observer,
+                    &mut expert_observer,
+                ) {
                     Ok(h) => Ok(h),
                     Err(err) => {
                         mgr.cancel_pending_prefetch();
@@ -1050,6 +2013,14 @@ impl<B: Backend> DecoderModel<B> {
                 }
             }
         }
+    }
+
+    fn forward_hidden(
+        &self,
+        token_ids: &[u32],
+        observe: impl FnMut(Option<usize>, &'static str, &B::Tensor),
+    ) -> Result<B::Tensor> {
+        self.forward_hidden_with_options(token_ids, true, observe, None, None)
     }
 
     /// Maximum sequence length permitted by both model metadata and backend limits.
@@ -1174,11 +2145,42 @@ impl<B: Backend> DecoderModel<B> {
         Ok(())
     }
 
+    /// Execute prompt prefill while capturing per-layer MoE routing traces.
+    pub fn prefill_observed_routing(
+        &self,
+        prompt_tokens: &[u32],
+        cache: &mut B::KvCache,
+        mut observe_routing: impl FnMut(LayerRoutingTrace),
+    ) -> Result<Vec<f32>> {
+        self.forward_cached_step_observed(prompt_tokens, 0, cache, Some(&mut observe_routing))
+    }
+
+    /// Execute one incremental decode step while capturing per-layer MoE routing traces.
+    pub fn decode_token_observed_routing(
+        &self,
+        token_id: u32,
+        cache: &mut B::KvCache,
+        mut observe_routing: impl FnMut(LayerRoutingTrace),
+    ) -> Result<Vec<f32>> {
+        let pos = cache.seq_len();
+        self.forward_cached_step_observed(&[token_id], pos, cache, Some(&mut observe_routing))
+    }
+
     fn forward_cached_step(
         &self,
         token_ids: &[u32],
         expected_start_pos: usize,
         cache: &mut B::KvCache,
+    ) -> Result<Vec<f32>> {
+        self.forward_cached_step_observed(token_ids, expected_start_pos, cache, None)
+    }
+
+    fn forward_cached_step_observed(
+        &self,
+        token_ids: &[u32],
+        expected_start_pos: usize,
+        cache: &mut B::KvCache,
+        mut routing_observer: Option<&mut dyn FnMut(LayerRoutingTrace)>,
     ) -> Result<Vec<f32>> {
         if token_ids.is_empty() {
             return Err(ModelError::InvalidInput(
@@ -1237,7 +2239,12 @@ impl<B: Backend> DecoderModel<B> {
         // Execute all layers and final projection; cancel pending prefetch and
         // roll back cache atomically on ANY error so failed execution can never
         // leave inconsistent layer lengths.
-        match self.execute_cached_layers_and_logits(token_ids, start_pos, cache) {
+        match self.execute_cached_layers_and_logits(
+            token_ids,
+            start_pos,
+            cache,
+            &mut routing_observer,
+        ) {
             Ok(logits) => {
                 if let Err(err) = self.backend.commit_kv_cache(cache, new_len) {
                     self.cancel_pending_prefetch();
@@ -1259,9 +2266,11 @@ impl<B: Backend> DecoderModel<B> {
         token_ids: &[u32],
         start_pos: usize,
         cache: &mut B::KvCache,
+        routing_observer: &mut Option<&mut dyn FnMut(LayerRoutingTrace)>,
     ) -> Result<Vec<f32>> {
         let seq_len = token_ids.len();
         let eps = self.config.rms_norm_eps;
+        let mut no_expert: Option<&mut ExpertTensorObserver<'_, B::Tensor>> = None;
 
         match &self.weights {
             ModelWeights::Resident(res) => {
@@ -1277,7 +2286,10 @@ impl<B: Backend> DecoderModel<B> {
                         hidden,
                         &refs,
                         Some(cache),
+                        true,
                         |_, _, _| {},
+                        routing_observer,
+                        &mut no_expert,
                     )?;
                 }
                 let last_hidden = if seq_len == 1 {
@@ -1297,7 +2309,10 @@ impl<B: Backend> DecoderModel<B> {
                     token_ids,
                     start_pos,
                     Some(cache),
+                    true,
                     |_, _, _| {},
+                    routing_observer,
+                    &mut no_expert,
                 )?;
                 let last_hidden = if seq_len == 1 {
                     hidden
@@ -1379,6 +2394,82 @@ impl<B: Backend> DecoderModel<B> {
                 };
                 observe(None, "final_norm", &hidden);
                 match mgr.project_vocab_logits(&hidden, &self.backend) {
+                    Ok(logits) => Ok(logits),
+                    Err(err) => {
+                        mgr.cancel_pending_prefetch();
+                        Err(err)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Execute the uncached path with diagnostic tensor, routing, and per-expert
+    /// observation, returning flattened `[seq_len * vocab_size]` FP32 logits.
+    pub fn forward_observed_logits_with_routing(
+        &self,
+        token_ids: &[u32],
+        mut observe_tensor: impl FnMut(Option<usize>, &'static str, &B::Tensor),
+        mut observe_routing: impl FnMut(LayerRoutingTrace),
+        mut observe_expert: impl FnMut(usize, usize, &'static str, &B::Tensor),
+    ) -> Result<Vec<f32>> {
+        let hidden = self.forward_hidden_with_options(
+            token_ids,
+            true,
+            &mut observe_tensor,
+            Some(&mut observe_routing),
+            Some(&mut observe_expert),
+        )?;
+        let eps = self.config.rms_norm_eps;
+        match &self.weights {
+            ModelWeights::Resident(res) => {
+                let hidden = self.backend.rms_norm(&hidden, &res.output_norm, eps)?;
+                observe_tensor(None, "final_norm", &hidden);
+                let logits = self.backend.linear(&hidden, &res.output_weight, None)?;
+                Ok(self.backend.tensor_to_f32_vec(&logits)?)
+            }
+            ModelWeights::Managed(mgr) => {
+                let hidden = {
+                    let norm_lease = mgr.acquire_owner(mgr.plan().output_norm, &self.backend)?;
+                    mgr.schedule_next_stage_prefetch(ExecutionStage::FinalNorm);
+                    self.backend.rms_norm(&hidden, norm_lease.weight(), eps)?
+                };
+                observe_tensor(None, "final_norm", &hidden);
+                match mgr.project_vocab_logits(&hidden, &self.backend) {
+                    Ok(logits) => Ok(logits),
+                    Err(err) => {
+                        mgr.cancel_pending_prefetch();
+                        Err(err)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Execute an uncached forward pass with per-token (non-grouped) MoE expert
+    /// execution and project the final position's logits (used to benchmark
+    /// expert-grouped prefill vs per-token expert execution under identical routes).
+    pub fn forward_moe_per_token_last_logits(&self, token_ids: &[u32]) -> Result<Vec<f32>> {
+        let hidden =
+            self.forward_hidden_with_options(token_ids, false, |_, _, _| {}, None, None)?;
+        let last_hidden = self.backend.slice_last_row(&hidden)?;
+        drop(hidden);
+        let eps = self.config.rms_norm_eps;
+        match &self.weights {
+            ModelWeights::Resident(res) => {
+                let normed = self.backend.rms_norm(&last_hidden, &res.output_norm, eps)?;
+                let logits = self.backend.linear(&normed, &res.output_weight, None)?;
+                Ok(self.backend.tensor_to_f32_vec(&logits)?)
+            }
+            ModelWeights::Managed(mgr) => {
+                let normed = {
+                    let norm_lease = mgr.acquire_owner(mgr.plan().output_norm, &self.backend)?;
+                    mgr.schedule_next_stage_prefetch(ExecutionStage::FinalNorm);
+                    self.backend
+                        .rms_norm(&last_hidden, norm_lease.weight(), eps)?
+                };
+                drop(last_hidden);
+                match mgr.project_vocab_logits(&normed, &self.backend) {
                     Ok(logits) => Ok(logits),
                     Err(err) => {
                         mgr.cancel_pending_prefetch();

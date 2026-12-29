@@ -1,0 +1,197 @@
+{
+  "model": "Dhir-5B-A1.7B Q4_K_M (Hybrid ExpertAware 1.5 GiB)",
+  "throughput_scaling": [
+    {
+      "label": "1T",
+      "worker_count": 1,
+      "prefill_threads": 1,
+      "decode_threads": 1,
+      "prefill_tok_per_s": 7.372410942088953,
+      "decode_tok_per_s": 2.225839293512673,
+      "ttft_ms": 4612.1247,
+      "generated_token_ids": [
+        7506,
+        89828,
+        10113,
+        94296,
+        12895,
+        1390,
+        2147,
+        12897,
+        6090,
+        93629,
+        10715,
+        93129,
+        107623,
+        1677,
+        90370,
+        93129
+      ],
+      "matches_1t_exact": true,
+      "peak_ws_mib": 1580.62
+    },
+    {
+      "label": "2T",
+      "worker_count": 2,
+      "prefill_threads": 2,
+      "decode_threads": 2,
+      "prefill_tok_per_s": 12.88124604990907,
+      "decode_tok_per_s": 3.616641498458479,
+      "ttft_ms": 2639.8866000000003,
+      "generated_token_ids": [
+        7506,
+        89828,
+        10113,
+        94296,
+        12895,
+        1390,
+        2147,
+        12897,
+        6090,
+        93629,
+        10715,
+        93129,
+        107623,
+        1677,
+        90370,
+        93129
+      ],
+      "matches_1t_exact": true,
+      "peak_ws_mib": 1580.9
+    },
+    {
+      "label": "4T",
+      "worker_count": 4,
+      "prefill_threads": 4,
+      "decode_threads": 4,
+      "prefill_tok_per_s": 9.2342578581769,
+      "decode_tok_per_s": 3.172142397726004,
+      "ttft_ms": 3682.7834,
+      "generated_token_ids": [
+        7506,
+        89828,
+        10113,
+        94296,
+        12895,
+        1390,
+        2147,
+        12897,
+        6090,
+        93629,
+        10715,
+        93129,
+        107623,
+        1677,
+        90370,
+        93129
+      ],
+      "matches_1t_exact": true,
+      "peak_ws_mib": 1581.52
+    },
+    {
+      "label": "8T",
+      "worker_count": 8,
+      "prefill_threads": 8,
+      "decode_threads": 8,
+      "prefill_tok_per_s": 10.897197346609369,
+      "decode_tok_per_s": 3.6677164323134424,
+      "ttft_ms": 3120.944,
+      "generated_token_ids": [
+        7506,
+        89828,
+        10113,
+        94296,
+        12895,
+        1390,
+        2147,
+        12897,
+        6090,
+        93629,
+        10715,
+        93129,
+        107623,
+        1677,
+        90370,
+        93129
+      ],
+      "matches_1t_exact": true,
+      "peak_ws_mib": 1581.84
+    },
+    {
+      "label": "auto",
+      "worker_count": 4,
+      "prefill_threads": 4,
+      "decode_threads": 4,
+      "prefill_tok_per_s": 9.329603248194665,
+      "decode_tok_per_s": 3.3719025029227656,
+      "ttft_ms": 3645.0487000000003,
+      "generated_token_ids": [
+        7506,
+        89828,
+        10113,
+        94296,
+        12895,
+        1390,
+        2147,
+        12897,
+        6090,
+        93629,
+        10715,
+        93129,
+        107623,
+        1677,
+        90370,
+        93129
+      ],
+      "matches_1t_exact": true,
+      "peak_ws_mib": 1581.46
+    },
+    {
+      "label": "split_P4_D8",
+      "worker_count": 8,
+      "prefill_threads": 4,
+      "decode_threads": 8,
+      "prefill_tok_per_s": 17.65802726908377,
+      "decode_tok_per_s": 4.967783592218887,
+      "ttft_ms": 1925.7328,
+      "generated_token_ids": [
+        7506,
+        89828,
+        10113,
+        94296,
+        12895,
+        1390,
+        2147,
+        12897,
+        6090,
+        93629,
+        10715,
+        93129,
+        107623,
+        1677,
+        90370,
+        93129
+      ],
+      "matches_1t_exact": true,
+      "peak_ws_mib": 1575.48
+    }
+  ],
+  "full_vocab_logit_determinism": {
+    "1T_vs_1T": {
+      "bit_exact": true,
+      "max_abs": 0.0
+    },
+    "2T_vs_1T": {
+      "bit_exact": true,
+      "max_abs": 0.0
+    },
+    "4T_vs_1T": {
+      "bit_exact": true,
+      "max_abs": 0.0
+    },
+    "8T_vs_1T": {
+      "bit_exact": true,
+      "max_abs": 0.0
+    }
+  }
+}

@@ -9,7 +9,10 @@ mod plan;
 mod policy;
 
 pub use manager::{TransientWeightLease, WeightGroupLease, WeightLease, WeightResidencyManager};
-pub use plan::{ExecutionPlan, ExecutionStage, LayerRoleOwners, OwnerSpec, VOCAB_TILE_ROW_ALIGN};
+pub use plan::{
+    ExecutionPlan, ExecutionStage, ExpertRoleOwners, LayerFfnOwners, LayerRoleOwners,
+    OwnerRoleCategory, OwnerSpec, VOCAB_TILE_ROW_ALIGN,
+};
 pub use policy::{
     HybridCachePolicy, LayerStreamingGranularity, ResidencyBudgetRequirements, ResidencyStats,
     VocabStreamingMode, WeightResidencyConfig, WeightResidencyPolicy,

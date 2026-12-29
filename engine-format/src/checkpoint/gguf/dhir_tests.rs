@@ -173,7 +173,7 @@ fn rejects_unsupported_dhir_semantics_and_bad_roles_before_publication() {
             "general.architecture",
             8,
             string("dhirmoe"),
-            "requires expert tensors and routing",
+            "Dhir MoE GGUF profile",
         ),
         (
             "general.architecture",

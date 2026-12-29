@@ -14,6 +14,7 @@ const MAX_ALIGNMENT: u32 = 1 << 20;
 const MAX_RANK: u32 = 4;
 
 pub(super) enum Value {
+    Bool(bool),
     U32(u32),
     I32(i32),
     F32(f32),
@@ -112,15 +113,12 @@ impl Parsed {
             return Err(unsupported("sharded GGUF (split metadata)"));
         }
         match metadata.get("general.architecture") {
-            Some(Value::String(arch)) if matches!(arch.as_str(), "llama" | "dhir") => {}
-            Some(Value::String(arch)) if arch == "dhirmoe" => {
-                return Err(super::super::ConvertError::UnsupportedArchitecture(
-                    "dhirmoe; Dhir MoE requires expert tensors and routing".into(),
-                ));
-            }
+            Some(Value::String(arch)) if matches!(arch.as_str(), "llama" | "dhir" | "dhirmoe") => {}
             Some(Value::String(arch)) => {
                 return Err(super::super::ConvertError::UnsupportedArchitecture(
-                    format!("{arch}; expected llama or dhir in GGUF general.architecture"),
+                    format!(
+                        "{arch}; expected llama, dhir, or dhirmoe in GGUF general.architecture"
+                    ),
                 ));
             }
             _ => return Err(invalid("GGUF requires a string general.architecture")),
@@ -344,6 +342,17 @@ impl<R: Read> Header<R> {
             4 => Ok(Value::U32(self.u32()?)),
             5 => Ok(Value::I32(i32::from_le_bytes(self.bytes()?))),
             6 => Ok(Value::F32(f32::from_bits(self.u32()?))),
+            7 => {
+                let [raw] = self.bytes::<1>()?;
+                if raw > 1 {
+                    return Err(invalid("invalid GGUF bool value"));
+                }
+                Ok(if !matches!(keep, Keep::None) {
+                    Value::Bool(raw == 1)
+                } else {
+                    Value::Other
+                })
+            }
             8 => {
                 let string = self.string(MAX_STRING_BYTES)?;
                 Ok(if !matches!(keep, Keep::None) {

@@ -1,0 +1,115 @@
+{
+  "primary_moe_target": {
+    "name": "Dhir-5B-A1.7B",
+    "license": "Apache-2.0",
+    "safetensors": {
+      "repository": "zenteiq-ai/Dhir-5B-A1.7B",
+      "revision": "b2e70cd2c335dd9758983992fcc734574dba866e",
+      "local_dir": "target/runtime-5d3/models/dhir-5b-bf16",
+      "source_architecture": "dhir_moe",
+      "rif_profile": "org.rif.dhir_moe",
+      "rif_configuration_version": 1,
+      "total_parameters": 5094471168,
+      "tensor_count": 1263,
+      "payload_bytes": 10188942336,
+      "source_checkpoint_bytes": 10196018331,
+      "metadata_files": {
+        "config.json": {
+          "bytes": 956,
+          "sha256": "854392498733bb07870cfccb3c61aa0836e31045440f4273fdb7bfb793f60ced"
+        },
+        "tokenizer.json": {
+          "bytes": 6555617,
+          "sha256": "77d9ae5333ade7988da11a2378dba673f5c225b1d3b297c7109abe42851bf8d9"
+        },
+        "tokenizer_config.json": {
+          "bytes": 251958,
+          "sha256": "adcb7ee382843d2f0e2736f58aab19a46a43712d317f8738a1befd298d88a6a3"
+        },
+        "chat_template.jinja": {
+          "bytes": 2655,
+          "sha256": "b11ae8ad2574c7749a1630fad607ece51c41691c44a169af6588fd5d73f6a556"
+        },
+        "generation_config.json": {
+          "bytes": 228,
+          "sha256": "380a0a586faf46e87966c94ec22a9c8d91e4de6cffac9eec2588d115ec14ec8d"
+        },
+        "model.safetensors.index.json": {
+          "bytes": 110917,
+          "sha256": "d6d239b6f8c11c9c4acfc5827d327e6e74df76b13bd19e7ea430e8887f0caa6a"
+        },
+        "configuration_dhir_moe.py": {
+          "bytes": 2833,
+          "sha256": "2bd84e2480d4c37e9aafd7ff048608c135414e5e87e57591cbf8f47099371115"
+        },
+        "modeling_dhir_moe.py": {
+          "bytes": 16930,
+          "sha256": "ee7643fa3fcf7dcebe7e96e4b1268ccc2276430a0391d58e2e856f3a767a9eee"
+        }
+      },
+      "weight_shards": {
+        "model-00001-of-00004.safetensors": {
+          "bytes": 3208452880,
+          "sha256": "53504bb385cf97e663d7e36ad46a0ec8cd6aafc2f7e34c0a6d1d784d5e9a49ce"
+        },
+        "model-00002-of-00004.safetensors": {
+          "bytes": 3220566904,
+          "sha256": "e05d6f06a165c75d76a04f38e9bfc515faa7706665f373de7fdfce1bf1db867b"
+        },
+        "model-00003-of-00004.safetensors": {
+          "bytes": 3214662896,
+          "sha256": "a97fc4a3987dedc4d4a3644cd11e7414cb8a5d2e8934c0a6d1d784d5e9a49ce"
+        },
+        "model-00004-of-00004.safetensors": {
+          "bytes": 545413320,
+          "sha256": "ba1daf07c2438ed566200c98986199fffb7ea9cf13e7c57faf9ea63c9ca95a98"
+        }
+      }
+    },
+    "gguf": {
+      "repository": "zenteiq-ai/Dhir-5B-A1.7B-GGUF",
+      "revision": "e3c24a9354c07751693f57cadbc99037190804f6",
+      "license": "Apache-2.0",
+      "source_architecture": "dhirmoe",
+      "quantization_producer": {
+        "name": "llama.cpp (ZenteiQ Dhir fork)",
+        "local_reviewed_commit": "4e70a3aa6f6f3511aff4985b4e45c1f88929651c",
+        "gguf_version": 3,
+        "general.quantization_version": 2,
+        "general.organization": "ZenteiQ",
+        "general.name": "Dhir 5B MoE",
+        "general.size_label": "5B-A1.7B"
+      },
+      "artifacts": {
+        "Q4_K_M": {
+          "filename": "Dhir-5B-A1.7B-Q4_K_M.gguf",
+          "local_path": "target/runtime-5d3/models/Dhir-5B-A1.7B-Q4_K_M.gguf",
+          "bytes": 3361673024,
+          "sha256": "6e137eb3d1713419c73c9a4cad1ea6e851f6f9aa9c361c4715492c62cda5e1c9",
+          "general.file_type": 15,
+          "source_tensors": 339,
+          "rif_tensors": 1263
+        },
+        "Q8_0": {
+          "filename": "Dhir-5B-A1.7B-Q8_0.gguf",
+          "local_path": "target/runtime-5d3/models/Dhir-5B-A1.7B-Q8_0.gguf",
+          "bytes": 5422206560,
+          "sha256": "864d24e8572c5d781272d740ca9f6b4e56343f496dc59442a44508ebcb8d1945",
+          "general.file_type": 7,
+          "source_tensors": 339,
+          "rif_tensors": 1263
+        }
+      }
+    }
+  },
+  "dense_regression_cohort": {
+    "smollm2-135m-f16": "target/runtime4-models/SmolLM2-135M-Instruct-f16.rif",
+    "smollm2-135m-q8_0": "target/runtime4-models/SmolLM2-135M-Instruct-Q8_0.rif",
+    "smollm2-135m-q4_k_m": "target/runtime4-models/SmolLM2-135M-Instruct-Q4_K_M.rif",
+    "smollm2-135m-q6_k": "target/runtime4-models/SmolLM2-135M-Instruct-Q6_K.rif",
+    "smollm2-1.7b-q4_k_m": "target/runtime4-models/SmolLM2-1.7B-Instruct-Q4_K_M.rif",
+    "dhir-2b-q4_k_m": "target/runtime-5d2/Dhir-2B-Q4_K_M.rif",
+    "dhir-2b-q8_0": "target/runtime-5d2/Dhir-2B-Q8_0.rif",
+    "dhir-2b-bf16": "target/rif-2c6/dhir.rif"
+  }
+}

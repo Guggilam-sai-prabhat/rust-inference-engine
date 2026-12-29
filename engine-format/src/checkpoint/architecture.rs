@@ -10,6 +10,7 @@ pub(super) const LM_HEAD: &str = "lm_head.weight";
 enum Architecture {
     Llama,
     Dhir,
+    DhirMoe,
 }
 
 impl Architecture {
@@ -32,6 +33,8 @@ impl Architecture {
             (Some("dhir"), None | Some("DhirForCausalLM")) | (None, Some("DhirForCausalLM")) => {
                 Ok(Self::Dhir)
             }
+            (Some("dhir_moe"), None | Some("DhirMoeForCausalLM"))
+            | (None, Some("DhirMoeForCausalLM")) => Ok(Self::DhirMoe),
             _ => Err(ConvertError::UnsupportedArchitecture(format!(
                 "model_type={model_type:?}, architecture={named:?}"
             ))),
@@ -42,6 +45,7 @@ impl Architecture {
         match self {
             Self::Llama => "org.rif.llama",
             Self::Dhir => "org.rif.dhir",
+            Self::DhirMoe => "org.rif.dhir_moe",
         }
     }
 }
@@ -67,6 +71,32 @@ struct Config {
     tie_word_embeddings: Option<bool>,
 }
 
+#[derive(Deserialize)]
+struct MoeSourceConfig {
+    hidden_size: u64,
+    moe_intermediate_size: u64,
+    vocab_size: u64,
+    num_hidden_layers: u32,
+    num_attention_heads: u64,
+    num_key_value_heads: Option<u64>,
+    head_dim: Option<u64>,
+    num_experts: u64,
+    num_experts_per_tok: u64,
+    norm_topk_prob: Option<bool>,
+    max_position_embeddings: u64,
+    hidden_act: Option<String>,
+    rms_norm_eps: Option<f64>,
+    rope_theta: Option<f64>,
+    attention_dropout: Option<f64>,
+    #[serde(default)]
+    attention_bias: bool,
+    #[serde(default)]
+    mlp_bias: bool,
+    #[serde(default)]
+    router_bias: bool,
+    tie_word_embeddings: Option<bool>,
+}
+
 pub(super) struct Spec {
     pub name: String,
     pub shape: Vec<u64>,
@@ -82,6 +112,9 @@ pub(super) struct Profile {
 impl Profile {
     pub fn from_config(raw: Value, max_tensors: u32) -> Result<Self> {
         let architecture = Architecture::detect(&raw)?;
+        if architecture == Architecture::DhirMoe {
+            return Self::from_dhir_moe_config(raw, max_tensors);
+        }
         let config: Config =
             serde_json::from_value(raw.clone()).map_err(|source| ConvertError::Json {
                 path: "config.json".into(),
@@ -153,8 +186,8 @@ impl Profile {
                 "hidden_act {act:?}; expected silu, gelu, gelu_new, or relu"
             )));
         }
-        check_features(&raw, dhir, mlp_bias)?;
-        let rope = rope(&raw, rope_theta, dhir)?;
+        check_features(&raw, architecture, mlp_bias)?;
+        let rope = rope(&raw, rope_theta, architecture)?;
         let per_layer = 9
             + if dhir { 2 } else { 0 }
             + if attention_bias { 4 } else { 0 }
@@ -280,6 +313,245 @@ impl Profile {
             tied,
         })
     }
+
+    fn from_dhir_moe_config(raw: Value, max_tensors: u32) -> Result<Self> {
+        let config: MoeSourceConfig =
+            serde_json::from_value(raw.clone()).map_err(|source| ConvertError::Json {
+                path: "config.json".into(),
+                source,
+            })?;
+        let MoeSourceConfig {
+            hidden_size: hidden,
+            moe_intermediate_size: expert_intermediate,
+            vocab_size: vocab,
+            num_hidden_layers: layers,
+            num_attention_heads: heads,
+            num_key_value_heads,
+            head_dim,
+            num_experts,
+            num_experts_per_tok,
+            norm_topk_prob,
+            max_position_embeddings,
+            hidden_act,
+            rms_norm_eps,
+            rope_theta,
+            attention_dropout,
+            attention_bias,
+            mlp_bias,
+            router_bias,
+            tie_word_embeddings,
+        } = config;
+
+        let tied = tie_word_embeddings.unwrap_or(false);
+        let kv_heads = num_key_value_heads.unwrap_or(5);
+        if [
+            hidden,
+            expert_intermediate,
+            vocab,
+            heads,
+            kv_heads,
+            max_position_embeddings,
+            num_experts,
+            num_experts_per_tok,
+        ]
+        .contains(&0)
+            || layers == 0
+            || heads % kv_heads != 0
+        {
+            return Err(invalid(
+                "invalid Dhir MoE dimensions, expert counts, or grouped-query head counts",
+            ));
+        }
+        if num_experts_per_tok > num_experts {
+            return Err(invalid(format!(
+                "num_experts_per_tok ({num_experts_per_tok}) exceeds num_experts ({num_experts})"
+            )));
+        }
+        let head_dim = head_dim.unwrap_or(128);
+        if head_dim == 0 || head_dim % 2 != 0 {
+            return Err(invalid("RoPE requires a positive even head_dim"));
+        }
+        let query = heads
+            .checked_mul(head_dim)
+            .ok_or_else(|| invalid("query width overflow"))?;
+        let kv = kv_heads
+            .checked_mul(head_dim)
+            .ok_or_else(|| invalid("KV width overflow"))?;
+        let eps = rms_norm_eps.unwrap_or(1e-6);
+        let dropout = attention_dropout.unwrap_or(0.0);
+        if !eps.is_finite() || eps <= 0.0 || !dropout.is_finite() {
+            return Err(invalid("invalid RMSNorm epsilon or attention dropout"));
+        }
+        if dropout != 0.0 {
+            return Err(unsupported(format!(
+                "attention_dropout {dropout}; expected 0.0 for Dhir MoE"
+            )));
+        }
+        if attention_bias {
+            return Err(unsupported("attention_bias; expected false for Dhir MoE"));
+        }
+        if router_bias {
+            return Err(unsupported("router_bias; expected false for Dhir MoE"));
+        }
+        let act = hidden_act.as_deref().unwrap_or("silu");
+        if act != "silu" {
+            return Err(unsupported(format!(
+                "hidden_act {act:?}; expected \"silu\" for Dhir MoE"
+            )));
+        }
+        check_features(&raw, Architecture::DhirMoe, mlp_bias)?;
+        check_moe_features(&raw)?;
+        let rope = rope(&raw, rope_theta, Architecture::DhirMoe)?;
+        let normalize_topk_weights = norm_topk_prob.unwrap_or(true);
+
+        // Per layer: 2 norms + 4 attn projections + 2 q/k norms + 1 router + 3 * num_experts.
+        let expert_tensors = num_experts
+            .checked_mul(3)
+            .ok_or_else(|| invalid("expert tensor count overflow"))?;
+        let per_layer = 9u64
+            .checked_add(expert_tensors)
+            .ok_or_else(|| invalid("per-layer MoE tensor count overflow"))?;
+        let total_tensors = u64::from(layers)
+            .checked_mul(per_layer)
+            .and_then(|v| v.checked_add(3))
+            .ok_or_else(|| invalid("total MoE tensor count overflow"))?;
+        if total_tensors > u64::from(max_tensors) {
+            return Err(invalid(
+                "configured MoE layers and experts exceed the RIF tensor count limit",
+            ));
+        }
+
+        let mut specs = BTreeMap::new();
+        insert(
+            &mut specs,
+            EMBEDDING,
+            "token_embedding.weight",
+            &[vocab, hidden],
+        );
+        insert(&mut specs, LM_HEAD, "output.weight", &[vocab, hidden]);
+        insert(
+            &mut specs,
+            "model.norm.weight",
+            "output_norm.weight",
+            &[hidden],
+        );
+        for layer in 0..layers {
+            let mut add = |external: &str, internal: &str, shape: &[u64]| {
+                insert(
+                    &mut specs,
+                    &format!("model.layers.{layer}.{external}"),
+                    &format!("layers.{layer}.{internal}"),
+                    shape,
+                );
+            };
+            add("input_layernorm.weight", "attention_norm.weight", &[hidden]);
+            add(
+                "post_attention_layernorm.weight",
+                "ffn_norm.weight",
+                &[hidden],
+            );
+            add(
+                "self_attn.q_proj.weight",
+                "attention.query.weight",
+                &[query, hidden],
+            );
+            add(
+                "self_attn.k_proj.weight",
+                "attention.key.weight",
+                &[kv, hidden],
+            );
+            add(
+                "self_attn.v_proj.weight",
+                "attention.value.weight",
+                &[kv, hidden],
+            );
+            add(
+                "self_attn.o_proj.weight",
+                "attention.output.weight",
+                &[hidden, query],
+            );
+            add(
+                "self_attn.q_norm.weight",
+                "attention.query_norm.weight",
+                &[head_dim],
+            );
+            add(
+                "self_attn.k_norm.weight",
+                "attention.key_norm.weight",
+                &[head_dim],
+            );
+            add(
+                "mlp.gate.weight",
+                "moe.router.weight",
+                &[num_experts, hidden],
+            );
+            for expert in 0..num_experts {
+                add(
+                    &format!("mlp.experts.{expert}.gate_proj.weight"),
+                    &format!("moe.experts.{expert}.gate.weight"),
+                    &[expert_intermediate, hidden],
+                );
+                add(
+                    &format!("mlp.experts.{expert}.up_proj.weight"),
+                    &format!("moe.experts.{expert}.up.weight"),
+                    &[expert_intermediate, hidden],
+                );
+                add(
+                    &format!("mlp.experts.{expert}.down_proj.weight"),
+                    &format!("moe.experts.{expert}.down.weight"),
+                    &[hidden, expert_intermediate],
+                );
+            }
+        }
+
+        let configuration = json!({
+            "vocab_size": vocab,
+            "hidden_size": hidden,
+            "layer_count": layers,
+            "max_position_embeddings": max_position_embeddings,
+            "attention": {
+                "causal": true,
+                "query_heads": heads,
+                "kv_heads": kv_heads,
+                "head_dim": head_dim,
+                "bias": false,
+                "dropout": 0.0,
+                "qk_norm": "per_head_rms_before_rope",
+            },
+            "rope": rope,
+            "normalization": {"kind": "rms", "epsilon": eps, "placement": "pre_sublayer"},
+            "moe": {
+                "layer_placement": "all_layers",
+                "expert_count": num_experts,
+                "experts_per_token": num_experts_per_tok,
+                "expert_intermediate_size": expert_intermediate,
+                "routing": {
+                    "function": "softmax",
+                    "selection": "top_k_after_scoring",
+                    "normalize_topk_weights": normalize_topk_weights,
+                    "scale": 1.0,
+                    "router_bias": false,
+                },
+                "expert_mlp": {
+                    "kind": "gated",
+                    "activation": "silu",
+                    "bias": false,
+                },
+                "shared_experts": null,
+            },
+            "tied_embeddings": tied,
+            "hugging_face_config": raw,
+        });
+        let Value::Object(configuration) = configuration else {
+            unreachable!("literal object")
+        };
+        Ok(Self {
+            id: Architecture::DhirMoe.id(),
+            configuration,
+            specs,
+            tied,
+        })
+    }
 }
 
 fn insert(specs: &mut BTreeMap<String, Spec>, external: &str, name: &str, shape: &[u64]) {
@@ -292,7 +564,8 @@ fn insert(specs: &mut BTreeMap<String, Spec>, external: &str, name: &str, shape:
     );
 }
 
-fn check_features(raw: &Value, dhir: bool, mlp_bias: bool) -> Result<()> {
+fn check_features(raw: &Value, architecture: Architecture, mlp_bias: bool) -> Result<()> {
+    let dhir_family = matches!(architecture, Architecture::Dhir | Architecture::DhirMoe);
     let present = |key| raw.get(key).is_some_and(|value| !value.is_null());
     for (key, rejected, expected) in [
         (
@@ -323,21 +596,34 @@ fn check_features(raw: &Value, dhir: bool, mlp_bias: bool) -> Result<()> {
                 .is_some_and(|value| !value.is_null() && value.as_u64() != Some(1)),
             "expected 1",
         ),
-        ("mlp_bias", dhir && mlp_bias, "expected false for Dhir"),
+        (
+            "mlp_bias",
+            dhir_family && mlp_bias,
+            "expected false for Dhir",
+        ),
     ] {
         if rejected {
             return Err(unsupported(format!("{key}; {expected}")));
         }
     }
     if present("auto_map") {
-        let expected = json!({
-            "AutoConfig": "configuration_dhir.DhirConfig",
-            "AutoModel": "modeling_dhir.DhirModel",
-            "AutoModelForCausalLM": "modeling_dhir.DhirForCausalLM",
-        });
-        let allowed = raw["auto_map"].as_object().is_some_and(|map| {
-            map.iter()
-                .all(|(key, value)| dhir && expected.get(key) == Some(value))
+        let expected = match architecture {
+            Architecture::Dhir => Some(json!({
+                "AutoConfig": "configuration_dhir.DhirConfig",
+                "AutoModel": "modeling_dhir.DhirModel",
+                "AutoModelForCausalLM": "modeling_dhir.DhirForCausalLM",
+            })),
+            Architecture::DhirMoe => Some(json!({
+                "AutoConfig": "configuration_dhir_moe.DhirMoeConfig",
+                "AutoModel": "modeling_dhir_moe.DhirMoeModel",
+                "AutoModelForCausalLM": "modeling_dhir_moe.DhirMoeForCausalLM",
+            })),
+            Architecture::Llama => None,
+        };
+        let allowed = expected.as_ref().is_some_and(|exp| {
+            raw["auto_map"]
+                .as_object()
+                .is_some_and(|map| map.iter().all(|(key, value)| exp.get(key) == Some(value)))
         });
         if !allowed {
             return Err(unsupported(
@@ -348,7 +634,73 @@ fn check_features(raw: &Value, dhir: bool, mlp_bias: bool) -> Result<()> {
     Ok(())
 }
 
-fn rope(raw: &Value, theta: Option<f64>, dhir: bool) -> Result<Value> {
+fn check_moe_features(raw: &Value) -> Result<()> {
+    let present = |key| raw.get(key).is_some_and(|value| !value.is_null());
+    for key in [
+        "num_shared_experts",
+        "n_shared_experts",
+        "shared_expert_intermediate_size",
+    ] {
+        if let Some(v) = raw.get(key) {
+            if !v.is_null() && v.as_u64() != Some(0) {
+                return Err(unsupported(format!(
+                    "{key}; shared experts are not supported in org.rif.dhir_moe rev 1"
+                )));
+            }
+        }
+    }
+    if let Some(v) = raw.get("decoder_sparse_step") {
+        if !v.is_null() && v.as_u64() != Some(1) {
+            return Err(unsupported(
+                "decoder_sparse_step; only all-MoE layer placement (step 1) is supported",
+            ));
+        }
+    }
+    if let Some(v) = raw.get("mlp_only_layers") {
+        if !v.is_null() && !v.as_array().is_some_and(|a| a.is_empty()) {
+            return Err(unsupported(
+                "mlp_only_layers; mixed dense/MoE layer schedules are not supported",
+            ));
+        }
+    }
+    if let Some(v) = raw.get("scoring_func") {
+        if !v.is_null() && v.as_str() != Some("softmax") {
+            return Err(unsupported(format!(
+                "scoring_func {v}; only \"softmax\" routing is supported"
+            )));
+        }
+    }
+    if let Some(v) = raw.get("routed_scaling_factor") {
+        if !v.is_null() && v.as_f64() != Some(1.0) {
+            return Err(unsupported(format!(
+                "routed_scaling_factor {v}; only unit routing scale (1.0) is supported"
+            )));
+        }
+    }
+    for key in [
+        "n_group",
+        "topk_group",
+        "router_jitter_noise",
+        "capacity_factor",
+        "expert_capacity",
+        "shared_expert_gate",
+    ] {
+        if present(key) {
+            let zero_or_false = raw.get(key).is_some_and(|v| {
+                v.as_bool() == Some(false) || v.as_f64() == Some(0.0) || v.as_u64() == Some(0)
+            });
+            if !zero_or_false {
+                return Err(unsupported(format!(
+                    "{key}; unsupported MoE routing feature"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rope(raw: &Value, theta: Option<f64>, architecture: Architecture) -> Result<Value> {
+    let dhir_family = matches!(architecture, Architecture::Dhir | Architecture::DhirMoe);
     let legacy = raw.get("rope_scaling").filter(|value| !value.is_null());
     let current = raw.get("rope_parameters").filter(|value| !value.is_null());
     if legacy.is_some() && current.is_some() && legacy != current {
@@ -374,11 +726,11 @@ fn rope(raw: &Value, theta: Option<f64>, dhir: bool) -> Result<Value> {
         if !matches!(
             kind,
             "default" | "linear" | "dynamic" | "yarn" | "longrope" | "llama3"
-        ) || (dhir && kind != "default")
+        ) || (dhir_family && kind != "default")
         {
             return Err(unsupported(format!(
                 "RoPE type {kind:?}; expected {}",
-                if dhir {
+                if dhir_family {
                     "default for Dhir"
                 } else {
                     "default, linear, dynamic, yarn, longrope, or llama3"
@@ -391,9 +743,12 @@ fn rope(raw: &Value, theta: Option<f64>, dhir: bool) -> Result<Value> {
             return Err(invalid("conflicting RoPE theta values"));
         }
     }
-    let theta = theta
-        .or(nested_theta)
-        .unwrap_or(if dhir { 1_000_000.0 } else { 10_000.0 });
+    let default_theta = match architecture {
+        Architecture::Llama => 10_000.0,
+        Architecture::Dhir => 1_000_000.0,
+        Architecture::DhirMoe => 10_000_000.0,
+    };
+    let theta = theta.or(nested_theta).unwrap_or(default_theta);
     if !theta.is_finite() || theta <= 0.0 {
         return Err(invalid("invalid RoPE theta"));
     }

@@ -27,7 +27,8 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
                       [--max-file-bytes <N>] [--source <ID>] [--source-revision <REV>]
        engine generate --model <RIF> --prompt <TEXT> [--system <TEXT>] [--chat]
                        [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]
-                       [--weight-residency <resident|mapped|streaming|hybrid>]
+                       [--weight-residency <resident|streaming|hybrid|mapped>]
+                       [--allow-experimental-mapped]
                        [--weight-memory-budget <N> | --max-weight-bytes <N>]
                        [--weight-prefetch-depth <N>] [--hybrid-cache-policy <pinned|lru|expert-aware>]
                        [--max-kv-cache-bytes <N>] [--uncached]
@@ -46,6 +47,7 @@ struct GenerateOptions {
     max_new_tokens: usize,
     max_context: Option<usize>,
     weight_residency: WeightResidencyPolicy,
+    allow_experimental_mapped: bool,
     weight_prefetch_depth: Option<usize>,
     hybrid_cache_policy: HybridCachePolicy,
     max_weight_bytes: u64,
@@ -78,6 +80,7 @@ impl Default for GenerateOptions {
             max_new_tokens: 64,
             max_context: None,
             weight_residency: WeightResidencyPolicy::Resident,
+            allow_experimental_mapped: false,
             weight_prefetch_depth: None,
             hybrid_cache_policy: HybridCachePolicy::StablePinned,
             max_weight_bytes: cpu_defaults.max_weight_bytes,
@@ -184,6 +187,10 @@ fn parse() -> Result<Option<Arguments>, String> {
                 }
                 Some("--uncached") => {
                     gen.uncached = true;
+                    continue;
+                }
+                Some("--allow-experimental-mapped") => {
+                    gen.allow_experimental_mapped = true;
                     continue;
                 }
                 _ => {}
@@ -402,6 +409,11 @@ fn parse() -> Result<Option<Arguments>, String> {
         }
         if gen.chat && gen.force_bos.is_some() {
             return Err("--add-bos / --no-bos cannot be combined with --chat".into());
+        }
+        if gen.weight_residency == WeightResidencyPolicy::Mapped && !gen.allow_experimental_mapped {
+            return Err(
+                "weight residency policy 'mapped' is experimental and pending explicit maintainer safety approval (see validation/runtime-5d4/mapped-storage-safety-review.md); use 'resident', 'streaming', or 'hybrid', or pass --allow-experimental-mapped to opt in explicitly".into(),
+            );
         }
     }
     Ok(Some(Arguments {

@@ -14,6 +14,18 @@ pub const GPT2_REGEX: &str =
 /// Standard Llama-3 BPE splitting regex.
 pub const LLAMA3_REGEX: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+/// Standard Qwen2 / Qwen2.5 BPE splitting regex (single-digit `\p{N}` splitting).
+pub const QWEN2_REGEX: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
+/// Supported text normalizers applied before pre-tokenization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Normalizer {
+    #[default]
+    None,
+    /// Unicode Normalization Form C (NFC).
+    Nfc,
+}
+
 /// Added token descriptor matching Hugging Face `AddedToken` semantics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddedToken {
@@ -79,6 +91,7 @@ pub enum MissingSymbol {
 #[derive(Debug)]
 pub struct BpeEngine {
     vocab_size: usize,
+    active_vocab_size: usize,
     id_to_token: Vec<String>,
     token_to_id: HashMap<String, u32>,
     /// `(left_id, right_id) -> (merge_rank, merged_id)`
@@ -87,9 +100,14 @@ pub struct BpeEngine {
     byte_fallback: bool,
     ignore_merges: bool,
     missing_symbol: MissingSymbol,
+    normalizer: Normalizer,
     added_tokens: Vec<AddedToken>,
-    /// Added token matcher built with `MatchKind::LeftmostLongest`.
+    /// Unified added-token matcher used when `normalizer == Normalizer::None`.
     added_matcher: Option<AhoCorasick>,
+    /// Matcher for `normalized == false` added tokens (matched before normalization).
+    unnormalized_added_matcher: Option<(AhoCorasick, Vec<usize>)>,
+    /// Matcher for `normalized == true` added tokens (matched after normalization).
+    normalized_added_matcher: Option<(AhoCorasick, Vec<usize>)>,
     skip_rejected_added_match: bool,
     /// Index of special token IDs (`true` iff special).
     special_mask: Vec<bool>,
@@ -157,6 +175,7 @@ impl BpeEngine {
         };
         Ok(Self {
             vocab_size,
+            active_vocab_size: vocab_size,
             id_to_token,
             token_to_id,
             merges,
@@ -164,8 +183,11 @@ impl BpeEngine {
             byte_fallback,
             ignore_merges,
             missing_symbol,
+            normalizer: Normalizer::None,
             added_tokens: filtered_added,
             added_matcher,
+            unnormalized_added_matcher: None,
+            normalized_added_matcher: None,
             skip_rejected_added_match: false,
             special_mask,
             added_literal_mask,
@@ -173,6 +195,69 @@ impl BpeEngine {
             post_processor,
             byte_level_decoder,
         })
+    }
+
+    /// Enable a text normalizer (`Normalizer::Nfc`), splitting added-token
+    /// matching into pre-normalization (`normalized == false`) and
+    /// post-normalization (`normalized == true`) phases matching HF `tokenizers`.
+    pub(crate) fn with_normalizer(mut self, normalizer: Normalizer) -> Result<Self> {
+        self.normalizer = normalizer;
+        if normalizer == Normalizer::None {
+            self.unnormalized_added_matcher = None;
+            self.normalized_added_matcher = None;
+            return Ok(self);
+        }
+        let mut unnorm_patterns = Vec::new();
+        let mut unnorm_indices = Vec::new();
+        let mut norm_patterns = Vec::new();
+        let mut norm_indices = Vec::new();
+        for (idx, tok) in self.added_tokens.iter().enumerate() {
+            if tok.normalized {
+                norm_patterns.push(crate::nfc::normalize_nfc(&tok.content).into_owned());
+                norm_indices.push(idx);
+            } else {
+                unnorm_patterns.push(tok.content.clone());
+                unnorm_indices.push(idx);
+            }
+        }
+        self.unnormalized_added_matcher = if unnorm_patterns.is_empty() {
+            None
+        } else {
+            let ac = AhoCorasickBuilder::new()
+                .match_kind(MatchKind::LeftmostLongest)
+                .build(&unnorm_patterns)
+                .map_err(|err| {
+                    TokenizerError::MalformedAsset(format!(
+                        "failed to compile unnormalized added-token matcher: {err}"
+                    ))
+                })?;
+            Some((ac, unnorm_indices))
+        };
+        self.normalized_added_matcher = if norm_patterns.is_empty() {
+            None
+        } else {
+            let ac = AhoCorasickBuilder::new()
+                .match_kind(MatchKind::LeftmostLongest)
+                .build(&norm_patterns)
+                .map_err(|err| {
+                    TokenizerError::MalformedAsset(format!(
+                        "failed to compile normalized added-token matcher: {err}"
+                    ))
+                })?;
+            Some((ac, norm_indices))
+        };
+        Ok(self)
+    }
+
+    /// Mark trailing embedding padding slots `active_vocab_size..vocab_size` as
+    /// non-emitting special/literal placeholders.
+    pub(crate) fn with_padded_vocab(mut self, active_vocab_size: usize) -> Self {
+        self.active_vocab_size = active_vocab_size.min(self.vocab_size);
+        for idx in self.active_vocab_size..self.vocab_size {
+            self.special_mask[idx] = true;
+            self.added_literal_mask[idx] = true;
+        }
+        self
     }
 
     /// The Dhir GGUF reference resumes matching after a rejected whole-word
@@ -184,6 +269,10 @@ impl BpeEngine {
 
     pub fn vocab_size(&self) -> usize {
         self.vocab_size
+    }
+
+    pub fn active_vocab_size(&self) -> usize {
+        self.active_vocab_size
     }
 
     pub fn token_to_id(&self, token: &str) -> Option<u32> {
@@ -212,13 +301,50 @@ impl BpeEngine {
         }
 
         if !text.is_empty() {
-            let segments = self.split_added_tokens(text);
-            for segment in segments {
-                match segment {
-                    Segment::Added(id) => ids.push(id),
-                    Segment::Text(slice) => {
-                        if !slice.is_empty() {
-                            self.encode_normal_segment(slice, &mut ids)?;
+            match self.normalizer {
+                Normalizer::None => {
+                    let segments = self.split_added_tokens(text);
+                    for segment in segments {
+                        match segment {
+                            Segment::Added(id) => ids.push(id),
+                            Segment::Text(slice) => {
+                                if !slice.is_empty() {
+                                    self.encode_normal_segment(slice, &mut ids)?;
+                                }
+                            }
+                        }
+                    }
+                }
+                Normalizer::Nfc => {
+                    let pre_segments = self.split_with_matcher(
+                        text,
+                        self.unnormalized_added_matcher.as_ref(),
+                        Some(false),
+                    );
+                    for pre_seg in pre_segments {
+                        match pre_seg {
+                            Segment::Added(id) => ids.push(id),
+                            Segment::Text(raw_slice) => {
+                                if raw_slice.is_empty() {
+                                    continue;
+                                }
+                                let normalized = crate::nfc::normalize_nfc(raw_slice);
+                                let post_segments = self.split_with_matcher(
+                                    normalized.as_ref(),
+                                    self.normalized_added_matcher.as_ref(),
+                                    Some(true),
+                                );
+                                for post_seg in post_segments {
+                                    match post_seg {
+                                        Segment::Added(id) => ids.push(id),
+                                        Segment::Text(norm_slice) => {
+                                            if !norm_slice.is_empty() {
+                                                self.encode_normal_segment(norm_slice, &mut ids)?;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -267,6 +393,104 @@ impl BpeEngine {
             self.decode_token_to_bytes(id, skip_special_tokens, &mut bytes)?;
         }
         Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn split_with_matcher<'a>(
+        &self,
+        text: &'a str,
+        matcher: Option<&(AhoCorasick, Vec<usize>)>,
+        normalized_filter: Option<bool>,
+    ) -> Vec<Segment<'a>> {
+        let Some((ac, indices)) = matcher else {
+            return vec![Segment::Text(text)];
+        };
+        let mut segments = Vec::new();
+        let mut emitted_up_to = 0usize;
+        let mut search_from = 0usize;
+
+        while search_from < text.len() {
+            let Some(m) = ac.find(&text[search_from..]) else {
+                break;
+            };
+            let abs_start = search_from + m.start();
+            let abs_end = search_from + m.end();
+            let tok = &self.added_tokens[indices[m.pattern().as_usize()]];
+
+            if tok.single_word && !is_single_word_match(text, abs_start, abs_end) {
+                if self.skip_rejected_added_match {
+                    search_from = abs_end;
+                    continue;
+                }
+                if let Some((alt_id, alt_tok, alt_end)) = self.find_fallback_added_at_filtered(
+                    text,
+                    abs_start,
+                    abs_end,
+                    normalized_filter,
+                ) {
+                    let (eff_start, eff_end) =
+                        apply_strip_bounds(text, emitted_up_to, abs_start, alt_end, alt_tok);
+                    if eff_start > emitted_up_to {
+                        segments.push(Segment::Text(&text[emitted_up_to..eff_start]));
+                    }
+                    segments.push(Segment::Added(alt_id));
+                    emitted_up_to = eff_end;
+                    search_from = eff_end;
+                    continue;
+                }
+                let step = text[abs_start..].chars().next().map_or(1, char::len_utf8);
+                search_from = abs_start + step;
+                continue;
+            }
+
+            let (eff_start, eff_end) =
+                apply_strip_bounds(text, emitted_up_to, abs_start, abs_end, tok);
+            if eff_start > emitted_up_to {
+                segments.push(Segment::Text(&text[emitted_up_to..eff_start]));
+            }
+            segments.push(Segment::Added(tok.id));
+            emitted_up_to = eff_end;
+            search_from = eff_end;
+        }
+
+        if emitted_up_to < text.len() {
+            segments.push(Segment::Text(&text[emitted_up_to..]));
+        }
+        segments
+    }
+
+    fn find_fallback_added_at_filtered(
+        &self,
+        text: &str,
+        abs_start: usize,
+        rejected_end: usize,
+        normalized_filter: Option<bool>,
+    ) -> Option<(u32, &AddedToken, usize)> {
+        let tail = &text[abs_start..];
+        let rejected_len = rejected_end - abs_start;
+        let mut best: Option<(u32, &AddedToken, usize)> = None;
+        for tok in &self.added_tokens {
+            if let Some(req) = normalized_filter {
+                if tok.normalized != req {
+                    continue;
+                }
+            }
+            let len = tok.content.len();
+            if len == 0 || len >= rejected_len || !tail.starts_with(&tok.content) {
+                continue;
+            }
+            let end = abs_start + len;
+            if tok.single_word && !is_single_word_match(text, abs_start, end) {
+                continue;
+            }
+            let replace = match best {
+                None => true,
+                Some((_, _, best_end)) => end > best_end,
+            };
+            if replace {
+                best = Some((tok.id, tok, end));
+            }
+        }
+        best
     }
 
     fn split_added_tokens<'a>(&self, text: &'a str) -> Vec<Segment<'a>> {

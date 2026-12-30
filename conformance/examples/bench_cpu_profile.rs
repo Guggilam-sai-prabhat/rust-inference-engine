@@ -40,7 +40,8 @@ use engine_backend::{
 use engine_backend_cpu::{
     CpuAttentionAlgorithm, CpuBackend, CpuBackendConfig, CpuCapabilities, CpuExecutionMode,
     CpuKernelReport, CpuKvCacheLayout, CpuProfileSnapshot, CpuProfiler, CpuReferenceBackend,
-    CpuTensor, CpuThreadPool, ProfileOp, ProfilingMode, ThreadCount, DEFAULT_ATTENTION_TILE_SIZE,
+    CpuReferenceConfig, CpuTensor, CpuThreadPool, ProfileOp, ProfilingMode, ThreadCount,
+    DEFAULT_ATTENTION_TILE_SIZE,
 };
 use engine_format::{Limits, RifReader};
 use engine_models::{
@@ -51,7 +52,7 @@ use engine_models::{
 use engine_sampler::{Sampler, SamplingConfig, StopSequenceFilter};
 use engine_tensor::{decode_block_validated, BlockFieldType, DType};
 use engine_tokenizer::Tokenizer;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -3940,12 +3941,19 @@ struct StabilityRequestRow {
     peak_worker_scratch_bytes: u64,
     peak_attention_scratch_bytes: u64,
     transformed_weight_bytes: u64,
+    active_leased_bytes: u64,
+    in_flight_reserved_bytes: u64,
+    evictable_cached_bytes: u64,
+    currently_resident_expert_bytes: u64,
+    peak_explicitly_resident_bytes: u64,
+    sampling_mode: String,
     generated_token_ids: Vec<u32>,
 }
 
 #[derive(Serialize)]
 struct StabilityReport {
     model_path: String,
+    residency_policy: String,
     unique_weight_bytes: u64,
     shared_output_handle: bool,
     load_s: f64,
@@ -3965,6 +3973,7 @@ fn run_stability(
     gen_tokens: usize,
     requests_count: usize,
     threads: ThreadCount,
+    residency_cfg: WeightResidencyConfig,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let t_load = Instant::now();
@@ -3974,12 +3983,19 @@ fn run_stability(
 
     let t_prep = Instant::now();
     let tokenizer = Tokenizer::from_rif(&mut reader)?;
+    let max_weight_bytes = residency_cfg
+        .weight_memory_budget
+        .unwrap_or(CpuReferenceConfig::default().max_weight_bytes)
+        .max(CpuReferenceConfig::default().max_weight_bytes);
     let backend = CpuBackend::try_with_config(
-        CpuBackendConfig::default()
-            .with_mode(CpuExecutionMode::Optimized)
-            .with_thread_count(threads),
+        CpuBackendConfig {
+            max_weight_bytes,
+            ..CpuBackendConfig::default()
+        }
+        .with_mode(CpuExecutionMode::Optimized)
+        .with_thread_count(threads),
     )?;
-    let model = DecoderModel::load_from_reader(reader, backend)?;
+    let model = DecoderModel::load_from_reader_with_residency(reader, &residency_cfg, backend)?;
     let prepare_s = t_prep.elapsed().as_secs_f64();
 
     let prompts = [
@@ -3988,6 +4004,8 @@ fn run_stability(
         "What is the capital of India and why is it famous?",
         "Write a short greeting in Hindi and English.",
         "Summarize why water freezes at zero degrees Celsius.",
+        "def fib(n):\n    return n if n < 2 else fib(n-1) + fib(n-2)\n",
+        "{\"status\": \"ok\", \"items\": [1, 2, 3]}",
     ];
     let n_reqs = requests_count.max(3);
     let max_ctx = (prompt_len + gen_tokens + 64).max(256);
@@ -3998,17 +4016,46 @@ fn run_stability(
 
     let mut rows = Vec::with_capacity(n_reqs);
     for idx in 0..n_reqs {
-        // First and last request share the exact same prompt to confirm zero state leakage.
-        let text = if idx == 0 || idx + 1 == n_reqs {
+        // First and last request share the exact same prompt & greedy config to confirm zero state leakage.
+        let is_anchor = idx == 0 || idx + 1 == n_reqs;
+        let text = if is_anchor {
             prompts[0]
         } else {
             prompts[idx % prompts.len()]
         };
-        let (pids, _) = build_prompt_ids(&tokenizer, Some(text), None, prompt_len)?;
+        let req_prompt_len = if is_anchor {
+            prompt_len
+        } else if idx % 3 == 1 {
+            (prompt_len / 2).max(6)
+        } else {
+            prompt_len
+        };
+        let req_gen_tokens = if is_anchor {
+            gen_tokens
+        } else if idx % 4 == 2 {
+            (gen_tokens / 2).max(2)
+        } else {
+            gen_tokens
+        };
+        let (sampling_cfg, sampling_label) = if is_anchor || idx % 5 != 3 {
+            (SamplingConfig::greedy(), "greedy")
+        } else {
+            (
+                SamplingConfig {
+                    temperature: 0.7,
+                    top_k: Some(20),
+                    top_p: 0.9,
+                    repetition_penalty: 1.05,
+                    seed: 42 + idx as u64,
+                },
+                "stochastic",
+            )
+        };
+        let (pids, _) = build_prompt_ids(&tokenizer, Some(text), None, req_prompt_len)?;
         cache.reset();
-        let mut sampler = Sampler::new(SamplingConfig::greedy())?;
+        let mut sampler = Sampler::new(sampling_cfg)?;
         let mut seq = pids.clone();
-        let mut gen = Vec::with_capacity(gen_tokens);
+        let mut gen = Vec::with_capacity(req_gen_tokens);
         let t_pre = Instant::now();
         let mut logits = model.prefill(&pids, &mut cache)?;
         let pre_s = t_pre.elapsed().as_secs_f64();
@@ -4016,7 +4063,7 @@ fn run_stability(
         seq.push(next);
         gen.push(next);
         let t_dec = Instant::now();
-        for _ in 1..gen_tokens {
+        for _ in 1..req_gen_tokens {
             logits = model.decode_token(next, &mut cache)?;
             next = sampler.sample(&logits, &seq)?;
             seq.push(next);
@@ -4025,12 +4072,13 @@ fn run_stability(
         let dec_s = t_dec.elapsed().as_secs_f64();
         let krep = model.backend().kernel_report();
         let kv = cache.memory_stats();
+        let rstats = model.residency_stats();
         rows.push(StabilityRequestRow {
             request_index: idx,
             prompt_len: pids.len(),
             gen_tokens: gen.len(),
             prefill_tok_per_s: pids.len() as f64 / pre_s.max(1e-9),
-            decode_tok_per_s: (gen_tokens.saturating_sub(1)) as f64 / dec_s.max(1e-9),
+            decode_tok_per_s: (req_gen_tokens.saturating_sub(1)) as f64 / dec_s.max(1e-9),
             kv_allocated_bytes: kv.allocated_bytes,
             buffer_pool_retained_bytes: krep.buffer_pool_retained_bytes,
             buffer_pool_peak_bytes: krep.buffer_pool_peak_bytes,
@@ -4040,6 +4088,12 @@ fn run_stability(
             peak_worker_scratch_bytes: krep.peak_worker_scratch_bytes,
             peak_attention_scratch_bytes: krep.peak_attention_scratch_bytes,
             transformed_weight_bytes: krep.transformed_weight_bytes,
+            active_leased_bytes: rstats.active_leased_bytes,
+            in_flight_reserved_bytes: rstats.in_flight_reserved_bytes,
+            evictable_cached_bytes: rstats.evictable_cached_bytes,
+            currently_resident_expert_bytes: rstats.currently_resident_expert_bytes,
+            peak_explicitly_resident_bytes: rstats.peak_explicitly_resident_bytes,
+            sampling_mode: sampling_label.into(),
             generated_token_ids: gen,
         });
     }
@@ -4051,11 +4105,11 @@ fn run_stability(
     let (p_b, _) = build_prompt_ids(&tokenizer, Some(prompts[1]), None, prompt_len)?;
     let default_budget = KvCacheConfig::default().max_memory_bytes;
     let mut ca = model.create_kv_cache(
-        Some(64),
+        Some(max_ctx),
         KvCacheConfig::for_sequence(SequenceId(11), default_budget),
     )?;
     let mut cb = model.create_kv_cache(
-        Some(64),
+        Some(max_ctx),
         KvCacheConfig::for_sequence(SequenceId(22), default_budget),
     )?;
     let la0 = model.prefill(&p_a, &mut ca)?;
@@ -4086,8 +4140,9 @@ fn run_stability(
 
     let report = StabilityReport {
         model_path: model_path.display().to_string(),
+        residency_policy: model.residency_policy().to_string(),
         unique_weight_bytes: model.unique_weight_bytes(),
-        shared_output_handle: model.token_embedding().ptr_eq(model.output_weight()),
+        shared_output_handle: model.has_shared_output_owner(),
         load_s,
         prepare_s,
         requests: rows,
@@ -4107,6 +4162,479 @@ fn run_stability(
             report.tight_kv_budget_rejected_cleanly
         );
     }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct CorpusBatchInput {
+    cases: Vec<CorpusCaseInput>,
+}
+
+#[derive(Deserialize)]
+struct CorpusCaseInput {
+    id: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    token_ids: Option<Vec<u32>>,
+    #[serde(default)]
+    gen_tokens: usize,
+    #[serde(default)]
+    compute_nll: bool,
+    #[serde(default)]
+    record_routing: bool,
+    #[serde(default)]
+    reset_residency_before: bool,
+}
+
+#[derive(Serialize)]
+struct CorpusCaseResult {
+    id: String,
+    category: String,
+    prompt_len: usize,
+    gen_tokens: usize,
+    prompt_token_ids: Vec<u32>,
+    generated_token_ids: Vec<u32>,
+    generated_text: String,
+    prefill_ms: f64,
+    decode_ms: f64,
+    prefill_tok_per_s: f64,
+    decode_tok_per_s: f64,
+    nll_sum: Option<f64>,
+    nll_tokens: usize,
+    mean_nll: Option<f64>,
+    perplexity: Option<f64>,
+    top1_hits: usize,
+    top5_hits: usize,
+    teacher_top1_ids: Vec<u32>,
+    teacher_top5_ids: Vec<Vec<u32>>,
+    routing_selected_experts: Vec<Vec<Vec<usize>>>,
+    routing_min_margin: Option<f32>,
+    prefill_residency_delta: Option<ResidencyDeltaJson>,
+    decode_residency_delta: Option<ResidencyDeltaJson>,
+    residency_snapshot: ResidencyReportJson,
+}
+
+#[derive(Serialize)]
+struct ResidencyDeltaJson {
+    acquisitions: u64,
+    cache_hits: u64,
+    cache_hit_bytes: u64,
+    cache_misses: u64,
+    cache_miss_bytes: u64,
+    expert_acquisitions: u64,
+    expert_cache_hits: u64,
+    expert_cache_hit_bytes: u64,
+    expert_cache_misses: u64,
+    expert_cache_miss_bytes: u64,
+    expert_evictions: u64,
+    expert_storage_bytes_read: u64,
+    user_space_bytes_read: u64,
+    expert_acquisition_ms: f64,
+    expert_hit_rate_pct: f64,
+    expert_byte_hit_rate_pct: f64,
+}
+
+#[derive(Serialize)]
+struct CorpusBatchReport {
+    model_path: String,
+    residency_policy: String,
+    hybrid_cache_policy: String,
+    configured_budget_bytes: u64,
+    unique_weight_bytes: u64,
+    load_s: f64,
+    prepare_s: f64,
+    total_nll_sum: f64,
+    total_nll_tokens: usize,
+    aggregate_mean_nll: Option<f64>,
+    aggregate_perplexity: Option<f64>,
+    aggregate_top1_acc: Option<f64>,
+    aggregate_top5_acc: Option<f64>,
+    cases: Vec<CorpusCaseResult>,
+    final_residency: ResidencyReportJson,
+}
+
+fn residency_delta(before: &ResidencyStats, after: &ResidencyStats) -> ResidencyDeltaJson {
+    let e_hits = after
+        .expert_cache_hits
+        .saturating_sub(before.expert_cache_hits);
+    let e_misses = after
+        .expert_cache_misses
+        .saturating_sub(before.expert_cache_misses);
+    let e_hit_b = after
+        .expert_cache_hit_bytes
+        .saturating_sub(before.expert_cache_hit_bytes);
+    let e_miss_b = after
+        .expert_cache_miss_bytes
+        .saturating_sub(before.expert_cache_miss_bytes);
+    let e_total = e_hits + e_misses;
+    let e_total_b = e_hit_b + e_miss_b;
+    ResidencyDeltaJson {
+        acquisitions: after.acquisitions.saturating_sub(before.acquisitions),
+        cache_hits: after.cache_hits.saturating_sub(before.cache_hits),
+        cache_hit_bytes: after.cache_hit_bytes.saturating_sub(before.cache_hit_bytes),
+        cache_misses: after.cache_misses.saturating_sub(before.cache_misses),
+        cache_miss_bytes: after
+            .cache_miss_bytes
+            .saturating_sub(before.cache_miss_bytes),
+        expert_acquisitions: after
+            .expert_acquisitions
+            .saturating_sub(before.expert_acquisitions),
+        expert_cache_hits: e_hits,
+        expert_cache_hit_bytes: e_hit_b,
+        expert_cache_misses: e_misses,
+        expert_cache_miss_bytes: e_miss_b,
+        expert_evictions: after
+            .expert_evictions
+            .saturating_sub(before.expert_evictions),
+        expert_storage_bytes_read: after
+            .expert_storage_bytes_read
+            .saturating_sub(before.expert_storage_bytes_read),
+        user_space_bytes_read: after
+            .user_space_bytes_read
+            .saturating_sub(before.user_space_bytes_read),
+        expert_acquisition_ms: after
+            .expert_acquisition_ns
+            .saturating_sub(before.expert_acquisition_ns) as f64
+            / 1e6,
+        expert_hit_rate_pct: if e_total == 0 {
+            0.0
+        } else {
+            e_hits as f64 * 100.0 / e_total as f64
+        },
+        expert_byte_hit_rate_pct: if e_total_b == 0 {
+            0.0
+        } else {
+            e_hit_b as f64 * 100.0 / e_total_b as f64
+        },
+    }
+}
+
+fn score_logits_nll(logits: &[f32], target: u32) -> (f64, u32, Vec<u32>, bool, bool) {
+    let mut max_v = f64::NEG_INFINITY;
+    for &v in logits {
+        let vf = f64::from(v);
+        if vf > max_v {
+            max_v = vf;
+        }
+    }
+    let mut sum_exp = 0.0f64;
+    for &v in logits {
+        sum_exp += (f64::from(v) - max_v).exp();
+    }
+    let log_z = max_v + sum_exp.ln();
+    let target_logit = f64::from(logits[target as usize]);
+    let nll = -(target_logit - log_z);
+
+    // Top-5 descending by (value, lower index tie-break)
+    let mut top5: Vec<(usize, f32)> = Vec::with_capacity(6);
+    for (idx, &v) in logits.iter().enumerate() {
+        if top5.len() < 5 || v > top5.last().unwrap().1 {
+            top5.push((idx, v));
+            top5.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            if top5.len() > 5 {
+                top5.pop();
+            }
+        }
+    }
+    let top5_ids: Vec<u32> = top5.iter().map(|&(i, _)| i as u32).collect();
+    let top1 = top5_ids[0];
+    let hit1 = top1 == target;
+    let hit5 = top5_ids.contains(&target);
+    (nll, top1, top5_ids, hit1, hit5)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_eval_corpus(
+    model_path: PathBuf,
+    snapshot_dir: Option<PathBuf>,
+    cpu_mode: CpuExecutionMode,
+    threads: ThreadCount,
+    residency_cfg: WeightResidencyConfig,
+    max_context: Option<usize>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Read;
+    let mut stdin_buf = String::new();
+    std::io::stdin().read_to_string(&mut stdin_buf)?;
+    let batch: CorpusBatchInput = serde_json::from_str(&stdin_buf)?;
+
+    let t_load = Instant::now();
+    let mut reader =
+        RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
+    let load_s = t_load.elapsed().as_secs_f64();
+
+    let t_prep = Instant::now();
+    let tokenizer = Tokenizer::from_rif(&mut reader)?;
+    let max_weight_bytes = residency_cfg
+        .weight_memory_budget
+        .unwrap_or(CpuReferenceConfig::default().max_weight_bytes)
+        .max(CpuReferenceConfig::default().max_weight_bytes);
+    let backend = CpuBackend::try_with_config(
+        CpuBackendConfig {
+            max_weight_bytes,
+            ..CpuBackendConfig::default()
+        }
+        .with_mode(cpu_mode)
+        .with_thread_count(threads),
+    )?;
+    let model = DecoderModel::load_from_reader_with_residency(reader, &residency_cfg, backend)?;
+    let prepare_s = t_prep.elapsed().as_secs_f64();
+
+    let mut needed_ctx = 64usize;
+    let mut resolved_cases = Vec::with_capacity(batch.cases.len());
+    for c in batch.cases {
+        let ids = if let Some(tids) = c.token_ids {
+            tids
+        } else if let Some(ref text) = c.prompt {
+            tokenizer.encode(text, false)?
+        } else {
+            return Err(format!("case {:?} requires prompt or token_ids", c.id).into());
+        };
+        needed_ctx = needed_ctx.max(ids.len() + c.gen_tokens + 4);
+        resolved_cases.push((
+            c.id,
+            c.category,
+            ids,
+            c.gen_tokens,
+            c.compute_nll,
+            c.record_routing,
+            c.reset_residency_before,
+        ));
+    }
+    let eff_ctx = max_context
+        .unwrap_or(needed_ctx)
+        .min(model.effective_max_context())
+        .max(needed_ctx.min(model.effective_max_context()));
+    let mut cache = model.create_kv_cache(
+        Some(eff_ctx),
+        KvCacheConfig::default().with_initial_capacity(eff_ctx.min(1024)),
+    )?;
+
+    let mut case_results = Vec::with_capacity(resolved_cases.len());
+    let mut total_nll_sum = 0.0f64;
+    let mut total_nll_tokens = 0usize;
+    let mut total_top1_hits = 0usize;
+    let mut total_top5_hits = 0usize;
+
+    for (id, category, pids, gen_tokens, compute_nll, record_routing, reset_residency_before) in
+        resolved_cases
+    {
+        if reset_residency_before {
+            model.reset_residency_counters();
+            model.reset_moe_stats();
+        }
+        cache.reset();
+        let mut sampler = Sampler::new(SamplingConfig::greedy())?;
+        let mut routing_layers: Vec<Vec<Vec<usize>>> = Vec::new();
+        let mut min_margin: Option<f32> = None;
+        let mut nll_sum = 0.0f64;
+        let mut nll_tokens = 0usize;
+        let mut top1_hits = 0usize;
+        let mut top5_hits = 0usize;
+        let mut teacher_top1_ids = Vec::new();
+        let mut teacher_top5_ids = Vec::new();
+
+        let update_margin = |trace: &engine_models::LayerRoutingTrace, mm: &mut Option<f32>| {
+            let e = trace.expert_count;
+            let k = trace.experts_per_token;
+            if k < e {
+                for tok in 0..trace.num_tokens {
+                    let row = &trace.routing_probs[tok * e..(tok + 1) * e];
+                    let mut sorted: Vec<f32> = row.to_vec();
+                    sorted.sort_by(|a, b| b.total_cmp(a));
+                    let margin = sorted[k - 1] - sorted[k];
+                    *mm = Some(match *mm {
+                        Some(prev) => prev.min(margin),
+                        None => margin,
+                    });
+                }
+            }
+        };
+
+        let r_before_pre = model.residency_stats();
+        let t_pre = Instant::now();
+        let mut last_logits = if compute_nll && pids.len() >= 2 {
+            // Step-by-step teacher-forced evaluation using exact cached prefill(tok0) + decode(tok1..n-1).
+            let mut logits = if record_routing {
+                model.prefill_observed_routing(&pids[..1], &mut cache, |tr| {
+                    update_margin(&tr, &mut min_margin);
+                    if tr.layer_index >= routing_layers.len() {
+                        routing_layers.resize_with(tr.layer_index + 1, Vec::new);
+                    }
+                    routing_layers[tr.layer_index].extend(tr.selected_experts);
+                })?
+            } else {
+                model.prefill(&pids[..1], &mut cache)?
+            };
+            for &target in pids.iter().skip(1) {
+                let (nll, t1, t5, h1, h5) = score_logits_nll(&logits, target);
+                nll_sum += nll;
+                nll_tokens += 1;
+                if h1 {
+                    top1_hits += 1;
+                }
+                if h5 {
+                    top5_hits += 1;
+                }
+                teacher_top1_ids.push(t1);
+                teacher_top5_ids.push(t5);
+                logits = if record_routing {
+                    model.decode_token_observed_routing(target, &mut cache, |tr| {
+                        update_margin(&tr, &mut min_margin);
+                        if tr.layer_index >= routing_layers.len() {
+                            routing_layers.resize_with(tr.layer_index + 1, Vec::new);
+                        }
+                        routing_layers[tr.layer_index].extend(tr.selected_experts);
+                    })?
+                } else {
+                    model.decode_token(target, &mut cache)?
+                };
+            }
+            logits
+        } else if record_routing {
+            model.prefill_observed_routing(&pids, &mut cache, |tr| {
+                update_margin(&tr, &mut min_margin);
+                if tr.layer_index >= routing_layers.len() {
+                    routing_layers.resize_with(tr.layer_index + 1, Vec::new);
+                }
+                routing_layers[tr.layer_index].extend(tr.selected_experts);
+            })?
+        } else {
+            model.prefill(&pids, &mut cache)?
+        };
+        let pre_s = t_pre.elapsed().as_secs_f64();
+        let r_after_pre = model.residency_stats();
+
+        let mut seq = pids.clone();
+        let mut gen_ids = Vec::with_capacity(gen_tokens);
+        let r_before_dec = model.residency_stats();
+        let t_dec = Instant::now();
+        if gen_tokens > 0 {
+            let mut next = sampler.sample(&last_logits, &seq)?;
+            seq.push(next);
+            gen_ids.push(next);
+            for _ in 1..gen_tokens {
+                last_logits = if record_routing {
+                    model.decode_token_observed_routing(next, &mut cache, |tr| {
+                        update_margin(&tr, &mut min_margin);
+                        if tr.layer_index >= routing_layers.len() {
+                            routing_layers.resize_with(tr.layer_index + 1, Vec::new);
+                        }
+                        routing_layers[tr.layer_index].extend(tr.selected_experts);
+                    })?
+                } else {
+                    model.decode_token(next, &mut cache)?
+                };
+                next = sampler.sample(&last_logits, &seq)?;
+                seq.push(next);
+                gen_ids.push(next);
+            }
+        }
+        let dec_s = t_dec.elapsed().as_secs_f64();
+        let r_after_dec = model.residency_stats();
+
+        total_nll_sum += nll_sum;
+        total_nll_tokens += nll_tokens;
+        total_top1_hits += top1_hits;
+        total_top5_hits += top5_hits;
+
+        let generated_text = tokenizer.decode(&gen_ids, true).unwrap_or_default();
+        let pre_delta = residency_delta(&r_before_pre, &r_after_pre);
+        let dec_delta = residency_delta(&r_before_dec, &r_after_dec);
+        let dec_steps = gen_ids.len().saturating_sub(1);
+        let snap = ResidencyReportJson::from_stats(
+            &r_after_dec,
+            pre_delta.user_space_bytes_read,
+            dec_delta.user_space_bytes_read,
+            dec_delta.expert_storage_bytes_read,
+            dec_steps,
+        );
+        case_results.push(CorpusCaseResult {
+            id,
+            category,
+            prompt_len: pids.len(),
+            gen_tokens: gen_ids.len(),
+            prompt_token_ids: pids,
+            generated_token_ids: gen_ids,
+            generated_text,
+            prefill_ms: pre_s * 1000.0,
+            decode_ms: dec_s * 1000.0,
+            prefill_tok_per_s: if pre_s > 0.0 {
+                seq.len().saturating_sub(gen_tokens) as f64 / pre_s
+            } else {
+                0.0
+            },
+            decode_tok_per_s: if gen_tokens > 1 && dec_s > 0.0 {
+                (gen_tokens - 1) as f64 / dec_s
+            } else {
+                0.0
+            },
+            nll_sum: (nll_tokens > 0).then_some(nll_sum),
+            nll_tokens,
+            mean_nll: (nll_tokens > 0).then_some(nll_sum / nll_tokens as f64),
+            perplexity: (nll_tokens > 0).then_some((nll_sum / nll_tokens as f64).exp()),
+            top1_hits,
+            top5_hits,
+            teacher_top1_ids,
+            teacher_top5_ids,
+            routing_selected_experts: routing_layers,
+            routing_min_margin: min_margin,
+            prefill_residency_delta: Some(pre_delta),
+            decode_residency_delta: Some(dec_delta),
+            residency_snapshot: snap,
+        });
+    }
+
+    let final_stats = model.residency_stats();
+    let total_pre_read: u64 = case_results
+        .iter()
+        .filter_map(|c| c.prefill_residency_delta.as_ref())
+        .map(|d| d.user_space_bytes_read)
+        .sum();
+    let total_dec_read: u64 = case_results
+        .iter()
+        .filter_map(|c| c.decode_residency_delta.as_ref())
+        .map(|d| d.user_space_bytes_read)
+        .sum();
+    let total_dec_exp_read: u64 = case_results
+        .iter()
+        .filter_map(|c| c.decode_residency_delta.as_ref())
+        .map(|d| d.expert_storage_bytes_read)
+        .sum();
+    let total_dec_steps: usize = case_results
+        .iter()
+        .map(|c| c.gen_tokens.saturating_sub(1))
+        .sum();
+    let report = CorpusBatchReport {
+        model_path: model_path.display().to_string(),
+        residency_policy: final_stats.selected_policy.to_string(),
+        hybrid_cache_policy: final_stats.hybrid_cache_policy.to_string(),
+        configured_budget_bytes: final_stats.configured_budget_bytes,
+        unique_weight_bytes: model.unique_weight_bytes(),
+        load_s,
+        prepare_s,
+        total_nll_sum,
+        total_nll_tokens,
+        aggregate_mean_nll: (total_nll_tokens > 0)
+            .then_some(total_nll_sum / total_nll_tokens as f64),
+        aggregate_perplexity: (total_nll_tokens > 0)
+            .then_some((total_nll_sum / total_nll_tokens as f64).exp()),
+        aggregate_top1_acc: (total_nll_tokens > 0)
+            .then_some(total_top1_hits as f64 / total_nll_tokens as f64),
+        aggregate_top5_acc: (total_nll_tokens > 0)
+            .then_some(total_top5_hits as f64 / total_nll_tokens as f64),
+        cases: case_results,
+        final_residency: ResidencyReportJson::from_stats(
+            &final_stats,
+            total_pre_read,
+            total_dec_read,
+            total_dec_exp_read,
+            total_dec_steps,
+        ),
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
 
@@ -4757,15 +5285,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 json,
             )
         }
-        "stability" => run_stability(
-            model_path.ok_or("missing --model")?,
-            snapshot_dir,
-            prompt_len,
-            gen_tokens,
-            requests_count,
-            threads,
-            json,
-        ),
+        "stability" => {
+            let mut residency_cfg = match weight_residency {
+                WeightResidencyPolicy::Resident => WeightResidencyConfig::resident(),
+                WeightResidencyPolicy::Mapped => WeightResidencyConfig::mapped(),
+                WeightResidencyPolicy::Streaming => {
+                    WeightResidencyConfig::streaming(weight_memory_budget.unwrap_or(1 << 30))
+                }
+                WeightResidencyPolicy::Hybrid => {
+                    WeightResidencyConfig::hybrid(weight_memory_budget.unwrap_or(2 << 30))
+                        .with_hybrid_cache_policy(hybrid_cache_policy)
+                }
+            };
+            if let Some(budget) = weight_memory_budget {
+                residency_cfg = residency_cfg.with_budget(budget);
+            }
+            if let Some(depth) = weight_prefetch_depth {
+                residency_cfg = residency_cfg.with_prefetch_depth(depth);
+            }
+            run_stability(
+                model_path.ok_or("missing --model")?,
+                snapshot_dir,
+                prompt_len,
+                gen_tokens,
+                requests_count,
+                threads,
+                residency_cfg,
+                json,
+            )
+        }
+        "eval-corpus" => {
+            let mut residency_cfg = match weight_residency {
+                WeightResidencyPolicy::Resident => WeightResidencyConfig::resident(),
+                WeightResidencyPolicy::Mapped => WeightResidencyConfig::mapped(),
+                WeightResidencyPolicy::Streaming => {
+                    WeightResidencyConfig::streaming(weight_memory_budget.unwrap_or(1 << 30))
+                }
+                WeightResidencyPolicy::Hybrid => {
+                    WeightResidencyConfig::hybrid(weight_memory_budget.unwrap_or(2 << 30))
+                        .with_hybrid_cache_policy(hybrid_cache_policy)
+                }
+            };
+            if let Some(budget) = weight_memory_budget {
+                residency_cfg = residency_cfg.with_budget(budget);
+            }
+            if let Some(depth) = weight_prefetch_depth {
+                residency_cfg = residency_cfg.with_prefetch_depth(depth);
+            }
+            if let Some(vs) = vocab_streaming_mode {
+                residency_cfg = residency_cfg.with_vocab_streaming_mode(vs);
+            }
+            if let Some(re) = range_embedding {
+                residency_cfg = residency_cfg.with_range_embedding_lookup(re);
+            }
+            if let Some(io_b) = io_buffer_bytes {
+                residency_cfg = residency_cfg.with_io_buffer_bytes(io_b);
+            }
+            run_eval_corpus(
+                model_path.ok_or("missing --model")?,
+                snapshot_dir,
+                cpu_mode,
+                threads,
+                residency_cfg,
+                max_context,
+            )
+        }
         "overhead" => run_overhead(
             model_path.ok_or("missing --model")?,
             snapshot_dir,

@@ -1,0 +1,126 @@
+{
+  "cases": [
+    {
+      "case": "qwen2.5_bf16_raw_greedy_16",
+      "output": "Paris. It is the largest city in Europe and the third largest city in the",
+      "elapsed_s": 32.244,
+      "repeat_deterministic": null,
+      "stderr_summary": [
+        "[engine] residency: requested=resident selected=resident cache_policy=pinned source=private-snapshot-file granularity=full-layer range_emb=false tiled_vocab=false vocab_tile_rows=0 prefetch_depth=0 total_weight_bytes=988065536 min_feasible_budget=988065536 budget_bytes=8589934592 peak_resident_bytes=988065536 pinned_bytes=988065536 pinned_layers=24 cached_bytes=0 prefetched_bytes=0 peak_io_buf_bytes=65536 mapped_virtual_bytes=0 bytes_read=988065536 cache_hits=0 cache_misses=290 evictions=0 prefetch_hits=0 prefetch_hit_rate=0.0% fg_load_ms=428.55 prefetch_wait_ms=0.00 overlapped_io_ms=0.00 snapshot_s=26.0615 validate_s=2.3955",
+        "[engine] kv_cache: seq_len=20 capacity=20 max_capacity=16384 utilized_bytes=491520 allocated_bytes=491520 budget_bytes=1073741824",
+        "[engine] timing: load_s=28.4599 prepare_s=1.2357 (tokenizer_s=0.7161 weights_s=0.5196) tokenize_s=0.004557 prefill_s=0.1025 prefill_tok_per_s=48.78 first_token_s=0.1290 decode_s=1.2261 decode_steps=15 decode_ms_per_tok=81.74 decode_tok_per_s=12.23 generate_s=1.3606 tok_per_s=11.76"
+      ]
+    },
+    {
+      "case": "qwen2.5_q4_raw_greedy_32",
+      "output": "Paris. It is the largest city in Europe and the second largest in the world. It is also the capital of the department of Paris. It is located in",
+      "elapsed_s": 15.721,
+      "repeat_deterministic": true,
+      "stderr_summary": [
+        "[engine] residency: requested=resident selected=resident cache_policy=pinned source=private-snapshot-file granularity=full-layer range_emb=false tiled_vocab=false vocab_tile_rows=0 prefetch_depth=0 total_weight_bytes=485452288 min_feasible_budget=485452288 budget_bytes=8589934592 peak_resident_bytes=485452288 pinned_bytes=485452288 pinned_layers=24 cached_bytes=0 prefetched_bytes=0 peak_io_buf_bytes=65536 mapped_virtual_bytes=0 bytes_read=485452288 cache_hits=0 cache_misses=291 evictions=0 prefetch_hits=0 prefetch_hit_rate=0.0% fg_load_ms=418.30 prefetch_wait_ms=0.00 overlapped_io_ms=0.00 snapshot_s=12.2659 validate_s=1.0719",
+        "[engine] kv_cache: seq_len=36 capacity=36 max_capacity=16384 utilized_bytes=884736 allocated_bytes=884736 budget_bytes=1073741824",
+        "[engine] timing: load_s=13.3533 prepare_s=0.5735 (tokenizer_s=0.1206 weights_s=0.4530) tokenize_s=0.000094 prefill_s=0.0783 prefill_tok_per_s=63.89 first_token_s=0.0785 decode_s=1.3017 decode_steps=31 decode_ms_per_tok=41.99 decode_tok_per_s=23.81 generate_s=1.3884 tok_per_s=23.05"
+      ]
+    },
+    {
+      "case": "qwen2.5_q4_chat_greedy_64",
+      "output": "1. Mercury\n2. Venus\n3. Earth",
+      "elapsed_s": 6.414,
+      "repeat_deterministic": null,
+      "stderr_summary": [
+        "[engine] residency: requested=resident selected=resident cache_policy=pinned source=private-snapshot-file granularity=full-layer range_emb=false tiled_vocab=false vocab_tile_rows=0 prefetch_depth=0 total_weight_bytes=485452288 min_feasible_budget=485452288 budget_bytes=8589934592 peak_resident_bytes=485452288 pinned_bytes=485452288 pinned_layers=24 cached_bytes=0 prefetched_bytes=0 peak_io_buf_bytes=65536 mapped_virtual_bytes=0 bytes_read=485452288 cache_hits=0 cache_misses=291 evictions=0 prefetch_hits=0 prefetch_hit_rate=0.0% fg_load_ms=243.37 prefetch_wait_ms=0.00 overlapped_io_ms=0.00 snapshot_s=1.3545 validate_s=3.7926",
+        "[engine] kv_cache: seq_len=37 capacity=89 max_capacity=16384 utilized_bytes=909312 allocated_bytes=2187264 budget_bytes=1073741824",
+        "[engine] timing: load_s=5.1474 prepare_s=0.3931 (tokenizer_s=0.1149 weights_s=0.2782) tokenize_s=0.066755 prefill_s=0.1519 prefill_tok_per_s=171.16 first_token_s=0.1521 decode_s=0.4348 decode_steps=11 decode_ms_per_tok=39.53 decode_tok_per_s=25.30 generate_s=0.5899 tok_per_s=18.65"
+      ]
+    },
+    {
+      "case": "qwen2.5_q4_chat_greedy_128",
+      "output": "Certainly! Here's a simple Python function to compute the factorial of a given number:\n\n```python\ndef factorial(n):\n    if n < 0:\n        return \"Factorial is not defined for negative numbers.\"\n    elif n == 0:\n        return 1\n    else:\n        result = 1\n        for i in range(1, n + 1):\n            result *= i\n        return result\n```\n\nThis function takes an integer `n` as input and returns the factorial of `n`. Here's how it works:\n\n1. If `n` is less than 0, it returns a message",
+      "elapsed_s": 11.976,
+      "repeat_deterministic": null,
+      "stderr_summary": [
+        "[engine] residency: requested=resident selected=resident cache_policy=pinned source=private-snapshot-file granularity=full-layer range_emb=false tiled_vocab=false vocab_tile_rows=0 prefetch_depth=0 total_weight_bytes=485452288 min_feasible_budget=485452288 budget_bytes=8589934592 peak_resident_bytes=485452288 pinned_bytes=485452288 pinned_layers=24 cached_bytes=0 prefetched_bytes=0 peak_io_buf_bytes=65536 mapped_virtual_bytes=0 bytes_read=485452288 cache_hits=0 cache_misses=291 evictions=0 prefetch_hits=0 prefetch_hit_rate=0.0% fg_load_ms=230.61 prefetch_wait_ms=0.00 overlapped_io_ms=0.00 snapshot_s=1.5811 validate_s=4.1853",
+        "[engine] kv_cache: seq_len=165 capacity=165 max_capacity=16384 utilized_bytes=4055040 allocated_bytes=4055040 budget_bytes=1073741824",
+        "[engine] timing: load_s=5.7670 prepare_s=0.3751 (tokenizer_s=0.1095 weights_s=0.2656) tokenize_s=0.000418 prefill_s=0.2006 prefill_tok_per_s=189.44 first_token_s=0.2009 decode_s=5.5342 decode_steps=127 decode_ms_per_tok=43.58 decode_tok_per_s=22.95 generate_s=5.7698 tok_per_s=22.18"
+      ]
+    },
+    {
+      "case": "qwen2.5_q4_stochastic_seeded",
+      "output": ", there was a man who had to deal with a lot of stress. He",
+      "elapsed_s": 7.315,
+      "repeat_deterministic": true,
+      "stderr_summary": [
+        "[engine] residency: requested=resident selected=resident cache_policy=pinned source=private-snapshot-file granularity=full-layer range_emb=false tiled_vocab=false vocab_tile_rows=0 prefetch_depth=0 total_weight_bytes=485452288 min_feasible_budget=485452288 budget_bytes=8589934592 peak_resident_bytes=485452288 pinned_bytes=485452288 pinned_layers=24 cached_bytes=0 prefetched_bytes=0 peak_io_buf_bytes=65536 mapped_virtual_bytes=0 bytes_read=485452288 cache_hits=0 cache_misses=291 evictions=0 prefetch_hits=0 prefetch_hit_rate=0.0% fg_load_ms=237.37 prefetch_wait_ms=0.00 overlapped_io_ms=0.00 snapshot_s=4.9335 validate_s=1.0664",
+        "[engine] kv_cache: seq_len=19 capacity=19 max_capacity=16384 utilized_bytes=466944 allocated_bytes=466944 budget_bytes=1073741824",
+        "[engine] timing: load_s=6.0003 prepare_s=0.3855 (tokenizer_s=0.1134 weights_s=0.2721) tokenize_s=0.000083 prefill_s=0.0572 prefill_tok_per_s=69.96 first_token_s=0.0583 decode_s=0.6532 decode_steps=15 decode_ms_per_tok=43.54 decode_tok_per_s=22.96 generate_s=0.7263 tok_per_s=22.03"
+      ]
+    },
+    {
+      "case": "qwen2.5_q4_nostream",
+      "output": "Paris. It is the largest city in Europe and the second largest in the world",
+      "elapsed_s": 6.223,
+      "repeat_deterministic": null,
+      "stderr_summary": [
+        "[engine] residency: requested=resident selected=resident cache_policy=pinned source=private-snapshot-file granularity=full-layer range_emb=false tiled_vocab=false vocab_tile_rows=0 prefetch_depth=0 total_weight_bytes=485452288 min_feasible_budget=485452288 budget_bytes=8589934592 peak_resident_bytes=485452288 pinned_bytes=485452288 pinned_layers=24 cached_bytes=0 prefetched_bytes=0 peak_io_buf_bytes=65536 mapped_virtual_bytes=0 bytes_read=485452288 cache_hits=0 cache_misses=291 evictions=0 prefetch_hits=0 prefetch_hit_rate=0.0% fg_load_ms=232.54 prefetch_wait_ms=0.00 overlapped_io_ms=0.00 snapshot_s=1.1661 validate_s=3.7528",
+        "[engine] kv_cache: seq_len=20 capacity=20 max_capacity=16384 utilized_bytes=491520 allocated_bytes=491520 budget_bytes=1073741824",
+        "[engine] timing: load_s=4.9193 prepare_s=0.4680 (tokenizer_s=0.1175 weights_s=0.3505) tokenize_s=0.000127 prefill_s=0.0664 prefill_tok_per_s=75.29 first_token_s=0.0666 decode_s=0.7041 decode_steps=15 decode_ms_per_tok=46.94 decode_tok_per_s=21.30 generate_s=0.7749 tok_per_s=20.65"
+      ]
+    },
+    {
+      "case": "qwen2.5_q4_max_context_stop",
+      "output": "Paris. It is the",
+      "elapsed_s": 5.803,
+      "repeat_deterministic": null,
+      "stderr_summary": [
+        "[engine] residency: requested=resident selected=resident cache_policy=pinned source=private-snapshot-file granularity=full-layer range_emb=false tiled_vocab=false vocab_tile_rows=0 prefetch_depth=0 total_weight_bytes=485452288 min_feasible_budget=485452288 budget_bytes=8589934592 peak_resident_bytes=485452288 pinned_bytes=485452288 pinned_layers=24 cached_bytes=0 prefetched_bytes=0 peak_io_buf_bytes=65536 mapped_virtual_bytes=0 bytes_read=485452288 cache_hits=0 cache_misses=291 evictions=0 prefetch_hits=0 prefetch_hit_rate=0.0% fg_load_ms=237.20 prefetch_wait_ms=0.00 overlapped_io_ms=0.00 snapshot_s=1.5464 validate_s=3.5817",
+        "[engine] kv_cache: seq_len=9 capacity=9 max_capacity=10 utilized_bytes=221184 allocated_bytes=221184 budget_bytes=1073741824",
+        "[engine] timing: load_s=5.1283 prepare_s=0.3864 (tokenizer_s=0.1144 weights_s=0.2721) tokenize_s=0.000106 prefill_s=0.0666 prefill_tok_per_s=75.11 first_token_s=0.0668 decode_s=0.1702 decode_steps=4 decode_ms_per_tok=42.54 decode_tok_per_s=23.51 generate_s=0.2380 tok_per_s=21.01"
+      ]
+    },
+    {
+      "case": "qwen2.5_q8_chat_greedy_32",
+      "output": "7 multiplied by 8 is 56.",
+      "elapsed_s": 17.346,
+      "repeat_deterministic": null,
+      "stderr_summary": [
+        "[engine] residency: requested=resident selected=resident cache_policy=pinned source=private-snapshot-file granularity=full-layer range_emb=false tiled_vocab=false vocab_tile_rows=0 prefetch_depth=0 total_weight_bytes=669763072 min_feasible_budget=669763072 budget_bytes=8589934592 peak_resident_bytes=669763072 pinned_bytes=669763072 pinned_layers=24 cached_bytes=0 prefetched_bytes=0 peak_io_buf_bytes=65536 mapped_virtual_bytes=0 bytes_read=669763072 cache_hits=0 cache_misses=291 evictions=0 prefetch_hits=0 prefetch_hit_rate=0.0% fg_load_ms=333.39 prefetch_wait_ms=0.00 overlapped_io_ms=0.00 snapshot_s=13.6542 validate_s=2.0708",
+        "[engine] kv_cache: seq_len=48 capacity=69 max_capacity=16384 utilized_bytes=1179648 allocated_bytes=1695744 budget_bytes=1073741824",
+        "[engine] timing: load_s=15.7402 prepare_s=0.4926 (tokenizer_s=0.1101 weights_s=0.3825) tokenize_s=0.000401 prefill_s=0.2055 prefill_tok_per_s=184.88 first_token_s=0.2058 decode_s=0.4163 decode_steps=10 decode_ms_per_tok=41.63 decode_tok_per_s=24.02 generate_s=0.6248 tok_per_s=16.01"
+      ]
+    },
+    {
+      "case": "olmoe_q4_raw_greedy_16",
+      "output": "Paris.\n\nThe official language of France is French.\n\nFrance is",
+      "elapsed_s": 191.542,
+      "repeat_deterministic": null,
+      "stderr_summary": [
+        "[engine] moe: experts=64 top_k=8 layers_invoked=256 tokens_routed=320 assignments=2560 expert_ffns_executed=2349 unused_experts_skipped=14035 expert_param_bytes_processed=8946106368 shared_weight_bytes=302639104 router_weight_bytes=8388608 total_expert_weight_bytes=3900702720 resident_expert_bytes=1894072320 peak_resident_expert_bytes=1894367232 expert_cache_hits=4260 expert_cache_misses=2787 expert_hit_rate=60.5% expert_byte_hit_rate=60.4% expert_evictions=1304 expert_storage_reads=3550740480 expert_acq_ms=23053.59 expert_prefetch_wait_ms=22467.08 router_ms=14.31 topk_ms=5.91 dispatch_ms=2.49 compute_ms=1885.32 agg_ms=3.96 peak_routing_buf_bytes=6212 peak_gather_scatter_bytes=81920 peak_accum_buf_bytes=40960",
+        "[engine] kv_cache: seq_len=20 capacity=20 max_capacity=4096 utilized_bytes=5242880 allocated_bytes=5242880 budget_bytes=1073741824",
+        "[engine] timing: load_s=140.9004 prepare_s=1.6082 (tokenizer_s=0.1546 weights_s=1.4537) tokenize_s=0.053439 prefill_s=20.3627 prefill_tok_per_s=0.25 first_token_s=20.3794 decode_s=28.0489 decode_steps=15 decode_ms_per_tok=1869.93 decode_tok_per_s=0.53 generate_s=48.4363 tok_per_s=0.33"
+      ]
+    },
+    {
+      "case": "olmoe_q4_chat_greedy_32",
+      "output": "The boiling point of water in Celsius is 100 degrees. This is a standard temperature used in weather forecasts and many scientific calculations, as well as in everyday",
+      "elapsed_s": 319.914,
+      "repeat_deterministic": null,
+      "stderr_summary": [
+        "[engine] moe: experts=64 top_k=8 layers_invoked=512 tokens_routed=896 assignments=7168 expert_ffns_executed=4772 unused_experts_skipped=27996 expert_param_bytes_processed=18183831552 shared_weight_bytes=302639104 router_weight_bytes=8388608 total_expert_weight_bytes=3900702720 resident_expert_bytes=1893433344 peak_resident_expert_bytes=1894367232 expert_cache_hits=8658 expert_cache_misses=5658 expert_hit_rate=60.5% expert_byte_hit_rate=60.5% expert_evictions=4179 expert_storage_reads=7196246016 expert_acq_ms=133745.46 expert_prefetch_wait_ms=19739.75 router_ms=29.61 topk_ms=46.93 dispatch_ms=9.43 compute_ms=4956.15 agg_ms=11.13 peak_routing_buf_bytes=15972 peak_gather_scatter_bytes=311296 peak_accum_buf_bytes=204800",
+        "[engine] kv_cache: seq_len=56 capacity=56 max_capacity=4096 utilized_bytes=14680064 allocated_bytes=14680064 budget_bytes=1073741824",
+        "[engine] timing: load_s=155.6293 prepare_s=1.6203 (tokenizer_s=0.1453 weights_s=1.4750) tokenize_s=0.030476 prefill_s=35.5962 prefill_tok_per_s=0.70 first_token_s=35.5963 decode_s=125.6573 decode_steps=31 decode_ms_per_tok=4053.46 decode_tok_per_s=0.25 generate_s=161.3888 tok_per_s=0.20"
+      ]
+    },
+    {
+      "case": "olmoe_q4_stochastic_seeded",
+      "output": "\", be creative and maintain the historical accuracy",
+      "elapsed_s": 350.337,
+      "repeat_deterministic": true,
+      "stderr_summary": [
+        "[engine] moe: experts=64 top_k=8 layers_invoked=128 tokens_routed=176 assignments=1408 expert_ffns_executed=1272 unused_experts_skipped=6920 expert_param_bytes_processed=4842700800 shared_weight_bytes=302639104 router_weight_bytes=8388608 total_expert_weight_bytes=3900702720 resident_expert_bytes=1893679104 peak_resident_expert_bytes=1894367232 expert_cache_hits=1570 expert_cache_misses=2246 expert_hit_rate=41.1% expert_byte_hit_rate=41.2% expert_evictions=753 expert_storage_reads=2848997376 expert_acq_ms=18002.74 expert_prefetch_wait_ms=29025.32 router_ms=8.23 topk_ms=3.57 dispatch_ms=2.06 compute_ms=1245.13 agg_ms=2.76 peak_routing_buf_bytes=5984 peak_gather_scatter_bytes=65536 peak_accum_buf_bytes=32768",
+        "[engine] kv_cache: seq_len=11 capacity=11 max_capacity=4096 utilized_bytes=2883584 allocated_bytes=2883584 budget_bytes=1073741824",
+        "[engine] timing: load_s=297.4440 prepare_s=2.6601 (tokenizer_s=0.3169 weights_s=2.3433) tokenize_s=0.171321 prefill_s=25.5319 prefill_tok_per_s=0.16 first_token_s=25.5645 decode_s=23.5200 decode_steps=7 decode_ms_per_tok=3360.00 decode_tok_per_s=0.30 generate_s=49.0947 tok_per_s=0.16"
+      ]
+    }
+  ],
+  "stream_vs_nostream_exact": true
+}

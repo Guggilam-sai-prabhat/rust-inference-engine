@@ -1,0 +1,93 @@
+{
+  "models": [
+    {
+      "model": "qwen2.5_0.5b_bf16_hfas",
+      "profile": "HuggingFaceBpe",
+      "vocab_size": 151936,
+      "bos_token_id": 151643,
+      "eos_token_ids": [
+        151645,
+        151643
+      ],
+      "pad_token_id": 151643,
+      "prompt_count": 29,
+      "encode_exact_matches": 29,
+      "encode_parity_pct": 100.0,
+      "decode_with_special_exact": 29,
+      "streaming_utf8_exact": 29,
+      "chat_count": 3,
+      "chat_render_exact": 3,
+      "chat_ids_exact": 3,
+      "encode_mismatches": [],
+      "decode_mismatches": [],
+      "chat_mismatches": [],
+      "elapsed_s": 23.321
+    },
+    {
+      "model": "qwen2.5_0.5b_q8_0_ggtk",
+      "profile": "GgtkGpt2Bpe { pre_type: \"qwen2\" }",
+      "vocab_size": 151936,
+      "bos_token_id": 151643,
+      "eos_token_ids": [
+        151645
+      ],
+      "pad_token_id": 151643,
+      "prompt_count": 29,
+      "encode_exact_matches": 29,
+      "encode_parity_pct": 100.0,
+      "decode_with_special_exact": 29,
+      "streaming_utf8_exact": 29,
+      "chat_count": 3,
+      "chat_render_exact": 3,
+      "chat_ids_exact": 3,
+      "encode_mismatches": [],
+      "decode_mismatches": [],
+      "chat_mismatches": [],
+      "elapsed_s": 16.716
+    },
+    {
+      "model": "qwen2.5_0.5b_q4_k_m_ggtk",
+      "profile": "GgtkGpt2Bpe { pre_type: \"qwen2\" }",
+      "vocab_size": 151936,
+      "bos_token_id": 151643,
+      "eos_token_ids": [
+        151645
+      ],
+      "pad_token_id": 151643,
+      "prompt_count": 29,
+      "encode_exact_matches": 29,
+      "encode_parity_pct": 100.0,
+      "decode_with_special_exact": 29,
+      "streaming_utf8_exact": 29,
+      "chat_count": 3,
+      "chat_render_exact": 3,
+      "chat_ids_exact": 3,
+      "encode_mismatches": [],
+      "decode_mismatches": [],
+      "chat_mismatches": [],
+      "elapsed_s": 14.004
+    },
+    {
+      "model": "olmoe_1b_7b_q4_k_m_ggtk",
+      "profile": "GgtkGpt2Bpe { pre_type: \"olmo\" }",
+      "vocab_size": 50304,
+      "bos_token_id": 50279,
+      "eos_token_ids": [
+        50279
+      ],
+      "pad_token_id": 50280,
+      "prompt_count": 29,
+      "encode_exact_matches": 29,
+      "encode_parity_pct": 100.0,
+      "decode_with_special_exact": 29,
+      "streaming_utf8_exact": 29,
+      "chat_count": 3,
+      "chat_render_exact": 3,
+      "chat_ids_exact": 3,
+      "encode_mismatches": [],
+      "decode_mismatches": [],
+      "chat_mismatches": [],
+      "elapsed_s": 124.889
+    }
+  ]
+}

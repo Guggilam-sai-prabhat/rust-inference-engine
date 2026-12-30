@@ -4,7 +4,7 @@ The runtime opens a `RifReader` for RIF 1.1 from a file snapshot, bounded stream
 
 ## Preflight
 
-Use `AdmittedModel::admit(reader, &backend)` in the future runtime loader before preparing executable state. The admission code resolves `(architecture, configuration_version)` from normalized model metadata. It recognizes Llama revision 1, Llama revision 2, Dhir revision 1, and Dhir MoE revision 1 (`org.rif.dhir_moe`). Unknown pairs fail at profile resolution. Both raw and packed tensors use the same RIF 1.1 container. Architecture revisions independently describe model semantics, and provenance documents import history. [Rust capability interface](../engine-format/src/runtime.rs)
+Use `AdmittedModel::admit(reader, &backend)` in the runtime loader before preparing executable state. The admission code resolves `(architecture, configuration_version)` from normalized model metadata through `Profile` and `ProfileCapabilities`. It recognizes Llama revision 1, Llama revision 2, Dhir revision 1, Qwen2 revision 1 (`org.rif.qwen2`), Dhir MoE revision 1 (`org.rif.dhir_moe`), and OLMoE revision 1 (`org.rif.olmoe`). Unknown pairs and unsupported feature combinations fail closed at profile resolution or preflight. Both raw and packed tensors use the same RIF 1.1 container. Architecture revisions independently describe model semantics, and provenance documents import history. [Rust capability interface](../engine-format/src/runtime.rs) · [Architecture Compatibility Matrix](MODEL_ARCHITECTURE_COMPATIBILITY.md)
 
 Implement `BackendCapabilities` using the execution settings and compatibility rules of the selected backend.
 
@@ -118,6 +118,20 @@ Runtime Milestone 5D.3 adds general-purpose sparse Mixture of Experts execution 
 3. **Selective expert residency & atomic KV rollback (`engine-models::residency`, `engine-cli`)**:
    - `ExecutionPlan` splits MoE layer entry into shared attention + norms + router ONLY, acquiring only active routed experts after routing completes and never loading unselected experts.
    - Adds `HybridCachePolicy::ExpertAware` (pinning shared norms/routers/attention/output while reserving dynamic LRU cache exclusively for routed experts), known next-expert & next-layer shared prefetch, separated shared/router/expert memory & cache telemetry, and atomic KV cache rollback on any MoE acquisition or execution failure after attention.
+
+## Runtime 5D.4 cross-architecture generalization & CPU runtime hardening
+
+Runtime Milestone 5D.4 generalizes the architecture profile, tokenizer, residency, and CPU execution layers across two additional trained model families without changing RIF 1.1 binary framing or introducing external runtime dependencies ([Architecture Compatibility Matrix](MODEL_ARCHITECTURE_COMPATIBILITY.md), [Runtime 5D.4 Report](../validation/runtime-5d4/report.md)):
+
+1. **Reusable capability matrix & new profiles (`engine-format`, `engine-models`)**:
+   - Adds `Profile::Qwen2V1` (`org.rif.qwen2` rev 1) and `Profile::OlmoeV1` (`org.rif.olmoe` rev 1) with declarative `ProfileCapabilities` separating attention biases (`AttentionBiasMode::{None, QkvOnly}`), Q/K norm scope (`QkNormKind::{None, PerHeadRmsBeforeRope, FullProjectionRmsBeforeRope}`), routing semantics (`normalize_topk_weights = true | false`), and padded-vocabulary admission (`allows_padded_vocab`).
+   - Preserves zero-overhead bias-free paths (`None` biases) and rejects unsupported combinations (shared experts, mixed dense/MoE layer schedules, active sliding-window attention, `clip_qkv`, router biases) fail-closed.
+2. **Cross-architecture native tokenizer (`engine-tokenizer`)**:
+   - Adds a zero-dependency `#![forbid(unsafe_code)]` Unicode 15.0 NFC normalizer (`tokenizer/src/nfc.rs`, verified 0 mismatches across all 1,112,064 Unicode scalars), Qwen2 regex pre-tokenizer, profile-gated padded embedding vocabularies, and GGTK `pre = "qwen2"` / `"olmo"` profiles.
+3. **Runtime hardening & mapped-mode safety isolation (`engine-models`, `engine-backend-cpu`, `engine-cli`, `engine-weights`)**:
+   - `WeightResidencyManager::cancel_pending_prefetch()` now synchronously drains active prefetch waiters while workers drop `InFlightReservation` before signaling completion, guaranteeing `in_flight_reserved_bytes == 0` immediately after any error or KV rollback.
+   - `CpuKernelDispatcher::quant_matmul_prepacked` keeps `ms == 1` remainder strips of multi-token `matmul` on the blocked GEMM kernel (preserving `matvec_parallel` for true `m == 1` decode), ensuring `100%` bit-exact `1T`/`2T`/`4T`/`8T` determinism across wide vocabulary matrices (`V = 151,936`).
+   - `engine generate --weight-residency mapped` now fails closed unless `--allow-experimental-mapped` is explicitly supplied, pending maintainer approval of the unsafe mapping boundary audited in [mapped-storage-safety-review.md](../validation/runtime-5d4/mapped-storage-safety-review.md).
 
 ## Dense and encoded access
 

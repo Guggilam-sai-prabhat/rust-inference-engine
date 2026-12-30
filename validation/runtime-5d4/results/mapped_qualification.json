@@ -1,0 +1,7 @@
+{
+  "status": "BLOCKED",
+  "reason": "Pending explicit maintainer safety approval of unsafe memory-mapping boundary in weights/src/snapshot.rs (see validation/runtime-5d4/mapped-storage-safety-review.md)",
+  "safety_review_artifact": "validation/runtime-5d4/mapped-storage-safety-review.md",
+  "cli_default_isolated": true,
+  "cli_opt_in_gate_verified": true
+}

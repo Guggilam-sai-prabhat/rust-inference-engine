@@ -1,0 +1,690 @@
+{
+  "models": {
+    "qwen2.5_0.5b_bf16": {
+      "total_nll_tokens": 325,
+      "aggregate_mean_nll": 1.7853045566868395,
+      "aggregate_perplexity": 5.96139525392419,
+      "aggregate_top1_acc": 0.6738461538461539,
+      "aggregate_top5_acc": 0.8184615384615385,
+      "per_category": [
+        {
+          "id": "general_text",
+          "category": "general_text",
+          "prompt_len": 27,
+          "mean_nll": 1.9672374095919205,
+          "perplexity": 7.150894184043913,
+          "routing_min_margin": null,
+          "generated_text": " If the Earth's orbit is modeled as"
+        },
+        {
+          "id": "instruction",
+          "category": "instruction",
+          "prompt_len": 20,
+          "mean_nll": 1.7955811384988554,
+          "perplexity": 6.022973886962292,
+          "routing_min_margin": null,
+          "generated_text": " The water cycle is a continuous process that"
+        },
+        {
+          "id": "multilingual",
+          "category": "multilingual",
+          "prompt_len": 51,
+          "mean_nll": 2.123809969312674,
+          "perplexity": 8.362939409559297,
+          "routing_min_margin": null,
+          "generated_text": " \u092c\u0928\u093e\u0928\u0947 \u0935"
+        },
+        {
+          "id": "math",
+          "category": "mathematics",
+          "prompt_len": 29,
+          "mean_nll": 1.480620305483221,
+          "perplexity": 4.395671494543288,
+          "routing_min_margin": null,
+          "generated_text": " If the train travels at 80"
+        },
+        {
+          "id": "science",
+          "category": "science",
+          "prompt_len": 29,
+          "mean_nll": 1.7957673452678848,
+          "perplexity": 6.0240955098933835,
+          "routing_min_margin": null,
+          "generated_text": " The ATP is used to power the cell"
+        },
+        {
+          "id": "code",
+          "category": "source_code",
+          "prompt_len": 35,
+          "mean_nll": 0.5917648540353266,
+          "perplexity": 1.807175002736108,
+          "routing_min_margin": null,
+          "generated_text": "def lcm(a: int, b:"
+        },
+        {
+          "id": "json_struct",
+          "category": "structured_output",
+          "prompt_len": 32,
+          "mean_nll": 3.0393788384381177,
+          "perplexity": 20.892261733775534,
+          "routing_min_margin": null,
+          "generated_text": " \n{\n  \"name\": \"R"
+        },
+        {
+          "id": "retrieval",
+          "category": "long_context_retrieval",
+          "prompt_len": 110,
+          "mean_nll": 1.676051971806488,
+          "perplexity": 5.344414366161385,
+          "routing_min_margin": null,
+          "generated_text": " The secret verification code"
+        }
+      ]
+    },
+    "qwen2.5_0.5b_q8_0": {
+      "total_nll_tokens": 325,
+      "aggregate_mean_nll": 1.7814986718600239,
+      "aggregate_perplexity": 5.938749990147791,
+      "aggregate_top1_acc": 0.6646153846153846,
+      "aggregate_top5_acc": 0.8123076923076923,
+      "per_category": [
+        {
+          "id": "general_text",
+          "category": "general_text",
+          "prompt_len": 27,
+          "mean_nll": 1.9359810066029761,
+          "perplexity": 6.930839921165491,
+          "routing_min_margin": null,
+          "generated_text": " If the Earth's orbit is modeled as"
+        },
+        {
+          "id": "instruction",
+          "category": "instruction",
+          "prompt_len": 20,
+          "mean_nll": 1.7554709814255247,
+          "perplexity": 5.786172279971764,
+          "routing_min_margin": null,
+          "generated_text": " The water cycle is a continuous process that"
+        },
+        {
+          "id": "multilingual",
+          "category": "multilingual",
+          "prompt_len": 51,
+          "mean_nll": 2.173726240476004,
+          "perplexity": 8.790980392636671,
+          "routing_min_margin": null,
+          "generated_text": " \u092c\u0928\u093e\u0928\u0947 \u0915\u0947"
+        },
+        {
+          "id": "math",
+          "category": "mathematics",
+          "prompt_len": 29,
+          "mean_nll": 1.5244585843748393,
+          "perplexity": 4.592656360146116,
+          "routing_min_margin": null,
+          "generated_text": " If the train travels at 80"
+        },
+        {
+          "id": "science",
+          "category": "science",
+          "prompt_len": 29,
+          "mean_nll": 1.8368125444354846,
+          "perplexity": 6.27650027716622,
+          "routing_min_margin": null,
+          "generated_text": " The process of ATP synthesis is called oxidative"
+        },
+        {
+          "id": "code",
+          "category": "source_code",
+          "prompt_len": 35,
+          "mean_nll": 0.5786633240094183,
+          "perplexity": 1.7836526709106022,
+          "routing_min_margin": null,
+          "generated_text": "def lcm(a: int, b:"
+        },
+        {
+          "id": "json_struct",
+          "category": "structured_output",
+          "prompt_len": 32,
+          "mean_nll": 3.087446309528985,
+          "perplexity": 21.92102692013992,
+          "routing_min_margin": null,
+          "generated_text": " \n{\n  \"name\": \"R"
+        },
+        {
+          "id": "retrieval",
+          "category": "long_context_retrieval",
+          "prompt_len": 110,
+          "mean_nll": 1.6248653329682332,
+          "perplexity": 5.0777351876093055,
+          "routing_min_margin": null,
+          "generated_text": " The secret verification code"
+        }
+      ]
+    },
+    "qwen2.5_0.5b_q4_k_m": {
+      "total_nll_tokens": 325,
+      "aggregate_mean_nll": 1.8050618128518219,
+      "aggregate_perplexity": 6.080347280510071,
+      "aggregate_top1_acc": 0.6676923076923077,
+      "aggregate_top5_acc": 0.8061538461538461,
+      "per_category": [
+        {
+          "id": "general_text",
+          "category": "general_text",
+          "prompt_len": 27,
+          "mean_nll": 2.0210770955211967,
+          "perplexity": 7.54644880399207,
+          "routing_min_margin": null,
+          "generated_text": " If the Earth's orbit is modeled as"
+        },
+        {
+          "id": "instruction",
+          "category": "instruction",
+          "prompt_len": 20,
+          "mean_nll": 1.7525927085110846,
+          "perplexity": 5.769542041683287,
+          "routing_min_margin": null,
+          "generated_text": " The water cycle is a continuous process that"
+        },
+        {
+          "id": "multilingual",
+          "category": "multilingual",
+          "prompt_len": 51,
+          "mean_nll": 2.174697311809763,
+          "perplexity": 8.799521207890878,
+          "routing_min_margin": null,
+          "generated_text": " \u092c\u0928\u093e\u0924\u0947 \u0939\u0941"
+        },
+        {
+          "id": "math",
+          "category": "mathematics",
+          "prompt_len": 29,
+          "mean_nll": 1.5998972851509985,
+          "perplexity": 4.952523700544737,
+          "routing_min_margin": null,
+          "generated_text": " If the train travels at 80"
+        },
+        {
+          "id": "science",
+          "category": "science",
+          "prompt_len": 29,
+          "mean_nll": 1.8715109497563367,
+          "perplexity": 6.498107299172151,
+          "routing_min_margin": null,
+          "generated_text": " The process of ATP synthesis is called oxidative"
+        },
+        {
+          "id": "code",
+          "category": "source_code",
+          "prompt_len": 35,
+          "mean_nll": 0.609991484796399,
+          "perplexity": 1.8404157272002866,
+          "routing_min_margin": null,
+          "generated_text": "a = int(input())\nb = int"
+        },
+        {
+          "id": "json_struct",
+          "category": "structured_output",
+          "prompt_len": 32,
+          "mean_nll": 3.1019615514663808,
+          "perplexity": 22.24153643861772,
+          "routing_min_margin": null,
+          "generated_text": " \u4ec0\u4e48\u610f\u601d\n\n\u8fd9\u4e2aJSON\u5bf9\u8c61\u7684\u5404\u4e2a"
+        },
+        {
+          "id": "retrieval",
+          "category": "long_context_retrieval",
+          "prompt_len": 110,
+          "mean_nll": 1.632688151239922,
+          "perplexity": 5.117613162924913,
+          "routing_min_margin": null,
+          "generated_text": " The secret verification code"
+        }
+      ]
+    },
+    "olmoe_1b_7b_q4_k_m": {
+      "total_nll_tokens": 307,
+      "aggregate_mean_nll": 1.7916416284239658,
+      "aggregate_perplexity": 5.999292996833193,
+      "aggregate_top1_acc": 0.6710097719869706,
+      "aggregate_top5_acc": 0.8306188925081434,
+      "per_category": [
+        {
+          "id": "general_text",
+          "category": "general_text",
+          "prompt_len": 22,
+          "mean_nll": 2.310784168304602,
+          "perplexity": 10.08232779780721,
+          "routing_min_margin": 2.0507723e-06,
+          "generated_text": "\n\nThe tilt of the Earth's"
+        },
+        {
+          "id": "instruction",
+          "category": "instruction",
+          "prompt_len": 18,
+          "mean_nll": 2.184868902487577,
+          "perplexity": 8.88948308785868,
+          "routing_min_margin": 2.0060688e-06,
+          "generated_text": "\n\nThe water cycle is a continuous"
+        },
+        {
+          "id": "multilingual",
+          "category": "multilingual",
+          "prompt_len": 54,
+          "mean_nll": 1.8535906716657427,
+          "perplexity": 6.382696593807207,
+          "routing_min_margin": 1.097098e-06,
+          "generated_text": "(Q).\nTitle: The"
+        },
+        {
+          "id": "math",
+          "category": "mathematics",
+          "prompt_len": 23,
+          "mean_nll": 2.3903942667456026,
+          "perplexity": 10.917797619124483,
+          "routing_min_margin": 3.5986304e-06,
+          "generated_text": "\n\nTo find the speed needed to"
+        },
+        {
+          "id": "science",
+          "category": "science",
+          "prompt_len": 25,
+          "mean_nll": 1.041391806781888,
+          "perplexity": 2.8331574793264065,
+          "routing_min_margin": 3.926456e-06,
+          "generated_text": " They are found in all eukaryotic cells."
+        },
+        {
+          "id": "code",
+          "category": "source_code",
+          "prompt_len": 38,
+          "mean_nll": 0.4958097154372792,
+          "perplexity": 1.6418271137386047,
+          "routing_min_margin": 1.9185245e-07,
+          "generated_text": "\n# Test cases\nprint(g"
+        },
+        {
+          "id": "json_struct",
+          "category": "structured_output",
+          "prompt_len": 29,
+          "mean_nll": 3.778519547683801,
+          "perplexity": 43.75122216807826,
+          "routing_min_margin": 4.954636e-07,
+          "generated_text": "\n\nThe above configuration specifies that the"
+        },
+        {
+          "id": "retrieval",
+          "category": "long_context_retrieval",
+          "prompt_len": 106,
+          "mean_nll": 1.565703346797079,
+          "perplexity": 4.786039998257094,
+          "routing_min_margin": 2.1979213e-07,
+          "generated_text": "Given the task"
+        }
+      ]
+    },
+    "dhir_5b_moe_q8_0": {
+      "total_nll_tokens": 242,
+      "aggregate_mean_nll": 2.533453308803152,
+      "aggregate_perplexity": 12.59693220858274,
+      "aggregate_top1_acc": 0.6322314049586777,
+      "aggregate_top5_acc": 0.7479338842975206,
+      "per_category": [
+        {
+          "id": "general_text",
+          "category": "general_text",
+          "prompt_len": 23,
+          "mean_nll": 2.869318962797007,
+          "perplexity": 17.62501082349246,
+          "routing_min_margin": 6.335601e-05,
+          "generated_text": " Earth's axial tilt of 23.5 degrees causes"
+        },
+        {
+          "id": "instruction",
+          "category": "instruction",
+          "prompt_len": 15,
+          "mean_nll": 3.493138057756798,
+          "perplexity": 32.888993501012074,
+          "routing_min_margin": 6.920099e-05,
+          "generated_text": " Explain how these processes work together to sustain"
+        },
+        {
+          "id": "multilingual",
+          "category": "multilingual",
+          "prompt_len": 20,
+          "mean_nll": 4.070195128685168,
+          "perplexity": 58.568389849867025,
+          "routing_min_margin": 3.11099e-05,
+          "generated_text": " India is a country filled with diversity. Welcome,"
+        },
+        {
+          "id": "math",
+          "category": "mathematics",
+          "prompt_len": 17,
+          "mean_nll": 2.9976009432187842,
+          "perplexity": 20.037408334320048,
+          "routing_min_margin": 1.3411045e-05,
+          "generated_text": " Calculate the speed required to cover the same distance in 1.5"
+        },
+        {
+          "id": "science",
+          "category": "science",
+          "prompt_len": 25,
+          "mean_nll": 2.8454694374472225,
+          "perplexity": 17.209635620378634,
+          "routing_min_margin": 0.00020012632,
+          "generated_text": " ATP is essential for cellular processes such as energy"
+        },
+        {
+          "id": "code",
+          "category": "source_code",
+          "prompt_len": 29,
+          "mean_nll": 1.1067731326994794,
+          "perplexity": 3.024582703465964,
+          "routing_min_margin": 7.841736e-05,
+          "generated_text": "```\n\n### Explanation\n1. **"
+        },
+        {
+          "id": "json_struct",
+          "category": "structured_output",
+          "prompt_len": 21,
+          "mean_nll": 5.1705893303731925,
+          "perplexity": 176.01853999540833,
+          "routing_min_margin": 4.079193e-05,
+          "generated_text": "}, {\"// TODO: add more layers here"
+        },
+        {
+          "id": "retrieval",
+          "category": "long_context_retrieval",
+          "prompt_len": 100,
+          "mean_nll": 1.7482699735548706,
+          "perplexity": 5.744655667969447,
+          "routing_min_margin": 3.9078295e-05,
+          "generated_text": " Question: What additional background"
+        }
+      ]
+    },
+    "dhir_5b_moe_q4_k_m": {
+      "total_nll_tokens": 242,
+      "aggregate_mean_nll": 2.562354914906671,
+      "aggregate_perplexity": 12.96631596133272,
+      "aggregate_top1_acc": 0.6115702479338843,
+      "aggregate_top5_acc": 0.7520661157024794,
+      "per_category": [
+        {
+          "id": "general_text",
+          "category": "general_text",
+          "prompt_len": 23,
+          "mean_nll": 2.903525793245372,
+          "perplexity": 18.23833674468761,
+          "routing_min_margin": 0.00011832267,
+          "generated_text": " Earth's axial tilt of 23.5 degrees causes"
+        },
+        {
+          "id": "instruction",
+          "category": "instruction",
+          "prompt_len": 15,
+          "mean_nll": 3.482368832169346,
+          "perplexity": 32.53670485336684,
+          "routing_min_margin": 4.707277e-05,
+          "generated_text": " Explain how these processes work together to distribute"
+        },
+        {
+          "id": "multilingual",
+          "category": "multilingual",
+          "prompt_len": 20,
+          "mean_nll": 4.2170569482628055,
+          "perplexity": 67.83355257429498,
+          "routing_min_margin": 8.992106e-05,
+          "generated_text": " India is a country filled with diversity. \u0928\u092e\u0938\u094d\u0924"
+        },
+        {
+          "id": "math",
+          "category": "mathematics",
+          "prompt_len": 17,
+          "mean_nll": 3.0847783148422847,
+          "perplexity": 21.86261968653061,
+          "routing_min_margin": 0.0003316775,
+          "generated_text": " Use the formula distance = speed \u00d7 time"
+        },
+        {
+          "id": "science",
+          "category": "science",
+          "prompt_len": 25,
+          "mean_nll": 2.888065157260225,
+          "perplexity": 17.95852903541659,
+          "routing_min_margin": 0.00010365993,
+          "generated_text": " ATP is essential for cellular processes such as muscle"
+        },
+        {
+          "id": "code",
+          "category": "source_code",
+          "prompt_len": 29,
+          "mean_nll": 1.1095641398658473,
+          "perplexity": 3.0330361267616257,
+          "routing_min_margin": 3.6507845e-07,
+          "generated_text": "```\n\n### Explanation\n1. **"
+        },
+        {
+          "id": "json_struct",
+          "category": "structured_output",
+          "prompt_len": 21,
+          "mean_nll": 5.075809938773963,
+          "perplexity": 160.10181214553978,
+          "routing_min_margin": 5.478412e-05,
+          "generated_text": "}, {\"// Add more service definitions here"
+        },
+        {
+          "id": "retrieval",
+          "category": "long_context_retrieval",
+          "prompt_len": 100,
+          "mean_nll": 1.7785966139919913,
+          "perplexity": 5.921540377736348,
+          "routing_min_margin": 7.1793795e-05,
+          "generated_text": " Question: What additional background"
+        }
+      ]
+    },
+    "smollm2_135m_f16": {
+      "total_nll_tokens": 328,
+      "aggregate_mean_nll": 2.072032341316562,
+      "aggregate_perplexity": 7.940945440780528,
+      "aggregate_top1_acc": 0.6280487804878049,
+      "aggregate_top5_acc": 0.7865853658536586,
+      "per_category": [
+        {
+          "id": "general_text",
+          "category": "general_text",
+          "prompt_len": 25,
+          "mean_nll": 2.1105436392868353,
+          "perplexity": 8.252726571714952,
+          "routing_min_margin": null,
+          "generated_text": "\n\nThe Earth's orbit is also"
+        },
+        {
+          "id": "instruction",
+          "category": "instruction",
+          "prompt_len": 18,
+          "mean_nll": 2.5183655700001526,
+          "perplexity": 12.408299583930933,
+          "routing_min_margin": null,
+          "generated_text": "\n\n**Stage 1: Ev"
+        },
+        {
+          "id": "multilingual",
+          "category": "multilingual",
+          "prompt_len": 57,
+          "mean_nll": 2.844653654130801,
+          "perplexity": 17.195602011728027,
+          "routing_min_margin": null,
+          "generated_text": " \u0905\u092a\u0928\u093e \u0905"
+        },
+        {
+          "id": "math",
+          "category": "mathematics",
+          "prompt_len": 29,
+          "mean_nll": 1.5976588161378997,
+          "perplexity": 4.941450028364393,
+          "routing_min_margin": null,
+          "generated_text": "\nuser\nWhat is the"
+        },
+        {
+          "id": "science",
+          "category": "science",
+          "prompt_len": 27,
+          "mean_nll": 2.91624900206647,
+          "perplexity": 18.471869403685364,
+          "routing_min_margin": null,
+          "generated_text": "\n\nThe mitochondria are also responsible for"
+        },
+        {
+          "id": "code",
+          "category": "source_code",
+          "prompt_len": 36,
+          "mean_nll": 0.6846251649526511,
+          "perplexity": 1.9830283876711197,
+          "routing_min_margin": null,
+          "generated_text": "```\n\nThis implementation uses the Euclidean"
+        },
+        {
+          "id": "json_struct",
+          "category": "structured_output",
+          "prompt_len": 32,
+          "mean_nll": 3.6361412543573857,
+          "perplexity": 37.945133244158725,
+          "routing_min_margin": null,
+          "generated_text": "\n\n# Example usage:\ninf"
+        },
+        {
+          "id": "retrieval",
+          "category": "long_context_retrieval",
+          "prompt_len": 112,
+          "mean_nll": 1.5281221686811683,
+          "perplexity": 4.609512802556733,
+          "routing_min_margin": null,
+          "generated_text": "\nAnswer:"
+        }
+      ]
+    },
+    "smollm2_135m_q4_k_m": {
+      "total_nll_tokens": 328,
+      "aggregate_mean_nll": 2.084098749241019,
+      "aggregate_perplexity": 8.037344553659343,
+      "aggregate_top1_acc": 0.6128048780487805,
+      "aggregate_top5_acc": 0.7865853658536586,
+      "per_category": [
+        {
+          "id": "general_text",
+          "category": "general_text",
+          "prompt_len": 25,
+          "mean_nll": 2.078937679293878,
+          "perplexity": 7.995970116251014,
+          "routing_min_margin": null,
+          "generated_text": "\n\nThe Earth's axial tilt,"
+        },
+        {
+          "id": "instruction",
+          "category": "instruction",
+          "prompt_len": 18,
+          "mean_nll": 2.5932590642455295,
+          "perplexity": 13.373285053278671,
+          "routing_min_margin": null,
+          "generated_text": "\n\n**Stage 1: Ev"
+        },
+        {
+          "id": "multilingual",
+          "category": "multilingual",
+          "prompt_len": 57,
+          "mean_nll": 2.8719272676983856,
+          "perplexity": 17.67104223148683,
+          "routing_min_margin": null,
+          "generated_text": " \u091c\u094b \u091c\u094b \u091c"
+        },
+        {
+          "id": "math",
+          "category": "mathematics",
+          "prompt_len": 29,
+          "mean_nll": 1.6517992819971614,
+          "perplexity": 5.216357085879016,
+          "routing_min_margin": null,
+          "generated_text": "\nassistant\nTo find"
+        },
+        {
+          "id": "science",
+          "category": "science",
+          "prompt_len": 27,
+          "mean_nll": 2.882917186424367,
+          "perplexity": 17.866316608776888,
+          "routing_min_margin": null,
+          "generated_text": "\n\nThe mitochondria also have a role"
+        },
+        {
+          "id": "code",
+          "category": "source_code",
+          "prompt_len": 36,
+          "mean_nll": 0.7539613280692228,
+          "perplexity": 2.125402780264689,
+          "routing_min_margin": null,
+          "generated_text": "```\n\nThis function works by repeatedly"
+        },
+        {
+          "id": "json_struct",
+          "category": "structured_output",
+          "prompt_len": 32,
+          "mean_nll": 3.6314507295446896,
+          "perplexity": 37.76756741916232,
+          "routing_min_margin": null,
+          "generated_text": "\n\n# Example usage:\nimport"
+        },
+        {
+          "id": "retrieval",
+          "category": "long_context_retrieval",
+          "prompt_len": 112,
+          "mean_nll": 1.5189793560671656,
+          "perplexity": 4.567560961902763,
+          "routing_min_margin": null,
+          "generated_text": "\nWhat is the"
+        }
+      ]
+    }
+  },
+  "quantization_comparisons": {
+    "qwen2.5_0.5b_q8_0_vs_bf16": {
+      "base_perplexity": 5.96139525392419,
+      "cand_perplexity": 5.938749990147791,
+      "delta_perplexity": -0.02264526377639875,
+      "delta_mean_nll": -0.003805884826815653,
+      "teacher_top1_agreement_pct": 92.62,
+      "greedy_token_agreement_pct": 85.0,
+      "moe_routing_agreement_pct": null
+    },
+    "qwen2.5_0.5b_q4_k_m_vs_bf16": {
+      "base_perplexity": 5.96139525392419,
+      "cand_perplexity": 6.080347280510071,
+      "delta_perplexity": 0.11895202658588122,
+      "delta_mean_nll": 0.019757256164982362,
+      "teacher_top1_agreement_pct": 89.23,
+      "greedy_token_agreement_pct": 56.67,
+      "moe_routing_agreement_pct": null
+    },
+    "dhir_5b_moe_q4_k_m_vs_q8_0": {
+      "base_perplexity": 12.59693220858274,
+      "cand_perplexity": 12.96631596133272,
+      "delta_perplexity": 0.3693837527499806,
+      "delta_mean_nll": 0.028901606103518773,
+      "teacher_top1_agreement_pct": 92.56,
+      "greedy_token_agreement_pct": 73.33,
+      "moe_routing_agreement_pct": 94.31
+    },
+    "smollm2_135m_q4_k_m_vs_f16": {
+      "base_perplexity": 7.940945440780528,
+      "cand_perplexity": 8.037344553659343,
+      "delta_perplexity": 0.09639911287881553,
+      "delta_mean_nll": 0.01206640792445679,
+      "teacher_top1_agreement_pct": 90.24,
+      "greedy_token_agreement_pct": 56.67,
+      "moe_routing_agreement_pct": null
+    }
+  }
+}

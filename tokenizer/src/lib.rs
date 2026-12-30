@@ -8,6 +8,7 @@ mod byte_level;
 mod chat;
 mod ggtk;
 mod hf;
+pub mod nfc;
 
 pub use bpe::AddedToken;
 pub use bundle::{GgtkBundle, GgtkValue, HfasBundle, MAX_SECTION_BYTES};
@@ -131,6 +132,12 @@ impl Tokenizer {
 
     pub fn vocab_size(&self) -> usize {
         self.engine.vocab_size()
+    }
+
+    /// Number of active vocabulary IDs defined by the tokenizer (`<= vocab_size()`
+    /// when the model pads its embedding matrix for hardware alignment).
+    pub fn active_vocab_size(&self) -> usize {
+        self.engine.active_vocab_size()
     }
 
     pub fn special_tokens(&self) -> &SpecialTokens {

@@ -1,0 +1,119 @@
+{
+  "models": [
+    {
+      "key": "qwen2.5_0.5b_bf16",
+      "architecture": "org.rif.qwen2",
+      "encoding": "BF16",
+      "rif_tensor_count": 291,
+      "exact_staged_verification": "PASS",
+      "independent_reverification": "PASS",
+      "rif_sha256": "f6369e18968d3deaf49f10d49afd2bbc6c2c9872777abd89725e71aeb7fdcf08",
+      "inspect_summary": [
+        "RIF 1.1, 999600886 bytes",
+        "Architecture \"org.rif.qwen2\", configuration version 1",
+        "Execution: dense Transformer (24 layers, hidden=896, intermediate=4864)",
+        "Weights: total_unique=988065536 bytes, min_feasible_streaming_budget=8978432 bytes",
+        "Tokenizer section present (11487725 bytes). Execution compatibility unchecked.",
+        "Generation defaults section present (242 bytes).",
+        "SECTION\tREQUIRED\tOFFSET\tBYTES",
+        "0x1\ttrue\t192\t23523"
+      ]
+    },
+    {
+      "key": "qwen2.5_0.5b_q8_0",
+      "architecture": "org.rif.qwen2",
+      "encoding": "Q8_0",
+      "rif_tensor_count": 291,
+      "exact_staged_verification": "PASS",
+      "independent_reverification": "PASS",
+      "rif_sha256": "1ae894786017ac2b51478163946a55518af36cb84a65875b6ec9ab3cbe8d24f2",
+      "inspect_summary": [
+        "RIF 1.1, 675738638 bytes",
+        "Architecture \"org.rif.qwen2\", configuration version 1",
+        "Execution: dense Transformer (24 layers, hidden=896, intermediate=4864)",
+        "Weights: total_unique=669763072 bytes, min_feasible_streaming_budget=4892672 bytes",
+        "Tokenizer section present (5930506 bytes). Execution compatibility unchecked.",
+        "SECTION\tREQUIRED\tOFFSET\tBYTES",
+        "0x1\ttrue\t128\t21258",
+        "0x2\ttrue\t21440\t23521"
+      ]
+    },
+    {
+      "key": "qwen2.5_0.5b_q4_k_m",
+      "architecture": "org.rif.qwen2",
+      "encoding": "Q4_K_M",
+      "rif_tensor_count": 291,
+      "exact_staged_verification": "PASS",
+      "independent_reverification": "PASS",
+      "rif_sha256": "085baca8318084bbd829a0e0ddba818dda4e169d30b9c1e0694bd6502103ac4b",
+      "inspect_summary": [
+        "RIF 1.1, 491427854 bytes",
+        "Architecture \"org.rif.qwen2\", configuration version 1",
+        "Execution: dense Transformer (24 layers, hidden=896, intermediate=4864)",
+        "Weights: total_unique=485452288 bytes, min_feasible_streaming_budget=3837184 bytes",
+        "Tokenizer section present (5930506 bytes). Execution compatibility unchecked.",
+        "SECTION\tREQUIRED\tOFFSET\tBYTES",
+        "0x1\ttrue\t128\t21283",
+        "0x2\ttrue\t21440\t23521"
+      ]
+    },
+    {
+      "key": "olmoe_1b_7b_q4_k_m",
+      "architecture": "org.rif.olmoe",
+      "encoding": "Q4_K_M",
+      "rif_tensor_count": 3219,
+      "exact_staged_verification": "PASS",
+      "independent_reverification": "PASS",
+      "rif_sha256": "d170cb6e00f8ffbd78b12bee606a7b550918286493c9269ff229a458c3a7be54",
+      "inspect_summary": [
+        "RIF 1.1, 4214075947 bytes",
+        "Architecture \"org.rif.olmoe\", configuration version 1",
+        "Execution: sparse MoE (16 layers, 64 experts/layer, top-8 active, expert_intermediate=1024, router=Softmax/AfterScoring, normalize_topk=false, scale=1)",
+        "Weights: total_unique=4211730432 bytes (shared=302639104 bytes, router=8388608 bytes, experts=3900702720 bytes), expert_encodings=[Q4_K:2560,Q6_K:512], min_feasible_streaming_budget=3702784 bytes",
+        "Tokenizer section present (1768871 bytes). Execution compatibility unchecked.",
+        "SECTION\tREQUIRED\tOFFSET\tBYTES",
+        "0x1\ttrue\t128\t285964",
+        "0x2\ttrue\t286144\t290367"
+      ]
+    }
+  ],
+  "qwen2_gguf_vs_safetensors_qk_layout": {
+    "self_attn.q_proj.weight": {
+      "identity_cos": 0.9003081917762756,
+      "identity_mae": 0.016339732334017754,
+      "unsmoothed_identity_cos": 0.9999062418937683,
+      "unsmoothed_identity_mae": 0.000509809295181185,
+      "interleaved_perm_cos": -0.03849427402019501
+    },
+    "self_attn.k_proj.weight": {
+      "identity_cos": 0.9126620888710022,
+      "identity_mae": 0.01996891386806965,
+      "unsmoothed_identity_cos": 0.999945342540741,
+      "unsmoothed_identity_mae": 0.00046225902042351663,
+      "interleaved_perm_cos": 0.042165856808423996
+    },
+    "self_attn.q_proj.bias": {
+      "identity_cos": 1.0000001192092896,
+      "identity_mae": 0.0,
+      "unsmoothed_identity_cos": 1.0000001192092896,
+      "unsmoothed_identity_mae": 0.0,
+      "interleaved_perm_cos": null
+    },
+    "self_attn.k_proj.bias": {
+      "identity_cos": 1.0000001192092896,
+      "identity_mae": 0.0,
+      "unsmoothed_identity_cos": 1.0000001192092896,
+      "unsmoothed_identity_mae": 0.0,
+      "interleaved_perm_cos": null
+    }
+  },
+  "olmoe_stacked_slicing_summary": {
+    "source_gguf_tensors": 195,
+    "stacked_expert_tensors": 48,
+    "canonical_rif_tensors": 3219,
+    "independent_expert_owners": 3072,
+    "experts_per_layer": 64,
+    "layers": 16,
+    "exact_lossless_slice_verified": true
+  }
+}

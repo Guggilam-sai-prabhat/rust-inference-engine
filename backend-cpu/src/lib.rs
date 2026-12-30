@@ -88,7 +88,7 @@ pub struct CpuBackendConfig {
     /// CPU attention algorithm selection policy (`Auto` selects `SimdTiled` on
     /// longer contexts and `SimdStandard` on short contexts, independent of thread count).
     pub attention_algorithm: CpuAttentionAlgorithm,
-    /// KV block tile length `BC` (`1..=128`, default `64`) for online tiled softmax.
+    /// KV block tile length `BC` (`1..=128`, default `32`) for online tiled softmax.
     pub attention_tile_size: usize,
     /// Enable coordinated grouped same-input linear projections (`Q/K/V`, `Gate/Up`).
     pub grouped_projections: bool,

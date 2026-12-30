@@ -1,0 +1,552 @@
+{
+  "milestone": "Runtime 5D.4",
+  "windows_x64_msvc": {
+    "platform": "windows_x64_msvc",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "host": "x86_64-pc-windows-msvc",
+    "fmt_check": "PASS",
+    "clippy_deny_warnings": "PASS",
+    "cargo_test": "PASS",
+    "git_diff_check": "PASS",
+    "tests_passed": 195,
+    "tests_failed": 0,
+    "tests_ignored": 0,
+    "suites": [
+      {
+        "suite": "c0237771684ba856\\out\\engine_backend_cpu-c0237771684ba856.exe::unittests src\\lib.rs",
+        "status": "ok",
+        "passed": 21,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "d1dcbb6f5d9c8480\\out\\cli-d1dcbb6f5d9c8480.exe::tests\\cli.rs",
+        "status": "ok",
+        "passed": 8,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "9d15f63fdc0cecec\\out\\architecture_compatibility-9d15f63fdc0cecec.exe::tests\\architecture_compatibility.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "26a5f6ebd4ed8ff3\\out\\checkpoint_conversion-26a5f6ebd4ed8ff3.exe::tests\\checkpoint_conversion.rs",
+        "status": "ok",
+        "passed": 8,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "8cdd34bfb1f0f2de\\out\\dhir_gguf_conversion-8cdd34bfb1f0f2de.exe::tests\\dhir_gguf_conversion.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "9dcd87a35b4e7c30\\out\\moe_conversion-9dcd87a35b4e7c30.exe::tests\\moe_conversion.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "495ad6842c75a358\\out\\rif_dense-495ad6842c75a358.exe::tests\\rif_dense.rs",
+        "status": "ok",
+        "passed": 11,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "9bb8a156852b3bef\\out\\rif_v11-9bb8a156852b3bef.exe::tests\\rif_v11.rs",
+        "status": "ok",
+        "passed": 9,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "2833e9030fb10090\\out\\runtime_cpu_attention-2833e9030fb10090.exe::tests\\runtime_cpu_attention.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "fde1a66a522007ae\\out\\runtime_cpu_forward-fde1a66a522007ae.exe::tests\\runtime_cpu_forward.rs",
+        "status": "ok",
+        "passed": 4,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "da3109d63a95c7ad\\out\\runtime_cpu_multithreaded-da3109d63a95c7ad.exe::tests\\runtime_cpu_multithreaded.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "8f39cc82c83f3fec\\out\\runtime_cpu_optimized-8f39cc82c83f3fec.exe::tests\\runtime_cpu_optimized.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "6419adba82f25a90\\out\\runtime_cross_architecture-6419adba82f25a90.exe::tests\\runtime_cross_architecture.rs",
+        "status": "ok",
+        "passed": 4,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "aedf6713d120a381\\out\\runtime_dhir_quantized-aedf6713d120a381.exe::tests\\runtime_dhir_quantized.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "e5d9c4e14979d48a\\out\\runtime_failure_recovery-e5d9c4e14979d48a.exe::tests\\runtime_failure_recovery.rs",
+        "status": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "74ce90f85290846f\\out\\runtime_generation-74ce90f85290846f.exe::tests\\runtime_generation.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "4e6b680591f9df3c\\out\\runtime_kvcache-4e6b680591f9df3c.exe::tests\\runtime_kvcache.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "7fb3808ee3deed0a\\out\\runtime_long_context-7fb3808ee3deed0a.exe::tests\\runtime_long_context.rs",
+        "status": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "3f2dd673bad023e6\\out\\runtime_moe-3f2dd673bad023e6.exe::tests\\runtime_moe.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "3098bd8b9d05dc05\\out\\runtime_moe_profiles-3098bd8b9d05dc05.exe::tests\\runtime_moe_profiles.rs",
+        "status": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "22de443253334252\\out\\runtime_moe_residency-22de443253334252.exe::tests\\runtime_moe_residency.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "c1e7e87867c27131\\out\\runtime_quantized-c1e7e87867c27131.exe::tests\\runtime_quantized.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "f2a892778bb129dd\\out\\runtime_residency_stress-f2a892778bb129dd.exe::tests\\runtime_residency_stress.rs",
+        "status": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "7a173d5825e156c8\\out\\runtime_streaming_inference-7a173d5825e156c8.exe::tests\\runtime_streaming_inference.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "811ec320a9bf9cc7\\out\\runtime_weight_residency-811ec320a9bf9cc7.exe::tests\\runtime_weight_residency.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "6659c52a4787a501\\out\\safetensors_reference-6659c52a4787a501.exe::tests\\safetensors_reference.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "5e3392e6ae9ebc09\\out\\engine_cpu_kernels-5e3392e6ae9ebc09.exe::unittests src\\lib.rs",
+        "status": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "e3b86dea3785015c\\out\\engine_format-e3b86dea3785015c.exe::unittests src\\lib.rs",
+        "status": "ok",
+        "passed": 20,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "ba43324d64ee6eb2\\out\\handoff-ba43324d64ee6eb2.exe::tests\\handoff.rs",
+        "status": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "83a1949538247066\\out\\engine_kvcache-83a1949538247066.exe::unittests src\\lib.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "4c0b010ebe338d03\\out\\engine_sampler-4c0b010ebe338d03.exe::unittests src\\lib.rs",
+        "status": "ok",
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "fd160c84b4388dd9\\out\\engine_tensor-fd160c84b4388dd9.exe::unittests src\\lib.rs",
+        "status": "ok",
+        "passed": 4,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "9ec86851135d7297\\out\\engine_tokenizer-9ec86851135d7297.exe::unittests src\\lib.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "46aac518dbddd5fb\\out\\loader-46aac518dbddd5fb.exe::tests\\loader.rs",
+        "status": "ok",
+        "passed": 13,
+        "failed": 0,
+        "ignored": 0
+      }
+    ]
+  },
+  "linux_x64_gnu_wsl": {
+    "platform": "linux_x64_gnu_wsl",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "host": "x86_64-unknown-linux-gnu",
+    "fmt_check": "PASS",
+    "clippy_deny_warnings": "PASS",
+    "cargo_test": "PASS",
+    "git_diff_check": "N/A (checked on host git)",
+    "tests_passed": 196,
+    "tests_failed": 0,
+    "tests_ignored": 0,
+    "suites": [
+      {
+        "suite": "engine-backend-cpu::unittests src/lib.rs",
+        "status": "ok",
+        "passed": 21,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-cli::tests/cli.rs",
+        "status": "ok",
+        "passed": 8,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/architecture_compatibility.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/checkpoint_conversion.rs",
+        "status": "ok",
+        "passed": 9,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/dhir_gguf_conversion.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/moe_conversion.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/rif_dense.rs",
+        "status": "ok",
+        "passed": 11,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/rif_v11.rs",
+        "status": "ok",
+        "passed": 9,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_cpu_attention.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_cpu_forward.rs",
+        "status": "ok",
+        "passed": 4,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_cpu_multithreaded.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_cpu_optimized.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_cross_architecture.rs",
+        "status": "ok",
+        "passed": 4,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_dhir_quantized.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_failure_recovery.rs",
+        "status": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_generation.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_kvcache.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_long_context.rs",
+        "status": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_moe.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_moe_profiles.rs",
+        "status": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_moe_residency.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_quantized.rs",
+        "status": "ok",
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_residency_stress.rs",
+        "status": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_streaming_inference.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/runtime_weight_residency.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-conformance::tests/safetensors_reference.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-cpu-kernels::unittests src/lib.rs",
+        "status": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-format::unittests src/lib.rs",
+        "status": "ok",
+        "passed": 20,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-format::tests/handoff.rs",
+        "status": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-kvcache::unittests src/lib.rs",
+        "status": "ok",
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-sampler::unittests src/lib.rs",
+        "status": "ok",
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-tensor::unittests src/lib.rs",
+        "status": "ok",
+        "passed": 4,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-tokenizer::unittests src/lib.rs",
+        "status": "ok",
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "suite": "engine-weights::tests/loader.rs",
+        "status": "ok",
+        "passed": 13,
+        "failed": 0,
+        "ignored": 0
+      }
+    ]
+  },
+  "native_linux_x64": {
+    "status": "NOT_AVAILABLE_ON_HOST",
+    "note": "Only Windows 10 host + Debian WSL1 available; no native Linux performance claimed from WSL."
+  },
+  "arm64_neon": {
+    "status": "NOT_AVAILABLE_ON_HOST",
+    "note": "No ARM64 hardware available on this host; no ARM execution qualification claimed."
+  },
+  "repository_invariants": {
+    "cargo_lock_unchanged": true,
+    "golden_fixtures_unchanged": true,
+    "git_diff_check_exit_code": 0,
+    "no_new_external_inference_dependencies": true,
+    "cpu_kernels_unchanged": true,
+    "zero_new_unsafe_code": true,
+    "non_kernel_unsafe_sites": [
+      {
+        "file": "weights/src/snapshot.rs",
+        "line": 150,
+        "text": "#[allow(unsafe_code)]"
+      },
+      {
+        "file": "weights/src/snapshot.rs",
+        "line": 168,
+        "text": "let map = unsafe {"
+      }
+    ],
+    "preexisting_cpu_kernel_simd_files": [
+      "cpu-kernels/src/aarch64_neon.rs",
+      "cpu-kernels/src/lib.rs",
+      "cpu-kernels/src/x86_avx2.rs",
+      "cpu-kernels/src/x86_avx2_elem.rs"
+    ],
+    "mapped_unsafe_approval_status": "PENDING MAINTAINER APPROVAL (isolated behind --allow-experimental-mapped)",
+    "no_model_or_rif_artifacts_tracked": true
+  },
+  "test_count_delta_vs_5d3": {
+    "windows_5d3_passed": 177,
+    "windows_5d4_passed": 195,
+    "windows_delta": 18,
+    "wsl_5d3_passed": 178,
+    "wsl_5d4_passed": 196,
+    "wsl_delta": 18,
+    "platform_diff_reason": "checkpoint_conversion::indexed_symlinks_cannot_escape_root is #[cfg(unix)] (+1 on Linux/WSL)"
+  }
+}

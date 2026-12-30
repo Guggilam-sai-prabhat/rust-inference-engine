@@ -6,16 +6,50 @@ use std::sync::Arc;
 
 /// The normalized architecture ID and configuration revision are resolved
 /// together. Container versions and source provenance are independent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Profile {
     LlamaV1,
     DhirV1,
     LlamaV2,
     DhirMoeV1,
+    Qwen2V1,
+    OlmoeV1,
+}
+
+/// Machine-readable architecture capability matrix describing what each
+/// admitted RIF 1.1 profile supports and rejects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfileCapabilities {
+    pub profile: Profile,
+    pub architecture: &'static str,
+    pub configuration_version: u32,
+    pub is_moe: bool,
+    pub supports_safetensors_import: bool,
+    pub supports_gguf_import: bool,
+    pub qk_norm: &'static str,
+    pub supports_qkv_bias: bool,
+    pub supports_output_bias: bool,
+    pub supports_mlp_bias: bool,
+    pub supports_sliding_window: bool,
+    pub supports_shared_experts: bool,
+    pub supports_mixed_layer_schedules: bool,
+    pub supports_router_bias: bool,
+    pub supports_unnormalized_topk: bool,
+    pub allows_padded_vocab: bool,
 }
 
 impl Profile {
+    /// Complete ordered list of runtime-admitted architecture profiles.
+    pub const ALL: &'static [Self] = &[
+        Self::LlamaV1,
+        Self::LlamaV2,
+        Self::DhirV1,
+        Self::DhirMoeV1,
+        Self::Qwen2V1,
+        Self::OlmoeV1,
+    ];
+
     pub fn resolve(index: &Index) -> Result<Self, AdmissionError> {
         let metadata = index.metadata();
         match (
@@ -26,10 +60,126 @@ impl Profile {
             ("org.rif.dhir", 1) => Ok(Self::DhirV1),
             ("org.rif.llama", 2) => Ok(Self::LlamaV2),
             ("org.rif.dhir_moe", 1) => Ok(Self::DhirMoeV1),
+            ("org.rif.qwen2", 1) => Ok(Self::Qwen2V1),
+            ("org.rif.olmoe", 1) => Ok(Self::OlmoeV1),
             (architecture, revision) => Err(AdmissionError::Profile {
                 architecture: architecture.into(),
                 revision,
             }),
+        }
+    }
+
+    /// Return the static capability descriptor for this admitted profile.
+    pub const fn capabilities(self) -> ProfileCapabilities {
+        match self {
+            Self::LlamaV1 => ProfileCapabilities {
+                profile: self,
+                architecture: "org.rif.llama",
+                configuration_version: 1,
+                is_moe: false,
+                supports_safetensors_import: true,
+                supports_gguf_import: false,
+                qk_norm: "none",
+                supports_qkv_bias: false,
+                supports_output_bias: false,
+                supports_mlp_bias: false,
+                supports_sliding_window: false,
+                supports_shared_experts: false,
+                supports_mixed_layer_schedules: false,
+                supports_router_bias: false,
+                supports_unnormalized_topk: false,
+                allows_padded_vocab: false,
+            },
+            Self::LlamaV2 => ProfileCapabilities {
+                profile: self,
+                architecture: "org.rif.llama",
+                configuration_version: 2,
+                is_moe: false,
+                supports_safetensors_import: false,
+                supports_gguf_import: true,
+                qk_norm: "none",
+                supports_qkv_bias: false,
+                supports_output_bias: false,
+                supports_mlp_bias: false,
+                supports_sliding_window: false,
+                supports_shared_experts: false,
+                supports_mixed_layer_schedules: false,
+                supports_router_bias: false,
+                supports_unnormalized_topk: false,
+                allows_padded_vocab: false,
+            },
+            Self::DhirV1 => ProfileCapabilities {
+                profile: self,
+                architecture: "org.rif.dhir",
+                configuration_version: 1,
+                is_moe: false,
+                supports_safetensors_import: true,
+                supports_gguf_import: true,
+                qk_norm: "per_head_rms_before_rope",
+                supports_qkv_bias: false,
+                supports_output_bias: false,
+                supports_mlp_bias: false,
+                supports_sliding_window: false,
+                supports_shared_experts: false,
+                supports_mixed_layer_schedules: false,
+                supports_router_bias: false,
+                supports_unnormalized_topk: false,
+                allows_padded_vocab: false,
+            },
+            Self::DhirMoeV1 => ProfileCapabilities {
+                profile: self,
+                architecture: "org.rif.dhir_moe",
+                configuration_version: 1,
+                is_moe: true,
+                supports_safetensors_import: true,
+                supports_gguf_import: true,
+                qk_norm: "per_head_rms_before_rope",
+                supports_qkv_bias: false,
+                supports_output_bias: false,
+                supports_mlp_bias: false,
+                supports_sliding_window: false,
+                supports_shared_experts: false,
+                supports_mixed_layer_schedules: false,
+                supports_router_bias: false,
+                supports_unnormalized_topk: true,
+                allows_padded_vocab: false,
+            },
+            Self::Qwen2V1 => ProfileCapabilities {
+                profile: self,
+                architecture: "org.rif.qwen2",
+                configuration_version: 1,
+                is_moe: false,
+                supports_safetensors_import: true,
+                supports_gguf_import: true,
+                qk_norm: "none",
+                supports_qkv_bias: true,
+                supports_output_bias: false,
+                supports_mlp_bias: false,
+                supports_sliding_window: false,
+                supports_shared_experts: false,
+                supports_mixed_layer_schedules: false,
+                supports_router_bias: false,
+                supports_unnormalized_topk: false,
+                allows_padded_vocab: true,
+            },
+            Self::OlmoeV1 => ProfileCapabilities {
+                profile: self,
+                architecture: "org.rif.olmoe",
+                configuration_version: 1,
+                is_moe: true,
+                supports_safetensors_import: true,
+                supports_gguf_import: true,
+                qk_norm: "full_projection_rms_before_rope",
+                supports_qkv_bias: false,
+                supports_output_bias: false,
+                supports_mlp_bias: false,
+                supports_sliding_window: false,
+                supports_shared_experts: false,
+                supports_mixed_layer_schedules: false,
+                supports_router_bias: false,
+                supports_unnormalized_topk: true,
+                allows_padded_vocab: true,
+            },
         }
     }
 }

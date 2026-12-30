@@ -20,9 +20,13 @@ pub enum WeightResidencyPolicy {
     /// preparation and keep them resident for the full model lifetime (default).
     #[default]
     Resident,
-    /// Access validated immutable private-snapshot payloads via read-only
-    /// virtual memory mapping without copying complete model weights into heap
-    /// allocations.
+    /// Experimental: access validated immutable private-snapshot payloads via
+    /// read-only virtual memory mapping without copying complete model weights
+    /// into heap allocations.
+    ///
+    /// Isolated from default execution (`Resident`) pending explicit maintainer
+    /// approval of the `unsafe` memory-mapping boundary in `weights/src/snapshot.rs`
+    /// (see `validation/runtime-5d4/mapped-storage-safety-review.md`).
     Mapped,
     /// Acquire only the weights required for the current execution stage under
     /// an explicit weight-memory budget and release them when no longer needed.

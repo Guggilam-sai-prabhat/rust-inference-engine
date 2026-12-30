@@ -1,0 +1,49 @@
+{
+  "suite": "conformance/tests/runtime_failure_recovery.rs",
+  "status": "PASS",
+  "tests_passed": 2,
+  "tests_failed": 0,
+  "duration_s": 0.06,
+  "deterministic_injection_boundaries": [
+    "embedding_lookup",
+    "attention_norm",
+    "qkv_projection",
+    "attention",
+    "router_projection",
+    "router_non_finite_logits",
+    "expert_weight_acquisition_io",
+    "expert_execution",
+    "weighted_aggregation",
+    "output_projection",
+    "background_prefetch_io",
+    "kv_cache_growth_budget",
+    "model_admission_out_of_vocab",
+    "fatal_storage_truncation_invalidation"
+  ],
+  "verified_invariants": {
+    "clear_error_propagation": true,
+    "no_partial_successful_results": true,
+    "atomic_kv_rollback_bit_exact_retry": true,
+    "recoverable_retry_clean": true,
+    "fatal_corruption_session_invalidation": true,
+    "active_leased_bytes_zero_after_failure": true,
+    "in_flight_reserved_bytes_zero_after_failure": true,
+    "prefetch_cancelled_and_joined_cleanly": true,
+    "worker_and_snapshot_cleanup": true
+  },
+  "hardening_bug_found_and_fixed": {
+    "location": "models/src/residency/manager.rs",
+    "issue": "cancel_pending_prefetch() previously returned before active background prefetch workers dropped their InFlightReservation, transiently leaving in_flight_reserved_bytes nonzero immediately after an injected error",
+    "fix": "Synchronously wait on active prefetch waiters in cancel_pending_prefetch() and drop InFlightReservation before signaling PrefetchWaiter::complete()"
+  },
+  "tests": [
+    {
+      "name": "deterministic_fault_injection_at_every_stage_preserves_atomic_kv_rollback_and_clean_retry",
+      "result": "PASS"
+    },
+    {
+      "name": "streaming_expert_io_fault_recovery_and_fatal_corruption_session_invalidation",
+      "result": "PASS"
+    }
+  ]
+}

@@ -834,9 +834,11 @@ impl CpuKernelDispatcher {
         if m == 0 || n == 0 {
             return Ok(QuantKernelMetrics::default());
         }
-        if m == 1 {
-            return self.quant_matvec(encoding, w_data, x, out, k, time_blocks);
-        }
+        // Note: true single-token `m == 1` calls already dispatch directly to
+        // `matvec_parallel` / `matvec_grouped_parallel` before `m_strip` slicing.
+        // Keep `ms == 1` remainder strips of a multi-token `matmul` on the exact
+        // same blocked GEMM kernel so `1T` and `NT` remain bit-exact when
+        // `m % m_strip == 1` (e.g., wide vocab heads with `V = 151,936`).
         let row_bytes =
             encoding
                 .checked_row_bytes(k)

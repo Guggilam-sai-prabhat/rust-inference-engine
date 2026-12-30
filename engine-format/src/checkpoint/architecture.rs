@@ -11,6 +11,8 @@ enum Architecture {
     Llama,
     Dhir,
     DhirMoe,
+    Qwen2,
+    Olmoe,
 }
 
 impl Architecture {
@@ -35,6 +37,12 @@ impl Architecture {
             }
             (Some("dhir_moe"), None | Some("DhirMoeForCausalLM"))
             | (None, Some("DhirMoeForCausalLM")) => Ok(Self::DhirMoe),
+            (Some("qwen2"), None | Some("Qwen2ForCausalLM")) | (None, Some("Qwen2ForCausalLM")) => {
+                Ok(Self::Qwen2)
+            }
+            (Some("olmoe"), None | Some("OlmoeForCausalLM")) | (None, Some("OlmoeForCausalLM")) => {
+                Ok(Self::Olmoe)
+            }
             _ => Err(ConvertError::UnsupportedArchitecture(format!(
                 "model_type={model_type:?}, architecture={named:?}"
             ))),
@@ -46,6 +54,8 @@ impl Architecture {
             Self::Llama => "org.rif.llama",
             Self::Dhir => "org.rif.dhir",
             Self::DhirMoe => "org.rif.dhir_moe",
+            Self::Qwen2 => "org.rif.qwen2",
+            Self::Olmoe => "org.rif.olmoe",
         }
     }
 }
@@ -74,7 +84,8 @@ struct Config {
 #[derive(Deserialize)]
 struct MoeSourceConfig {
     hidden_size: u64,
-    moe_intermediate_size: u64,
+    moe_intermediate_size: Option<u64>,
+    intermediate_size: Option<u64>,
     vocab_size: u64,
     num_hidden_layers: u32,
     num_attention_heads: u64,
@@ -88,6 +99,7 @@ struct MoeSourceConfig {
     rms_norm_eps: Option<f64>,
     rope_theta: Option<f64>,
     attention_dropout: Option<f64>,
+    clip_qkv: Option<f64>,
     #[serde(default)]
     attention_bias: bool,
     #[serde(default)]
@@ -112,8 +124,8 @@ pub(super) struct Profile {
 impl Profile {
     pub fn from_config(raw: Value, max_tensors: u32) -> Result<Self> {
         let architecture = Architecture::detect(&raw)?;
-        if architecture == Architecture::DhirMoe {
-            return Self::from_dhir_moe_config(raw, max_tensors);
+        if matches!(architecture, Architecture::DhirMoe | Architecture::Olmoe) {
+            return Self::from_moe_config(raw, max_tensors, architecture);
         }
         let config: Config =
             serde_json::from_value(raw.clone()).map_err(|source| ConvertError::Json {
@@ -138,6 +150,8 @@ impl Profile {
             tie_word_embeddings,
         } = config;
         let dhir = architecture == Architecture::Dhir;
+        let qwen2 = architecture == Architecture::Qwen2;
+        let qkv_bias = qwen2;
         let tied = tie_word_embeddings.unwrap_or(dhir);
         let kv_heads = num_key_value_heads.unwrap_or(if dhir { 8 } else { heads });
         if [
@@ -180,8 +194,24 @@ impl Profile {
         if !eps.is_finite() || eps <= 0.0 || !(0.0..1.0).contains(&dropout) {
             return Err(invalid("invalid RMSNorm epsilon or attention dropout"));
         }
+        if qwen2 && dropout != 0.0 {
+            return Err(unsupported(format!(
+                "attention_dropout {dropout}; expected 0.0 for Qwen2"
+            )));
+        }
+        if qwen2 && attention_bias {
+            return Err(unsupported(
+                "attention_bias (output projection bias); Qwen2 supports Q/K/V biases only",
+            ));
+        }
         let act = hidden_act.as_deref().unwrap_or("silu");
-        if !matches!(act, "silu" | "gelu" | "gelu_new" | "relu") {
+        if qwen2 {
+            if act != "silu" {
+                return Err(unsupported(format!(
+                    "hidden_act {act:?}; expected \"silu\" for Qwen2"
+                )));
+            }
+        } else if !matches!(act, "silu" | "gelu" | "gelu_new" | "relu") {
             return Err(unsupported(format!(
                 "hidden_act {act:?}; expected silu, gelu, gelu_new, or relu"
             )));
@@ -190,6 +220,7 @@ impl Profile {
         let rope = rope(&raw, rope_theta, architecture)?;
         let per_layer = 9
             + if dhir { 2 } else { 0 }
+            + if qkv_bias { 3 } else { 0 }
             + if attention_bias { 4 } else { 0 }
             + if mlp_bias { 3 } else { 0 };
         if u64::from(layers) * per_layer + 3 > u64::from(max_tensors) {
@@ -233,21 +264,21 @@ impl Profile {
                     "attention.query",
                     query,
                     hidden,
-                    attention_bias,
+                    attention_bias || qkv_bias,
                 ),
                 (
                     "self_attn.k_proj",
                     "attention.key",
                     kv,
                     hidden,
-                    attention_bias,
+                    attention_bias || qkv_bias,
                 ),
                 (
                     "self_attn.v_proj",
                     "attention.value",
                     kv,
                     hidden,
-                    attention_bias,
+                    attention_bias || qkv_bias,
                 ),
                 (
                     "self_attn.o_proj",
@@ -286,17 +317,26 @@ impl Profile {
                 );
             }
         }
+        let attention = if qwen2 {
+            json!({
+                "causal": true, "query_heads": heads, "kv_heads": kv_heads,
+                "head_dim": head_dim, "bias": false, "qkv_bias": true, "dropout": dropout,
+                "qk_norm": "none",
+            })
+        } else {
+            json!({
+                "causal": true, "query_heads": heads, "kv_heads": kv_heads,
+                "head_dim": head_dim, "bias": attention_bias, "dropout": dropout,
+                "qk_norm": if dhir { "per_head_rms_before_rope" } else { "none" },
+            })
+        };
         let configuration = json!({
             "vocab_size": vocab,
             "hidden_size": hidden,
             "intermediate_size": intermediate,
             "layer_count": layers,
             "max_position_embeddings": max_position_embeddings,
-            "attention": {
-                "causal": true, "query_heads": heads, "kv_heads": kv_heads,
-                "head_dim": head_dim, "bias": attention_bias, "dropout": dropout,
-                "qk_norm": if dhir { "per_head_rms_before_rope" } else { "none" },
-            },
+            "attention": attention,
             "rope": rope,
             "normalization": {"kind": "rms", "epsilon": eps, "placement": "pre_sublayer"},
             "mlp": {"kind": "gated", "activation": act, "bias": mlp_bias},
@@ -314,7 +354,9 @@ impl Profile {
         })
     }
 
-    fn from_dhir_moe_config(raw: Value, max_tensors: u32) -> Result<Self> {
+    fn from_moe_config(raw: Value, max_tensors: u32, architecture: Architecture) -> Result<Self> {
+        let olmoe = architecture == Architecture::Olmoe;
+        let arch_label = if olmoe { "OLMoE" } else { "Dhir MoE" };
         let config: MoeSourceConfig =
             serde_json::from_value(raw.clone()).map_err(|source| ConvertError::Json {
                 path: "config.json".into(),
@@ -322,7 +364,8 @@ impl Profile {
             })?;
         let MoeSourceConfig {
             hidden_size: hidden,
-            moe_intermediate_size: expert_intermediate,
+            moe_intermediate_size,
+            intermediate_size,
             vocab_size: vocab,
             num_hidden_layers: layers,
             num_attention_heads: heads,
@@ -336,14 +379,33 @@ impl Profile {
             rms_norm_eps,
             rope_theta,
             attention_dropout,
+            clip_qkv,
             attention_bias,
             mlp_bias,
             router_bias,
             tie_word_embeddings,
         } = config;
 
+        let expert_intermediate = if olmoe {
+            match (intermediate_size, moe_intermediate_size) {
+                (Some(a), Some(b)) if a == b => a,
+                (Some(_), Some(_)) => {
+                    return Err(invalid(
+                        "conflicting intermediate_size and moe_intermediate_size for OLMoE",
+                    ));
+                }
+                (Some(a), None) => a,
+                (None, _) => {
+                    return Err(invalid("OLMoE config requires intermediate_size"));
+                }
+            }
+        } else {
+            moe_intermediate_size
+                .ok_or_else(|| invalid("Dhir MoE config requires moe_intermediate_size"))?
+        };
+
         let tied = tie_word_embeddings.unwrap_or(false);
-        let kv_heads = num_key_value_heads.unwrap_or(5);
+        let kv_heads = num_key_value_heads.unwrap_or(if olmoe { heads } else { 5 });
         if [
             hidden,
             expert_intermediate,
@@ -358,16 +420,25 @@ impl Profile {
             || layers == 0
             || heads % kv_heads != 0
         {
-            return Err(invalid(
-                "invalid Dhir MoE dimensions, expert counts, or grouped-query head counts",
-            ));
+            return Err(invalid(format!(
+                "invalid {arch_label} dimensions, expert counts, or grouped-query head counts"
+            )));
         }
         if num_experts_per_tok > num_experts {
             return Err(invalid(format!(
                 "num_experts_per_tok ({num_experts_per_tok}) exceeds num_experts ({num_experts})"
             )));
         }
-        let head_dim = head_dim.unwrap_or(128);
+        let head_dim = match head_dim {
+            Some(dim) => dim,
+            None if !olmoe => 128,
+            None if hidden % heads == 0 => hidden / heads,
+            None => {
+                return Err(invalid(
+                    "hidden_size is not divisible by num_attention_heads",
+                ));
+            }
+        };
         if head_dim == 0 || head_dim % 2 != 0 {
             return Err(invalid("RoPE requires a positive even head_dim"));
         }
@@ -377,32 +448,43 @@ impl Profile {
         let kv = kv_heads
             .checked_mul(head_dim)
             .ok_or_else(|| invalid("KV width overflow"))?;
-        let eps = rms_norm_eps.unwrap_or(1e-6);
+        let eps = rms_norm_eps.unwrap_or(if olmoe { 1e-5 } else { 1e-6 });
         let dropout = attention_dropout.unwrap_or(0.0);
         if !eps.is_finite() || eps <= 0.0 || !dropout.is_finite() {
             return Err(invalid("invalid RMSNorm epsilon or attention dropout"));
         }
         if dropout != 0.0 {
             return Err(unsupported(format!(
-                "attention_dropout {dropout}; expected 0.0 for Dhir MoE"
+                "attention_dropout {dropout}; expected 0.0 for {arch_label}"
             )));
         }
+        if let Some(clip) = clip_qkv {
+            if !clip.is_finite() || clip != 0.0 {
+                return Err(unsupported(format!(
+                    "clip_qkv {clip}; QKV clipping is not supported for {arch_label}"
+                )));
+            }
+        }
         if attention_bias {
-            return Err(unsupported("attention_bias; expected false for Dhir MoE"));
+            return Err(unsupported(format!(
+                "attention_bias; expected false for {arch_label}"
+            )));
         }
         if router_bias {
-            return Err(unsupported("router_bias; expected false for Dhir MoE"));
+            return Err(unsupported(format!(
+                "router_bias; expected false for {arch_label}"
+            )));
         }
         let act = hidden_act.as_deref().unwrap_or("silu");
         if act != "silu" {
             return Err(unsupported(format!(
-                "hidden_act {act:?}; expected \"silu\" for Dhir MoE"
+                "hidden_act {act:?}; expected \"silu\" for {arch_label}"
             )));
         }
-        check_features(&raw, Architecture::DhirMoe, mlp_bias)?;
-        check_moe_features(&raw)?;
-        let rope = rope(&raw, rope_theta, Architecture::DhirMoe)?;
-        let normalize_topk_weights = norm_topk_prob.unwrap_or(true);
+        check_features(&raw, architecture, mlp_bias)?;
+        check_moe_features(&raw, architecture)?;
+        let rope = rope(&raw, rope_theta, architecture)?;
+        let normalize_topk_weights = norm_topk_prob.unwrap_or(!olmoe);
 
         // Per layer: 2 norms + 4 attn projections + 2 q/k norms + 1 router + 3 * num_experts.
         let expert_tensors = num_experts
@@ -420,6 +502,12 @@ impl Profile {
                 "configured MoE layers and experts exceed the RIF tensor count limit",
             ));
         }
+
+        let (q_norm_dim, k_norm_dim, qk_norm_kind) = if olmoe {
+            (query, kv, "full_projection_rms_before_rope")
+        } else {
+            (head_dim, head_dim, "per_head_rms_before_rope")
+        };
 
         let mut specs = BTreeMap::new();
         insert(
@@ -473,12 +561,12 @@ impl Profile {
             add(
                 "self_attn.q_norm.weight",
                 "attention.query_norm.weight",
-                &[head_dim],
+                &[q_norm_dim],
             );
             add(
                 "self_attn.k_norm.weight",
                 "attention.key_norm.weight",
-                &[head_dim],
+                &[k_norm_dim],
             );
             add(
                 "mlp.gate.weight",
@@ -516,7 +604,7 @@ impl Profile {
                 "head_dim": head_dim,
                 "bias": false,
                 "dropout": 0.0,
-                "qk_norm": "per_head_rms_before_rope",
+                "qk_norm": qk_norm_kind,
             },
             "rope": rope,
             "normalization": {"kind": "rms", "epsilon": eps, "placement": "pre_sublayer"},
@@ -546,7 +634,7 @@ impl Profile {
             unreachable!("literal object")
         };
         Ok(Self {
-            id: Architecture::DhirMoe.id(),
+            id: architecture.id(),
             configuration,
             specs,
             tied,
@@ -565,8 +653,15 @@ fn insert(specs: &mut BTreeMap<String, Spec>, external: &str, name: &str, shape:
 }
 
 fn check_features(raw: &Value, architecture: Architecture, mlp_bias: bool) -> Result<()> {
-    let dhir_family = matches!(architecture, Architecture::Dhir | Architecture::DhirMoe);
+    let qwen2 = architecture == Architecture::Qwen2;
+    let disallow_mlp_bias = matches!(
+        architecture,
+        Architecture::Dhir | Architecture::DhirMoe | Architecture::Qwen2 | Architecture::Olmoe
+    );
     let present = |key| raw.get(key).is_some_and(|value| !value.is_null());
+    let use_sliding_window_active = raw
+        .get("use_sliding_window")
+        .is_some_and(|value| !value.is_null() && value != false);
     for (key, rejected, expected) in [
         (
             "quantization_config",
@@ -575,13 +670,12 @@ fn check_features(raw: &Value, architecture: Architecture, mlp_bias: bool) -> Re
         ),
         (
             "sliding_window",
-            present("sliding_window"),
+            !qwen2 && present("sliding_window"),
             "use full attention",
         ),
         (
             "use_sliding_window",
-            raw.get("use_sliding_window")
-                .is_some_and(|value| value != false),
+            use_sliding_window_active,
             "expected false",
         ),
         (
@@ -598,8 +692,8 @@ fn check_features(raw: &Value, architecture: Architecture, mlp_bias: bool) -> Re
         ),
         (
             "mlp_bias",
-            dhir_family && mlp_bias,
-            "expected false for Dhir",
+            disallow_mlp_bias && mlp_bias,
+            "expected false for this architecture profile",
         ),
     ] {
         if rejected {
@@ -618,7 +712,7 @@ fn check_features(raw: &Value, architecture: Architecture, mlp_bias: bool) -> Re
                 "AutoModel": "modeling_dhir_moe.DhirMoeModel",
                 "AutoModelForCausalLM": "modeling_dhir_moe.DhirMoeForCausalLM",
             })),
-            Architecture::Llama => None,
+            Architecture::Llama | Architecture::Qwen2 | Architecture::Olmoe => None,
         };
         let allowed = expected.as_ref().is_some_and(|exp| {
             raw["auto_map"]
@@ -627,14 +721,15 @@ fn check_features(raw: &Value, architecture: Architecture, mlp_bias: bool) -> Re
         });
         if !allowed {
             return Err(unsupported(
-                "auto_map contains custom architecture declarations outside the Dhir allowlist",
+                "auto_map contains custom architecture declarations outside the supported allowlist",
             ));
         }
     }
     Ok(())
 }
 
-fn check_moe_features(raw: &Value) -> Result<()> {
+fn check_moe_features(raw: &Value, architecture: Architecture) -> Result<()> {
+    let profile_id = architecture.id();
     let present = |key| raw.get(key).is_some_and(|value| !value.is_null());
     for key in [
         "num_shared_experts",
@@ -644,7 +739,7 @@ fn check_moe_features(raw: &Value) -> Result<()> {
         if let Some(v) = raw.get(key) {
             if !v.is_null() && v.as_u64() != Some(0) {
                 return Err(unsupported(format!(
-                    "{key}; shared experts are not supported in org.rif.dhir_moe rev 1"
+                    "{key}; shared experts are not supported in {profile_id} rev 1"
                 )));
             }
         }
@@ -700,7 +795,10 @@ fn check_moe_features(raw: &Value) -> Result<()> {
 }
 
 fn rope(raw: &Value, theta: Option<f64>, architecture: Architecture) -> Result<Value> {
-    let dhir_family = matches!(architecture, Architecture::Dhir | Architecture::DhirMoe);
+    let default_only = matches!(
+        architecture,
+        Architecture::Dhir | Architecture::DhirMoe | Architecture::Qwen2 | Architecture::Olmoe
+    );
     let legacy = raw.get("rope_scaling").filter(|value| !value.is_null());
     let current = raw.get("rope_parameters").filter(|value| !value.is_null());
     if legacy.is_some() && current.is_some() && legacy != current {
@@ -726,12 +824,12 @@ fn rope(raw: &Value, theta: Option<f64>, architecture: Architecture) -> Result<V
         if !matches!(
             kind,
             "default" | "linear" | "dynamic" | "yarn" | "longrope" | "llama3"
-        ) || (dhir_family && kind != "default")
+        ) || (default_only && kind != "default")
         {
             return Err(unsupported(format!(
                 "RoPE type {kind:?}; expected {}",
-                if dhir_family {
-                    "default for Dhir"
+                if default_only {
+                    "default for this architecture profile"
                 } else {
                     "default, linear, dynamic, yarn, longrope, or llama3"
                 }
@@ -744,7 +842,7 @@ fn rope(raw: &Value, theta: Option<f64>, architecture: Architecture) -> Result<V
         }
     }
     let default_theta = match architecture {
-        Architecture::Llama => 10_000.0,
+        Architecture::Llama | Architecture::Qwen2 | Architecture::Olmoe => 10_000.0,
         Architecture::Dhir => 1_000_000.0,
         Architecture::DhirMoe => 10_000_000.0,
     };

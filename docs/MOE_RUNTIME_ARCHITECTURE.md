@@ -1,7 +1,7 @@
 # Native Mixture of Experts (MoE) Runtime Architecture
 
-**Status:** Implemented and qualified in Runtime Milestone 5D.3  
-**Scope:** `engine-format` (`runtime.rs`, `checkpoint/architecture.rs`, `checkpoint/gguf.rs`, `checkpoint/gguf/dhirmoe.rs`, `checkpoint/gguf/mapping.rs`), `engine-backend` (`zeros`, `gather_rows`, `scatter_add_weighted_rows`), `engine-backend-cpu` (row gather/scatter & pooled zeroed tensors), `engine-models` (`config.rs`, `moe.rs`, `decoder.rs`, `residency/`), and `engine-cli`.  
+**Status:** Implemented in Runtime Milestone 5D.3 and cross-family qualified in Runtime Milestone 5D.4 (`org.rif.dhir_moe` rev 1 and `org.rif.olmoe` rev 1)
+**Scope:** `engine-format` (`runtime.rs`, `checkpoint/architecture.rs`, `checkpoint/gguf.rs`, `checkpoint/gguf/dhirmoe.rs`, `checkpoint/gguf/mapping.rs`), `engine-backend` (`zeros`, `gather_rows`, `scatter_add_weighted_rows`), `engine-backend-cpu` (row gather/scatter & pooled zeroed tensors), `engine-models` (`config.rs`, `moe.rs`, `decoder.rs`, `residency/`), and `engine-cli`.
 **Invariants preserved unchanged:** RIF 1.1 binary framing (`RIF_FORMAT_SPEC_v1.1.md`), golden RIF fixtures, dense architecture profiles (`org.rif.llama` rev 1/2, `org.rif.dhir` rev 1), canonical dense & 10 packed block encodings, FP32 activations, FP32 head-major KV cache, independent scalar reference execution, zero new external dependencies, zero new `unsafe` code.
 
 ---
@@ -44,15 +44,24 @@ DecoderConfig
 
 No hard-coded model dimensions, expert counts, top-k values, hidden sizes, layer counts, or weight encodings exist anywhere in the routing, grouping, execution, or residency code.
 
-### Initial Qualified Profile: `org.rif.dhir_moe` (configuration revision 1)
+### Qualified MoE Profiles
+
+#### Profile 1: `org.rif.dhir_moe` (configuration revision 1)
 
 - **RIF architecture pair**: `("org.rif.dhir_moe", 1)` (`Profile::DhirMoeV1`), preserving RIF 1.1 container framing without introducing RIF 1.2.
+- **Semantics**: Per-head `[head_dim]` Q/K RMSNorm before split-half RoPE, `normalize_topk_weights = true`, bias-free GQA and SwiGLU experts, qualified on `Dhir-5B-A1.7B` (`28` layers, `E = 12, k = 2`, `BF16`, `Q8_0`, `Q4_K_M`).
+
+#### Profile 2: `org.rif.olmoe` (configuration revision 1, Runtime 5D.4)
+
+- **RIF architecture pair**: `("org.rif.olmoe", 1)` (`Profile::OlmoeV1`), reusing the exact same `MoeConfig`, `RoutingConfig`, `compute_routing_plan`, expert-grouped prefill, selective residency, and expert-aware cache infrastructure.
+- **Semantics**: Full-projection `[q_width]` / `[kv_width]` Q/K RMSNorm applied **before** head reshape and split-half RoPE (`QkNormKind::FullProjectionRmsBeforeRope`), softmax-then-top-k routing with unnormalized selected weights (`normalize_topk_weights = false` default, or `true` when configured), padded embedding vocabularies permitted, `clip_qkv` rejected fail-closed.
+- **Real-model qualification**: Qualified on `allenai/OLMoE-1B-7B-0125-Instruct-GGUF` (`Q4_K_M`, `16` layers, `E = 64, k = 8`, `3,219` canonical RIF 1.1 tensors with `3,072` independent expert owners): `100.0%` (`112/112`) router agreement across all 16 layers in both Scalar and SIMD 4T vs independent pure-NumPy reference (`max_weight_err = 3.58e-7`, `max_abs_logit_err = 1.43e-5`).
+
 - **Admission validation** (`DecoderConfig::from_index` and `DecoderPreflight`):
   - `expert_count >= 1`, `1 <= experts_per_token <= expert_count`, `expert_intermediate_size >= 1`.
   - Router projection shape `[expert_count, hidden_size]` (`WeightOp::LinearProjection`).
   - Expert `gate`/`up` shapes `[expert_intermediate_size, hidden_size]` and `down` shape `[hidden_size, expert_intermediate_size]` for every layer `0..layer_count` and every expert `0..expert_count`.
   - Routing mode strictly allowlisted (`layer_placement = "all_layers"`, `function = "softmax"`, `selection = "top_k_after_scoring"`, `router_bias = false`, finite `scale > 0.0`), `expert_mlp = { kind: "gated", activation: "silu", bias: false }`, and `shared_experts = null`.
-  - Per-head Q/K RMSNorm before split-half RoPE, pre-sublayer RMSNorm, causal bias-free GQA, checked arithmetic for all tensor counts, shapes, and byte sizes.
   - Unknown or unsupported MoE features (shared experts, router bias, sigmoid/noisy routing, pre-softmax top-k, heterogeneous dense+MoE layer schedules, auxiliary load-balancing bias) fail closed at conversion and preflight rather than silently falling back to dense execution.
 
 ---
@@ -185,7 +194,8 @@ MoE integrates directly into `WeightResidencyManager<B>` (`models/src/residency/
    - **`Streaming`**: Streams shared attention+router, drops lease, streams selected experts one by one with zero retained cache.
    - **`Hybrid::StablePinned`**: Pins norms, routers, output head, shared attention stages, then leading experts in deterministic order up to budget.
    - **`Hybrid::Lru`**: Dynamic LRU cache across all released owners up to budget.
-   - **`Hybrid::ExpertAware`**: Deterministically partitions the budget — pinning unconditionally reused shared weights (norms, routers, output head, and shared attention layers) while reserving dedicated headroom (at least `max(25% of budget, 2 × top-k experts)`) as a dynamic LRU cache exclusively for routed experts. Non-pinned shared attention layers release immediately instead of polluting the expert LRU cache!
+   - **`Hybrid::ExpertAware`**: Deterministically partitions the budget — pinning unconditionally reused shared weights (norms, routers, output head, and shared attention layers) while reserving dedicated headroom (at least `max(25% of budget, 2 × top-k experts)`) as a dynamic LRU cache exclusively for routed experts. Non-pinned shared attention layers release immediately instead of polluting the expert LRU cache.
+   - **Empirical cache robustness across diverse workloads (Runtime 5D.4)**: A `100%` expert cache hit rate is workload-specific (observed only when the active expert working set fits inside the dynamic expert cache, such as repeated prompts on `Dhir-5B` at `2 GiB`), not a general guarantee. Across 8 diverse prompt categories (repeated, topic-shift, multilingual, source code, math, long-form, short chat) at `2 GiB`: `Dhir-5B` (`E=12, k=2`) achieves `94.08%` aggregate hit rate (`65.75%` on source-code prefill, `29.3%` fewer total storage reads than generic `LRU`), while `OLMoE-1B-7B` (`E=64, k=8`, `3.79 GiB` expert payload exceeding the `2 GiB` cache) achieves `56.78%` aggregate (`64.1%–88.5%` decode, `68.8%` fewer storage reads than streaming).
 5. **Known-only prefetching**: Prefetches only known upcoming work — shared attention + router of layer `L + 1`, and known selected expert `batch_pos + 1` after layer `L`'s router has already decided. Speculative loading of unselected experts is never performed.
 6. **Separated memory & sparse telemetry**:
    - `ResidencyStats` separates `shared_model_weight_bytes`, `router_weight_bytes`, `total_expert_weight_bytes`, `currently_resident_expert_bytes`, `actively_leased_expert_bytes`, `prefetched_expert_bytes`, `evictable_expert_cache_bytes`, `peak_resident_expert_bytes`, `expert_cache_hits/misses` (count and byte-weighted), `expert_evictions`, `expert_storage_bytes_read`, `expert_acquisition_ns`, and `expert_prefetch_wait_ns`.

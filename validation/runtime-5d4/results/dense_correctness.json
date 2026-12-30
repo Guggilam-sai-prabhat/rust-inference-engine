@@ -1,0 +1,434 @@
+{
+  "prompt": "Explain gravity in one sentence.",
+  "token_ids": [
+    840,
+    20772,
+    23249,
+    304,
+    825,
+    11652,
+    13
+  ],
+  "runtime_correctness": [
+    {
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "comparison_kind": "original_dense_runtime",
+      "tokens": [
+        840,
+        20772,
+        23249,
+        304,
+        825,
+        11652,
+        13
+      ],
+      "scalar_vs_numpy_ref": {
+        "max_abs_err": 0.0008530616760253906,
+        "mae": 3.1967456845755826e-05,
+        "rmse": 5.942095159553691e-05,
+        "cosine_sim": 0.999999999875431,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          10548,
+          9237
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          10548,
+          9237
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "simd_4t_vs_numpy_ref": {
+        "max_abs_err": 0.00013399124145507812,
+        "mae": 8.03840684953282e-06,
+        "rmse": 1.1986130873117793e-05,
+        "cosine_sim": 0.999999999994921,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          10548,
+          9237
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          10548,
+          9237
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "simd_4t_vs_scalar": {
+        "max_abs_err": 0.000972747802734375,
+        "mae": 3.694721646850079e-05,
+        "rmse": 6.840534351351864e-05,
+        "cosine_sim": 0.9999999998351455,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          10548,
+          9237
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          10548,
+          9237
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "thread_determinism_1t_vs_4t_bit_exact": true,
+      "cached_vs_uncached_max_abs_err": 5.7697296142578125e-05,
+      "greedy_ref": [
+        47490,
+        374,
+        279,
+        5344
+      ],
+      "greedy_native": [
+        47490,
+        374,
+        279,
+        5344
+      ],
+      "greedy_parity": true,
+      "kv_invariants": {
+        "allocated_bytes": 786432,
+        "context_limit_error": "KV cache context limit exceeded: requested 6 token(s), max_seq_len is 2",
+        "context_limit_rejected_and_clean": true,
+        "logical_bytes_per_token": 24576,
+        "memory_budget_error": "KV cache memory budget exceeded: 6 token(s) require 147456 bytes, budget is 49152 bytes",
+        "memory_budget_rejected_and_clean": true,
+        "reset_reuse_bit_exact": true,
+        "reset_seq_len": 0,
+        "rollback_bit_exact": true,
+        "rollback_error": "token id 152935 out of bounds for vocab size 151936",
+        "rollback_len_preserved": true,
+        "sequence_isolation_bit_exact": true,
+        "utilized_bytes_at_seq_len": 172032
+      }
+    },
+    {
+      "model": "Qwen2.5-0.5B-Instruct-Q8_0",
+      "comparison_kind": "packed_weight_runtime",
+      "tokens": [
+        840,
+        20772,
+        23249,
+        304,
+        825,
+        11652,
+        13
+      ],
+      "scalar_vs_numpy_ref": {
+        "max_abs_err": 0.0002598762512207031,
+        "mae": 1.4928283140940852e-05,
+        "rmse": 2.1986844254691038e-05,
+        "cosine_sim": 0.9999999999831616,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          4710,
+          10548
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          4710,
+          10548
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "simd_4t_vs_numpy_ref": {
+        "max_abs_err": 0.00011014938354492188,
+        "mae": 6.665029338757177e-06,
+        "rmse": 1.0233030057622495e-05,
+        "cosine_sim": 0.9999999999963437,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          4710,
+          10548
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          4710,
+          10548
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "simd_4t_vs_scalar": {
+        "max_abs_err": 0.00033283233642578125,
+        "mae": 1.708362153270867e-05,
+        "rmse": 2.766623142061232e-05,
+        "cosine_sim": 0.999999999973348,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          4710,
+          10548
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          4710,
+          10548
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "thread_determinism_1t_vs_4t_bit_exact": true,
+      "cached_vs_uncached_max_abs_err": 6.29425048828125e-05,
+      "greedy_ref": [],
+      "greedy_native": [],
+      "greedy_parity": null,
+      "kv_invariants": {
+        "allocated_bytes": 786432,
+        "context_limit_error": "KV cache context limit exceeded: requested 6 token(s), max_seq_len is 2",
+        "context_limit_rejected_and_clean": true,
+        "logical_bytes_per_token": 24576,
+        "memory_budget_error": "KV cache memory budget exceeded: 6 token(s) require 147456 bytes, budget is 49152 bytes",
+        "memory_budget_rejected_and_clean": true,
+        "reset_reuse_bit_exact": true,
+        "reset_seq_len": 0,
+        "rollback_bit_exact": true,
+        "rollback_error": "token id 152935 out of bounds for vocab size 151936",
+        "rollback_len_preserved": true,
+        "sequence_isolation_bit_exact": true,
+        "utilized_bytes_at_seq_len": 172032
+      },
+      "thread_determinism_fix_verified": "backend-cpu/src/dispatch.rs quant_matmul_prepacked m_strip remainder ms==1 fix"
+    },
+    {
+      "model": "Qwen2.5-0.5B-Instruct-Q4_K_M",
+      "comparison_kind": "packed_weight_runtime",
+      "tokens": [
+        840,
+        20772,
+        23249,
+        304,
+        825,
+        11652,
+        13
+      ],
+      "scalar_vs_numpy_ref": {
+        "max_abs_err": 0.0004973411560058594,
+        "mae": 2.3713096034111566e-05,
+        "rmse": 4.2847590512029206e-05,
+        "cosine_sim": 0.9999999999364373,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          4710,
+          9237
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          4710,
+          9237
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "simd_4t_vs_numpy_ref": {
+        "max_abs_err": 0.00015628337860107422,
+        "mae": 8.438112136353415e-06,
+        "rmse": 1.3683921658581917e-05,
+        "cosine_sim": 0.999999999993512,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          4710,
+          9237
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          4710,
+          9237
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "simd_4t_vs_scalar": {
+        "max_abs_err": 0.0006508827209472656,
+        "mae": 2.9539155414395467e-05,
+        "rmse": 5.4663202333688475e-05,
+        "cosine_sim": 0.9999999998967052,
+        "top1_a": 47490,
+        "top1_b": 47490,
+        "top1_match": true,
+        "top5_a": [
+          47490,
+          2825,
+          576,
+          4710,
+          9237
+        ],
+        "top5_b": [
+          47490,
+          2825,
+          576,
+          4710,
+          9237
+        ],
+        "top5_overlap": 5,
+        "top5_exact_order": true,
+        "nan_count_a": 0,
+        "inf_count_a": 0
+      },
+      "thread_determinism_1t_vs_4t_bit_exact": true,
+      "cached_vs_uncached_max_abs_err": 9.250640869140625e-05,
+      "greedy_ref": [
+        47490,
+        374,
+        279,
+        5344
+      ],
+      "greedy_native": [
+        47490,
+        374,
+        279,
+        5344
+      ],
+      "greedy_parity": true,
+      "kv_invariants": {
+        "allocated_bytes": 786432,
+        "context_limit_error": "KV cache context limit exceeded: requested 6 token(s), max_seq_len is 2",
+        "context_limit_rejected_and_clean": true,
+        "logical_bytes_per_token": 24576,
+        "memory_budget_error": "KV cache memory budget exceeded: 6 token(s) require 147456 bytes, budget is 49152 bytes",
+        "memory_budget_rejected_and_clean": true,
+        "reset_reuse_bit_exact": true,
+        "reset_seq_len": 0,
+        "rollback_bit_exact": true,
+        "rollback_error": "token id 152935 out of bounds for vocab size 151936",
+        "rollback_len_preserved": true,
+        "sequence_isolation_bit_exact": true,
+        "utilized_bytes_at_seq_len": 172032
+      },
+      "thread_determinism_fix_verified": "backend-cpu/src/dispatch.rs quant_matmul_prepacked m_strip remainder ms==1 fix"
+    }
+  ],
+  "quantization_quality_vs_bf16": {
+    "qwen2.5_0.5b_q8_0_vs_bf16": {
+      "max_abs_err": 3.0063953399658203,
+      "mae": 0.28868413733726217,
+      "rmse": 0.3789368594051161,
+      "cosine_sim": 0.9950259659240881,
+      "top1_a": 47490,
+      "top1_b": 47490,
+      "top1_match": true,
+      "top5_a": [
+        47490,
+        2825,
+        576,
+        4710,
+        10548
+      ],
+      "top5_b": [
+        47490,
+        2825,
+        576,
+        10548,
+        9237
+      ],
+      "top5_overlap": 4,
+      "top5_exact_order": false,
+      "nan_count_a": 0,
+      "inf_count_a": 0
+    },
+    "qwen2.5_0.5b_q4_k_m_vs_bf16": {
+      "max_abs_err": 5.019954204559326,
+      "mae": 0.47854603727484457,
+      "rmse": 0.644063448774998,
+      "cosine_sim": 0.9852945616879731,
+      "top1_a": 47490,
+      "top1_b": 47490,
+      "top1_match": true,
+      "top5_a": [
+        47490,
+        2825,
+        576,
+        4710,
+        9237
+      ],
+      "top5_b": [
+        47490,
+        2825,
+        576,
+        10548,
+        9237
+      ],
+      "top5_overlap": 4,
+      "top5_exact_order": false,
+      "nan_count_a": 0,
+      "inf_count_a": 0
+    }
+  }
+}

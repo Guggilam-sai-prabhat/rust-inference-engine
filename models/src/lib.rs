@@ -10,8 +10,9 @@ mod preflight;
 pub mod residency;
 
 pub use config::{
-    DecoderConfig, FeedForwardConfig, MoeConfig, QkNormKind, RouterScoreFunction, RoutingConfig,
-    TopKSelectionOrder, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING,
+    AttentionBiasMode, DecoderConfig, FeedForwardConfig, MoeConfig, QkNormKind,
+    RouterScoreFunction, RoutingConfig, TopKSelectionOrder, OUTPUT_NORM, OUTPUT_WEIGHT,
+    TOKEN_EMBEDDING,
 };
 pub use decoder::{load_from_slice, DecoderModel, WeightEncodingSummary};
 pub use engine_kvcache::{

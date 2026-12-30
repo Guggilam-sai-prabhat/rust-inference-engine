@@ -1,4 +1,5 @@
-//! Snapshot-backed GGUF v3 import for the Llama, dense Dhir, and sparse Dhir MoE producer profiles.
+//! Snapshot-backed GGUF v3 import for Llama, dense Dhir, sparse Dhir MoE,
+//! dense Qwen2, and sparse OLMoE producer profiles.
 
 mod dhir;
 #[cfg(test)]
@@ -6,7 +7,9 @@ mod dhir_tests;
 mod dhirmoe;
 mod llama;
 mod mapping;
+mod olmoe;
 mod parse;
+mod qwen2;
 #[cfg(test)]
 mod tests;
 
@@ -181,6 +184,8 @@ pub(super) fn load(path: &Path, options: &Options) -> Result<Checkpoint> {
         "llama" => llama::plan(&parsed, options)?,
         "dhir" => dhir::plan(&parsed, options)?,
         "dhirmoe" => dhirmoe::plan(&parsed, options)?,
+        "qwen2" => qwen2::plan(&parsed, options)?,
+        "olmoe" => olmoe::plan(&parsed, options)?,
         _ => unreachable!("parser admits only supported GGUF architectures"),
     };
     let metadata = mapping::provenance(&parsed, &adapter, options);

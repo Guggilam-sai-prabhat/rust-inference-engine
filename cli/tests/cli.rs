@@ -750,9 +750,34 @@ fn cli_generate_executes_quantized_rif_cached_and_uncached_identically() {
     assert!(err_sc.contains("mode=scalar"), "{err_sc}");
     assert!(err_sc.contains("workers=1 bg_threads=0"), "{err_sc}");
 
-    // Verify weight residency policies via CLI: mapped, streaming (sync & prefetch), hybrid.
+    // Verify that `mapped` residency is isolated from default CLI execution unless explicitly opted in.
+    let gated_mapped = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--max-new-tokens",
+        "6",
+        "--ignore-eos",
+        "--weight-residency",
+        "mapped",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert!(
+        !gated_mapped.status.success(),
+        "default mapped residency must fail closed without --allow-experimental-mapped"
+    );
+    let gated_err = String::from_utf8(gated_mapped.stderr).unwrap();
+    assert!(
+        gated_err.contains("--allow-experimental-mapped"),
+        "expected opt-in guidance in stderr, got: {gated_err}"
+    );
+
+    // Verify weight residency policies via CLI: opt-in experimental mapped, streaming (sync & prefetch), hybrid.
     for (policy, extra) in [
-        ("mapped", vec![]),
+        ("mapped", vec!["--allow-experimental-mapped"]),
         (
             "streaming",
             vec![

@@ -1,0 +1,53 @@
+{
+  "milestone": "runtime-5d4",
+  "new_checkpoints": [
+    {
+      "key": "qwen2.5_0.5b_bf16",
+      "architecture": "org.rif.qwen2",
+      "encoding": "BF16",
+      "source_format": "safetensors",
+      "source_repo": "Qwen/Qwen2.5-0.5B-Instruct",
+      "source_revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+      "source_size_bytes": 999605187,
+      "source_weight_sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "rif_size_bytes": 999600886,
+      "rif_sha256": "f6369e18968d3deaf49f10d49afd2bbc6c2c9872777abd89725e71aeb7fdcf08"
+    },
+    {
+      "key": "qwen2.5_0.5b_q8_0",
+      "architecture": "org.rif.qwen2",
+      "encoding": "Q8_0",
+      "source_format": "gguf",
+      "source_repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+      "source_revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+      "source_size_bytes": 675710816,
+      "source_weight_sha256": "ca59ca7f13d0e15a8cfa77bd17e65d24f6844b554a7b6c12e07a5f89ff76844e",
+      "rif_size_bytes": 675738638,
+      "rif_sha256": "1ae894786017ac2b51478163946a55518af36cb84a65875b6ec9ab3cbe8d24f2"
+    },
+    {
+      "key": "qwen2.5_0.5b_q4_k_m",
+      "architecture": "org.rif.qwen2",
+      "encoding": "Q4_K_M",
+      "source_format": "gguf",
+      "source_repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+      "source_revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+      "source_size_bytes": 491400032,
+      "source_weight_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "rif_size_bytes": 491427854,
+      "rif_sha256": "085baca8318084bbd829a0e0ddba818dda4e169d30b9c1e0694bd6502103ac4b"
+    },
+    {
+      "key": "olmoe_1b_7b_q4_k_m",
+      "architecture": "org.rif.olmoe",
+      "encoding": "Q4_K_M",
+      "source_format": "gguf",
+      "source_repo": "allenai/OLMoE-1B-7B-0125-Instruct-GGUF",
+      "source_revision": "2ac1d27317927518c9ef7bd99f91f3f1e4ee288d",
+      "source_size_bytes": 4213512192,
+      "source_weight_sha256": "4ddc0e53159ed512b8dd67914a66e27bc618f694672ba43a9a0454eabd9c684f",
+      "rif_size_bytes": 4214075947,
+      "rif_sha256": "d170cb6e00f8ffbd78b12bee606a7b550918286493c9269ff229a458c3a7be54"
+    }
+  ]
+}

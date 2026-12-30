@@ -1,7 +1,7 @@
 # Native Weight Residency Architecture (Runtime Milestone 5D.2.1)
 
-**Status:** Implemented and qualified in Runtime Milestone 5D.2.1  
-**Scope:** `engine-weights` (`snapshot.rs`), `engine-format` (`source.rs`, `reader.rs`, `runtime.rs`), `engine-backend` (`SharedWeightBytes`, `Backend::upload_shared_weight`), `engine-backend-cpu` (zero-copy `CpuWeight`), `engine-models` (`residency/`, `decoder.rs`, `preflight.rs`), and `engine-cli`.  
+**Status:** Implemented in Runtime 5D.2.1; extended for MoE selective expert residency in Runtime 5D.3; hardened and cross-architecture qualified across `Llama`, `Dhir`, `Qwen2`, `DhirMoE`, and `OLMoE` in Runtime 5D.4.
+**Scope:** `engine-weights` (`snapshot.rs`), `engine-format` (`source.rs`, `reader.rs`, `runtime.rs`), `engine-backend` (`SharedWeightBytes`, `Backend::upload_shared_weight`), `engine-backend-cpu` (zero-copy `CpuWeight`), `engine-models` (`residency/`, `decoder.rs`, `preflight.rs`), and `engine-cli`.
 **Invariants preserved unchanged:** RIF 1.1 wire format (`RIF_FORMAT_SPEC_v1.1.md`), golden RIF fixtures, exact dense and 10 packed block encodings, FP32 activations, FP32 head-major KV cache, native scalar & AVX2/FMA/F16C/NEON kernels, deterministic execution, tied weight ownership, and atomic KV cache rollback.
 
 ---
@@ -117,9 +117,10 @@ To uphold the workspace's unsafe-code policy while delivering genuinely safe fil
 - **Immutability proof before mapping**:
   1. `PrivateSnapshot` can **only** be constructed from `tempfile::tempfile()` or `tempfile::tempfile_in()` — never from an arbitrary user-supplied `Path` or external `File`.
   2. `into_readonly_map(expected_len)` verifies `file.metadata()?.len() == expected_len`, maps read-only via `MmapOptions::new().len(len).no_probe_handle().map(&file)` (`PAGE_READONLY` / `FILE_MAP_READ` on Windows, `PROT_READ` / `MAP_PRIVATE` on Unix), and **immediately drops the sole writable `File` handle** before returning `MappedPrivateSnapshot`.
-  3. On Windows, `tempfile` opens with `share_mode(0) | FILE_FLAG_DELETE_ON_CLOSE` (no other process can open the handle for write or truncate) and `memmap2`'s `no_probe_handle()` duplicates the exclusive handle inside the mapping until `Drop`. On Unix, the inode has mode `0600` and zero directory links (`O_TMPFILE` or immediate `unlink`).
+  3. On Windows, `tempfile` opens with `share_mode(0) | FILE_FLAG_DELETE_ON_CLOSE` (no other process can open the handle for write or truncate); `memmap2 0.9.12`'s `no_probe_handle()` maps with `PAGE_READONLY` / `FILE_MAP_READ` while `MmapInner` calls `DuplicateHandle(DUPLICATE_SAME_ACCESS)` internally and retains an unexposed duplicated handle until `Drop` (keeping `FILE_FLAG_DELETE_ON_CLOSE` armed for the mapping lifetime). On Unix, the inode has mode `0600` and zero directory links (`O_TMPFILE` or immediate `unlink`).
   4. Arbitrary external files are **never** mapped directly; if a `WeightSource` does not report `supports_mapped_access() == true` (or a backend does not support zero-copy shared weights), `WeightResidencyPolicy::Mapped` fails closed with an explicit error.
-  5. **Explicit trust-model caveat**: Under OS kernel/superuser fault models (privileged external tampering, hardware storage failure delivering `SIGBUS` on Linux or `EXCEPTION_IN_PAGE_ERROR` on Windows, or disk-backed pagefile exhaustion), mapped page faults can still terminate a process. Users requiring strict user-space `io::Error` propagation for every read should choose `Streaming` or `Hybrid`.
+  5. **Safety approval status & CLI isolation (Runtime 5D.4)**: A full Linux + Windows safety review of `weights/src/snapshot.rs` is documented in [`validation/runtime-5d4/mapped-storage-safety-review.md`](../validation/runtime-5d4/mapped-storage-safety-review.md). Approval status remains **`PENDING MAINTAINER APPROVAL`**. Until explicit maintainer sign-off is granted, `engine generate --weight-residency mapped` fails closed unless `--allow-experimental-mapped` is explicitly supplied, and mapped qualification remains marked `BLOCKED`. `Resident`, `Streaming`, and `Hybrid` modes are fully qualified and never depend on memory mapping.
+  6. **Explicit trust-model caveat**: Under OS kernel/superuser fault models (privileged external tampering, hardware storage failure delivering `SIGBUS` on Linux or `EXCEPTION_IN_PAGE_ERROR` on Windows, or disk-backed pagefile exhaustion), mapped page faults can still terminate a process. Users requiring strict user-space `io::Error` propagation for every read should choose `Streaming` or `Hybrid`.
 
 ---
 
@@ -193,7 +194,7 @@ When `prefetch_depth >= 1`, `LayerStreamingGranularity == FullLayer`, and budget
 
 ## 9. KV Cache Transaction Integration & Failure Handling
 
-- **Atomic rollback**: Every `DecoderModel::prefill` and `DecoderModel::decode_token_at` path wraps layer execution in `rollback_kv_cache(cache, prior_len)` and calls `mgr.cancel_pending_prefetch()` on any error (I/O error, prefetch failure, budget exhaustion, allocation failure, or backend error). No partially executed token can ever be committed.
+- **Atomic rollback & synchronous prefetch drain (Runtime 5D.4 hardening)**: Every `DecoderModel::prefill` and `DecoderModel::decode_token_at` path wraps layer execution in `rollback_kv_cache(cache, prior_len)` and calls `mgr.cancel_pending_prefetch()` on any error (I/O error, prefetch failure, budget exhaustion, allocation failure, or backend error). `cancel_pending_prefetch()` synchronously waits for any active in-flight prefetch waiters to finish while the worker drops `InFlightReservation` before signaling completion, guaranteeing `active_leased_bytes == 0` and `in_flight_reserved_bytes == 0` immediately upon error return. No partially executed token can ever be committed.
 - **Recoverable vs fatal errors**: Transient I/O or resource-budget errors release all RAII reservations/leases and roll back KV lengths cleanly so the caller can safely retry. Fatal storage integrity errors (`Error::UnexpectedEof`, `Error::Invalid`, `Error::Overflow`, or prefetch worker panic) permanently set `session_invalidated = true`, ensuring corrupted artifacts cannot continue producing silent garbage.
 
 ---

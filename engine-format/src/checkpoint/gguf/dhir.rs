@@ -1,7 +1,9 @@
 //! Dense Dhir GGUF producer contract. Q/K and their learned norms already use
 //! the split-half channel order consumed by DhirV1.
 
-use super::mapping::{descriptive_key, tensor, tensor_plan, Adapter, Dimensions};
+use super::mapping::{
+    descriptive_key, tensor, tensor_plan, Adapter, DenseRoleOptions, Dimensions, TargetProfile,
+};
 use super::parse::{Parsed, Value};
 use super::{unsupported, Layout};
 use crate::checkpoint::{invalid, Options, Result};
@@ -136,7 +138,17 @@ pub(super) fn plan(parsed: &Parsed, options: &Options) -> Result<Adapter> {
         width,
     };
     let layout = Layout::SplitHalf;
-    let plan = tensor_plan(parsed, options, dimensions, layout, tied)?;
+    let plan = tensor_plan(
+        parsed,
+        options,
+        dimensions,
+        layout,
+        tied,
+        DenseRoleOptions {
+            qk_norm_per_head: true,
+            qkv_bias: false,
+        },
+    )?;
     let serde_json::Value::Object(configuration) = json!({
         "vocab_size": v, "hidden_size": h, "intermediate_size": i,
         "layer_count": layers, "max_position_embeddings": context,
@@ -152,6 +164,7 @@ pub(super) fn plan(parsed: &Parsed, options: &Options) -> Result<Adapter> {
         unreachable!("literal object")
     };
     Ok(Adapter {
+        target: TargetProfile::Dhir,
         configuration,
         plan,
         layout,

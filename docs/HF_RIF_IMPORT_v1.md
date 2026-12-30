@@ -28,15 +28,21 @@ file. The converter syncs the completed contents before publishing them.
 ## Configuration schemas
 
 Configuration version 1 recognizes `org.rif.llama` for `LlamaForCausalLM`
-(including SmolLM2) and `org.rif.dhir` for `DhirForCausalLM`. Both profiles
-describe a dense causal decoder with gated MLP, RMSNorm before the sublayers,
-and grouped-query attention when query and KV head counts differ. The separate
-Dhir profile requires learned per-head query and key RMSNorm before RoPE. Its
-Q/K normalization uses the declared RMSNorm epsilon, and its RoPE uses
-split-half rotation with a default base of 1,000,000. If omitted, Dhir's head
-width defaults to 128, its KV head count to 8, and tied embeddings to enabled.
-The Llama profile has no Q/K norm weights. Dense Dhir GGUF also targets this Dhir revision and uses the same canonical role names, shapes and split-half channel order. [GGUF roles](../validation/runtime-5d2/tensor-mapping.md) The converter never loads or
-executes custom model code.
+(including SmolLM2), `org.rif.dhir` for `DhirForCausalLM`, `org.rif.qwen2` for
+`Qwen2ForCausalLM`, `org.rif.dhir_moe` for `DhirMoeForCausalLM`, and
+`org.rif.olmoe` for `OlmoeForCausalLM`. Dense profiles describe a causal decoder
+with gated SwiGLU MLP, pre-sublayer RMSNorm, and grouped-query attention; sparse
+MoE profiles replace the dense MLP with a learned softmax top-k router and
+independently addressable canonical per-expert projections (`layers.N.moe.*`).
+`org.rif.qwen2` requires Q/K/V projection biases (bias-free output and MLP) and
+rejects active sliding-window attention (`use_sliding_window = true`).
+`org.rif.dhir` and `org.rif.dhir_moe` require per-head `[head_dim]` Q/K RMSNorm
+before split-half RoPE; `org.rif.olmoe` requires full-projection
+`[query_heads * head_dim]` / `[kv_heads * head_dim]` Q/K RMSNorm before head
+reshape and split-half RoPE, preserves `norm_topk_prob` (default `false`), and
+rejects `clip_qkv`. See [Model Architecture Compatibility](MODEL_ARCHITECTURE_COMPATIBILITY.md)
+for the complete feature matrix. The converter never loads or executes custom
+model code.
 
 Normalized configuration fields include `vocab_size`, `hidden_size`,
 `intermediate_size`, `layer_count`, `max_position_embeddings`,
@@ -76,11 +82,14 @@ The preferred compute dtype in the checkpoint configuration remains metadata.
 | `model.layers.N.self_attn.k_proj.weight` | `layers.N.attention.key.weight` | `[k, h]` |
 | `model.layers.N.self_attn.v_proj.weight` | `layers.N.attention.value.weight` | `[k, h]` |
 | `model.layers.N.self_attn.o_proj.weight` | `layers.N.attention.output.weight` | `[h, q]` |
-| `model.layers.N.self_attn.q_norm.weight` | `layers.N.attention.query_norm.weight` | `[d]`, Dhir only |
-| `model.layers.N.self_attn.k_norm.weight` | `layers.N.attention.key_norm.weight` | `[d]`, Dhir only |
-| `model.layers.N.mlp.gate_proj.weight` | `layers.N.ffn.gate.weight` | `[i, h]` |
-| `model.layers.N.mlp.up_proj.weight` | `layers.N.ffn.up.weight` | `[i, h]` |
-| `model.layers.N.mlp.down_proj.weight` | `layers.N.ffn.down.weight` | `[h, i]` |
+| `model.layers.N.self_attn.q_norm.weight` | `layers.N.attention.query_norm.weight` | `[d]` (`dhir`/`dhir_moe`) or `[q]` (`olmoe`) |
+| `model.layers.N.self_attn.k_norm.weight` | `layers.N.attention.key_norm.weight` | `[d]` (`dhir`/`dhir_moe`) or `[k]` (`olmoe`) |
+| `model.layers.N.mlp.gate_proj.weight` | `layers.N.ffn.gate.weight` | `[i, h]` (dense profiles) |
+| `model.layers.N.mlp.up_proj.weight` | `layers.N.ffn.up.weight` | `[i, h]` (dense profiles) |
+| `model.layers.N.mlp.down_proj.weight` | `layers.N.ffn.down.weight` | `[h, i]` (dense profiles) |
+| `model.layers.N.mlp.gate.weight` | `layers.N.moe.router.weight` | `[E, h]` (MoE profiles) |
+| `model.layers.N.mlp.experts.E.{gate,up}_proj.weight` | `layers.N.moe.experts.E.{gate,up}.weight` | `[ie, h]` (MoE profiles) |
+| `model.layers.N.mlp.experts.E.down_proj.weight` | `layers.N.moe.experts.E.down.weight` | `[h, ie]` (MoE profiles) |
 
 Enabled projection biases use the matching `.bias` names and shape
 `[output_width]`. With tied embeddings, `output.weight` aliases the token

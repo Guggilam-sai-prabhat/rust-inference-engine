@@ -1,0 +1,56 @@
+{
+  "suite": "conformance/tests/architecture_compatibility.rs",
+  "status": "PASS",
+  "tests_passed": 5,
+  "tests_failed": 0,
+  "duration_s": 0.17,
+  "tested_attack_and_corruption_surfaces": [
+    "malformed_safetensors_headers_and_oversized_prefix",
+    "malformed_shard_indices_path_traversal_and_symlink_escape",
+    "malformed_gguf_magic_version_kv_and_tensor_descriptors",
+    "malformed_rif_section_directory_offsets_and_checksums",
+    "invalid_tensor_dimensions_and_arithmetic_overflow",
+    "malformed_quantization_block_lengths_and_non_finite_scales",
+    "invalid_architecture_config_revisions_and_unsupported_combinations",
+    "invalid_expert_counts_topk_gt_experts_and_router_geometry",
+    "malformed_stacked_expert_axis_slicing",
+    "invalid_tokenizer_vocab_and_missing_sections",
+    "invalid_alias_references_and_duplicate_owners",
+    "source_mutation_isolation_via_private_snapshot",
+    "bounded_deterministic_byte_mutation_fuzzing_128_cases"
+  ],
+  "verified_protections": {
+    "arithmetic_overflow_rejected": true,
+    "unchecked_allocations_prevented": true,
+    "excessive_metadata_rejected": true,
+    "out_of_range_reads_rejected": true,
+    "shard_path_traversal_rejected": true,
+    "symlink_escape_rejected": true,
+    "duplicate_owners_rejected": true,
+    "invalid_expert_slicing_rejected": true,
+    "malformed_packed_encodings_rejected": true,
+    "no_panics_on_bounded_fuzz_mutations": true
+  },
+  "tests": [
+    {
+      "name": "profile_capability_matrix_enforces_exact_supported_features",
+      "result": "PASS"
+    },
+    {
+      "name": "admission_rejects_unsupported_feature_combinations_fail_closed",
+      "result": "PASS"
+    },
+    {
+      "name": "safetensors_adapters_convert_and_verify_qwen2_and_olmoe_and_reject_unsupported",
+      "result": "PASS"
+    },
+    {
+      "name": "gguf_adapters_convert_and_verify_qwen2_and_olmoe_and_reject_unsupported",
+      "result": "PASS"
+    },
+    {
+      "name": "untrusted_parser_robustness_and_bounded_fuzz_mutations",
+      "result": "PASS"
+    }
+  ]
+}

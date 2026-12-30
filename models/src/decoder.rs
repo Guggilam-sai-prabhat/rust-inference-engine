@@ -1,4 +1,4 @@
-use crate::config::DecoderConfig;
+use crate::config::{DecoderConfig, QkNormKind};
 use crate::moe::{compute_routing_plan, LayerRoutingTrace, MoeExecutionStats, MoeExecutionTracker};
 use crate::preflight::DecoderPreflight;
 use crate::residency::{
@@ -59,6 +59,9 @@ struct DecoderLayer<B: Backend> {
     attn_q: B::Weight,
     attn_k: B::Weight,
     attn_v: B::Weight,
+    attn_q_bias: Option<B::Weight>,
+    attn_k_bias: Option<B::Weight>,
+    attn_v_bias: Option<B::Weight>,
     attn_o: B::Weight,
     attn_q_norm: Option<B::Weight>,
     attn_k_norm: Option<B::Weight>,
@@ -83,6 +86,9 @@ struct LayerWeightRefs<'a, B: Backend> {
     attn_q: &'a B::Weight,
     attn_k: &'a B::Weight,
     attn_v: &'a B::Weight,
+    attn_q_bias: Option<&'a B::Weight>,
+    attn_k_bias: Option<&'a B::Weight>,
+    attn_v_bias: Option<&'a B::Weight>,
     attn_o: &'a B::Weight,
     attn_q_norm: Option<&'a B::Weight>,
     attn_k_norm: Option<&'a B::Weight>,
@@ -110,6 +116,9 @@ impl<B: Backend> DecoderLayer<B> {
             attn_q: &self.attn_q,
             attn_k: &self.attn_k,
             attn_v: &self.attn_v,
+            attn_q_bias: self.attn_q_bias.as_ref(),
+            attn_k_bias: self.attn_k_bias.as_ref(),
+            attn_v_bias: self.attn_v_bias.as_ref(),
             attn_o: &self.attn_o,
             attn_q_norm: self.attn_q_norm.as_ref(),
             attn_k_norm: self.attn_k_norm.as_ref(),
@@ -465,6 +474,18 @@ impl<B: Backend> DecoderModel<B> {
 
         let mut layers = Vec::with_capacity(plan.layers.len());
         for layer in &plan.layers {
+            let attn_q_bias = match layer.attn_q_bias {
+                Some(id) => Some(get_owner(id)?),
+                None => None,
+            };
+            let attn_k_bias = match layer.attn_k_bias {
+                Some(id) => Some(get_owner(id)?),
+                None => None,
+            };
+            let attn_v_bias = match layer.attn_v_bias {
+                Some(id) => Some(get_owner(id)?),
+                None => None,
+            };
             let attn_q_norm = match layer.attn_q_norm {
                 Some(id) => Some(get_owner(id)?),
                 None => None,
@@ -507,6 +528,9 @@ impl<B: Backend> DecoderModel<B> {
                 attn_q: get_owner(layer.attn_q)?,
                 attn_k: get_owner(layer.attn_k)?,
                 attn_v: get_owner(layer.attn_v)?,
+                attn_q_bias,
+                attn_k_bias,
+                attn_v_bias,
                 attn_o: get_owner(layer.attn_o)?,
                 attn_q_norm,
                 attn_k_norm,
@@ -1419,40 +1443,86 @@ impl<B: Backend> DecoderModel<B> {
         let mut qkv = self.backend.linear_grouped(
             &normed,
             &[
-                LinearProjection::new(w.attn_q, None),
-                LinearProjection::new(w.attn_k, None),
-                LinearProjection::new(w.attn_v, None),
+                LinearProjection::new(w.attn_q, w.attn_q_bias),
+                LinearProjection::new(w.attn_k, w.attn_k_bias),
+                LinearProjection::new(w.attn_v, w.attn_v_bias),
             ],
         )?;
-        let v = qkv
+        let v_lin = qkv
             .pop()
             .expect("3 grouped Q/K/V projections return 3 tensors");
-        let k = qkv
+        let k_lin = qkv
             .pop()
             .expect("3 grouped Q/K/V projections return 3 tensors");
-        let q = qkv
+        let q_lin = qkv
             .pop()
             .expect("3 grouped Q/K/V projections return 3 tensors");
 
-        let mut q = self.backend.reshape(&q, vec![seq_len, q_heads, head_dim])?;
-        let mut k = self
-            .backend
-            .reshape(&k, vec![seq_len, kv_heads, head_dim])?;
         let v = self
             .backend
-            .reshape(&v, vec![seq_len, kv_heads, head_dim])?;
-
-        observe(Some(layer_idx), "query_projection", &q);
-        observe(Some(layer_idx), "key_projection", &k);
-        observe(Some(layer_idx), "value_projection", &v);
-
-        // Preserve Dhir-specific per-head Q/K RMSNorm before RoPE.
-        if let (Some(q_norm), Some(k_norm)) = (w.attn_q_norm, w.attn_k_norm) {
-            q = self.backend.rms_norm(&q, q_norm, eps)?;
-            k = self.backend.rms_norm(&k, k_norm, eps)?;
-            observe(Some(layer_idx), "query_norm", &q);
-            observe(Some(layer_idx), "key_norm", &k);
-        }
+            .reshape(&v_lin, vec![seq_len, kv_heads, head_dim])?;
+        let (mut q, mut k) = match self.config.qk_norm {
+            QkNormKind::None => {
+                let q = self
+                    .backend
+                    .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                let k = self
+                    .backend
+                    .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                observe(Some(layer_idx), "query_projection", &q);
+                observe(Some(layer_idx), "key_projection", &k);
+                observe(Some(layer_idx), "value_projection", &v);
+                (q, k)
+            }
+            QkNormKind::PerHeadRmsBeforeRope => {
+                let mut q = self
+                    .backend
+                    .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                let mut k = self
+                    .backend
+                    .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                observe(Some(layer_idx), "query_projection", &q);
+                observe(Some(layer_idx), "key_projection", &k);
+                observe(Some(layer_idx), "value_projection", &v);
+                if let (Some(q_norm), Some(k_norm)) = (w.attn_q_norm, w.attn_k_norm) {
+                    q = self.backend.rms_norm(&q, q_norm, eps)?;
+                    k = self.backend.rms_norm(&k, k_norm, eps)?;
+                    observe(Some(layer_idx), "query_norm", &q);
+                    observe(Some(layer_idx), "key_norm", &k);
+                }
+                (q, k)
+            }
+            QkNormKind::FullProjectionRmsBeforeRope => {
+                let q_proj_view = self
+                    .backend
+                    .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                let k_proj_view = self
+                    .backend
+                    .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                observe(Some(layer_idx), "query_projection", &q_proj_view);
+                observe(Some(layer_idx), "key_projection", &k_proj_view);
+                observe(Some(layer_idx), "value_projection", &v);
+                drop(q_proj_view);
+                drop(k_proj_view);
+                let q_norm = w
+                    .attn_q_norm
+                    .expect("validated full-projection query_norm weight");
+                let k_norm = w
+                    .attn_k_norm
+                    .expect("validated full-projection key_norm weight");
+                let q_normed = self.backend.rms_norm(&q_lin, q_norm, eps)?;
+                let k_normed = self.backend.rms_norm(&k_lin, k_norm, eps)?;
+                let q = self
+                    .backend
+                    .reshape(&q_normed, vec![seq_len, q_heads, head_dim])?;
+                let k = self
+                    .backend
+                    .reshape(&k_normed, vec![seq_len, kv_heads, head_dim])?;
+                observe(Some(layer_idx), "query_norm", &q);
+                observe(Some(layer_idx), "key_norm", &k);
+                (q, k)
+            }
+        };
 
         // Apply split-half RoPE at the exact absolute position before caching K.
         q = self.backend.rope_split_half(&q, theta, start_pos)?;
@@ -1558,17 +1628,32 @@ impl<B: Backend> DecoderModel<B> {
         observe(Some(layer_idx), "input_norm", &normed);
 
         let (q_lin, k_lin, v_lin) = if layer.qkv_group_bytes <= dynamic_budget {
-            let group =
-                mgr.acquire_owners(&[layer.attn_q, layer.attn_k, layer.attn_v], &self.backend)?;
+            let mut qkv_owner_ids = vec![layer.attn_q, layer.attn_k, layer.attn_v];
+            for id in [layer.attn_q_bias, layer.attn_k_bias, layer.attn_v_bias]
+                .into_iter()
+                .flatten()
+            {
+                qkv_owner_ids.push(id);
+            }
+            let group = mgr.acquire_owners(&qkv_owner_ids, &self.backend)?;
             let wq = group.get(layer.attn_q).expect("leased attn_q");
             let wk = group.get(layer.attn_k).expect("leased attn_k");
             let wv = group.get(layer.attn_v).expect("leased attn_v");
+            let bq = layer
+                .attn_q_bias
+                .map(|id| group.get(id).expect("leased attn_q_bias"));
+            let bk = layer
+                .attn_k_bias
+                .map(|id| group.get(id).expect("leased attn_k_bias"));
+            let bv = layer
+                .attn_v_bias
+                .map(|id| group.get(id).expect("leased attn_v_bias"));
             let mut qkv = self.backend.linear_grouped(
                 &normed,
                 &[
-                    LinearProjection::new(wq, None),
-                    LinearProjection::new(wk, None),
-                    LinearProjection::new(wv, None),
+                    LinearProjection::new(wq, bq),
+                    LinearProjection::new(wk, bk),
+                    LinearProjection::new(wv, bv),
                 ],
             )?;
             let v = qkv.pop().expect("3 grouped Q/K/V projections");
@@ -1576,45 +1661,127 @@ impl<B: Backend> DecoderModel<B> {
             let q = qkv.pop().expect("3 grouped Q/K/V projections");
             (q, k, v)
         } else {
-            let q = {
-                let l = mgr.acquire_owner(layer.attn_q, &self.backend)?;
-                self.backend.linear(&normed, l.weight(), None)?
+            let q = match layer.attn_q_bias {
+                Some(b_id) => {
+                    let g = mgr.acquire_owners(&[layer.attn_q, b_id], &self.backend)?;
+                    self.backend.linear(
+                        &normed,
+                        g.get(layer.attn_q).expect("leased attn_q"),
+                        Some(g.get(b_id).expect("leased attn_q_bias")),
+                    )?
+                }
+                None => {
+                    let l = mgr.acquire_owner(layer.attn_q, &self.backend)?;
+                    self.backend.linear(&normed, l.weight(), None)?
+                }
             };
-            let k = {
-                let l = mgr.acquire_owner(layer.attn_k, &self.backend)?;
-                self.backend.linear(&normed, l.weight(), None)?
+            let k = match layer.attn_k_bias {
+                Some(b_id) => {
+                    let g = mgr.acquire_owners(&[layer.attn_k, b_id], &self.backend)?;
+                    self.backend.linear(
+                        &normed,
+                        g.get(layer.attn_k).expect("leased attn_k"),
+                        Some(g.get(b_id).expect("leased attn_k_bias")),
+                    )?
+                }
+                None => {
+                    let l = mgr.acquire_owner(layer.attn_k, &self.backend)?;
+                    self.backend.linear(&normed, l.weight(), None)?
+                }
             };
-            let v = {
-                let l = mgr.acquire_owner(layer.attn_v, &self.backend)?;
-                self.backend.linear(&normed, l.weight(), None)?
+            let v = match layer.attn_v_bias {
+                Some(b_id) => {
+                    let g = mgr.acquire_owners(&[layer.attn_v, b_id], &self.backend)?;
+                    self.backend.linear(
+                        &normed,
+                        g.get(layer.attn_v).expect("leased attn_v"),
+                        Some(g.get(b_id).expect("leased attn_v_bias")),
+                    )?
+                }
+                None => {
+                    let l = mgr.acquire_owner(layer.attn_v, &self.backend)?;
+                    self.backend.linear(&normed, l.weight(), None)?
+                }
             };
             (q, k, v)
         };
         drop(normed);
 
-        let mut q = self
-            .backend
-            .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
-        let mut k = self
-            .backend
-            .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
         let v = self
             .backend
             .reshape(&v_lin, vec![seq_len, kv_heads, head_dim])?;
-        observe(Some(layer_idx), "query_projection", &q);
-        observe(Some(layer_idx), "key_projection", &k);
-        observe(Some(layer_idx), "value_projection", &v);
-
-        if let (Some(qn_id), Some(kn_id)) = (layer.attn_q_norm, layer.attn_k_norm) {
-            let qn = mgr.acquire_owner(qn_id, &self.backend)?;
-            q = self.backend.rms_norm(&q, qn.weight(), eps)?;
-            drop(qn);
-            let kn = mgr.acquire_owner(kn_id, &self.backend)?;
-            k = self.backend.rms_norm(&k, kn.weight(), eps)?;
-            drop(kn);
-            observe(Some(layer_idx), "query_norm", &q);
-            observe(Some(layer_idx), "key_norm", &k);
-        }
+        let (mut q, mut k) = match self.config.qk_norm {
+            QkNormKind::None => {
+                let q = self
+                    .backend
+                    .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                let k = self
+                    .backend
+                    .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                observe(Some(layer_idx), "query_projection", &q);
+                observe(Some(layer_idx), "key_projection", &k);
+                observe(Some(layer_idx), "value_projection", &v);
+                (q, k)
+            }
+            QkNormKind::PerHeadRmsBeforeRope => {
+                let mut q = self
+                    .backend
+                    .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                let mut k = self
+                    .backend
+                    .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                observe(Some(layer_idx), "query_projection", &q);
+                observe(Some(layer_idx), "key_projection", &k);
+                observe(Some(layer_idx), "value_projection", &v);
+                if let (Some(qn_id), Some(kn_id)) = (layer.attn_q_norm, layer.attn_k_norm) {
+                    let qn = mgr.acquire_owner(qn_id, &self.backend)?;
+                    q = self.backend.rms_norm(&q, qn.weight(), eps)?;
+                    drop(qn);
+                    let kn = mgr.acquire_owner(kn_id, &self.backend)?;
+                    k = self.backend.rms_norm(&k, kn.weight(), eps)?;
+                    drop(kn);
+                    observe(Some(layer_idx), "query_norm", &q);
+                    observe(Some(layer_idx), "key_norm", &k);
+                }
+                (q, k)
+            }
+            QkNormKind::FullProjectionRmsBeforeRope => {
+                let q_proj_view = self
+                    .backend
+                    .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                let k_proj_view = self
+                    .backend
+                    .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                observe(Some(layer_idx), "query_projection", &q_proj_view);
+                observe(Some(layer_idx), "key_projection", &k_proj_view);
+                observe(Some(layer_idx), "value_projection", &v);
+                drop(q_proj_view);
+                drop(k_proj_view);
+                let qn_id = layer
+                    .attn_q_norm
+                    .expect("validated full-projection query_norm owner");
+                let kn_id = layer
+                    .attn_k_norm
+                    .expect("validated full-projection key_norm owner");
+                let q_normed = {
+                    let qn = mgr.acquire_owner(qn_id, &self.backend)?;
+                    self.backend.rms_norm(&q_lin, qn.weight(), eps)?
+                };
+                let k_normed = {
+                    let kn = mgr.acquire_owner(kn_id, &self.backend)?;
+                    self.backend.rms_norm(&k_lin, kn.weight(), eps)?
+                };
+                let q = self
+                    .backend
+                    .reshape(&q_normed, vec![seq_len, q_heads, head_dim])?;
+                let k = self
+                    .backend
+                    .reshape(&k_normed, vec![seq_len, kv_heads, head_dim])?;
+                observe(Some(layer_idx), "query_norm", &q);
+                observe(Some(layer_idx), "key_norm", &k);
+                (q, k)
+            }
+        };
 
         q = self.backend.rope_split_half(&q, theta, start_pos)?;
         k = self.backend.rope_split_half(&k, theta, start_pos)?;
@@ -1775,6 +1942,15 @@ impl<B: Backend> DecoderModel<B> {
                                 attn_q: layer_lease.get(layer_roles.attn_q).expect("leased attn_q"),
                                 attn_k: layer_lease.get(layer_roles.attn_k).expect("leased attn_k"),
                                 attn_v: layer_lease.get(layer_roles.attn_v).expect("leased attn_v"),
+                                attn_q_bias: layer_roles
+                                    .attn_q_bias
+                                    .map(|id| layer_lease.get(id).expect("leased attn_q_bias")),
+                                attn_k_bias: layer_roles
+                                    .attn_k_bias
+                                    .map(|id| layer_lease.get(id).expect("leased attn_k_bias")),
+                                attn_v_bias: layer_roles
+                                    .attn_v_bias
+                                    .map(|id| layer_lease.get(id).expect("leased attn_v_bias")),
                                 attn_o: layer_lease.get(layer_roles.attn_o).expect("leased attn_o"),
                                 attn_q_norm: layer_roles
                                     .attn_q_norm
@@ -1821,6 +1997,15 @@ impl<B: Backend> DecoderModel<B> {
                                     shared_lease.get(layer_roles.attn_k).expect("leased attn_k");
                                 let attn_v =
                                     shared_lease.get(layer_roles.attn_v).expect("leased attn_v");
+                                let attn_q_bias = layer_roles
+                                    .attn_q_bias
+                                    .map(|id| shared_lease.get(id).expect("leased attn_q_bias"));
+                                let attn_k_bias = layer_roles
+                                    .attn_k_bias
+                                    .map(|id| shared_lease.get(id).expect("leased attn_k_bias"));
+                                let attn_v_bias = layer_roles
+                                    .attn_v_bias
+                                    .map(|id| shared_lease.get(id).expect("leased attn_v_bias"));
                                 let attn_o =
                                     shared_lease.get(layer_roles.attn_o).expect("leased attn_o");
                                 let attn_q_norm = layer_roles
@@ -1842,33 +2027,79 @@ impl<B: Backend> DecoderModel<B> {
                                 let mut qkv = self.backend.linear_grouped(
                                     &normed_in,
                                     &[
-                                        LinearProjection::new(attn_q, None),
-                                        LinearProjection::new(attn_k, None),
-                                        LinearProjection::new(attn_v, None),
+                                        LinearProjection::new(attn_q, attn_q_bias),
+                                        LinearProjection::new(attn_k, attn_k_bias),
+                                        LinearProjection::new(attn_v, attn_v_bias),
                                     ],
                                 )?;
-                                let v = qkv.pop().expect("3 grouped Q/K/V projections");
-                                let k = qkv.pop().expect("3 grouped Q/K/V projections");
-                                let q = qkv.pop().expect("3 grouped Q/K/V projections");
+                                let v_lin = qkv.pop().expect("3 grouped Q/K/V projections");
+                                let k_lin = qkv.pop().expect("3 grouped Q/K/V projections");
+                                let q_lin = qkv.pop().expect("3 grouped Q/K/V projections");
 
-                                let mut q =
-                                    self.backend.reshape(&q, vec![seq_len, q_heads, head_dim])?;
-                                let mut k = self
-                                    .backend
-                                    .reshape(&k, vec![seq_len, kv_heads, head_dim])?;
                                 let v = self
                                     .backend
-                                    .reshape(&v, vec![seq_len, kv_heads, head_dim])?;
-                                observe(Some(layer_idx), "query_projection", &q);
-                                observe(Some(layer_idx), "key_projection", &k);
-                                observe(Some(layer_idx), "value_projection", &v);
-
-                                if let (Some(qn), Some(kn)) = (attn_q_norm, attn_k_norm) {
-                                    q = self.backend.rms_norm(&q, qn, eps)?;
-                                    k = self.backend.rms_norm(&k, kn, eps)?;
-                                    observe(Some(layer_idx), "query_norm", &q);
-                                    observe(Some(layer_idx), "key_norm", &k);
-                                }
+                                    .reshape(&v_lin, vec![seq_len, kv_heads, head_dim])?;
+                                let (mut q, mut k) = match self.config.qk_norm {
+                                    QkNormKind::None => {
+                                        let q = self
+                                            .backend
+                                            .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                                        let k = self
+                                            .backend
+                                            .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                                        observe(Some(layer_idx), "query_projection", &q);
+                                        observe(Some(layer_idx), "key_projection", &k);
+                                        observe(Some(layer_idx), "value_projection", &v);
+                                        (q, k)
+                                    }
+                                    QkNormKind::PerHeadRmsBeforeRope => {
+                                        let mut q = self
+                                            .backend
+                                            .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                                        let mut k = self
+                                            .backend
+                                            .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                                        observe(Some(layer_idx), "query_projection", &q);
+                                        observe(Some(layer_idx), "key_projection", &k);
+                                        observe(Some(layer_idx), "value_projection", &v);
+                                        if let (Some(qn), Some(kn)) = (attn_q_norm, attn_k_norm) {
+                                            q = self.backend.rms_norm(&q, qn, eps)?;
+                                            k = self.backend.rms_norm(&k, kn, eps)?;
+                                            observe(Some(layer_idx), "query_norm", &q);
+                                            observe(Some(layer_idx), "key_norm", &k);
+                                        }
+                                        (q, k)
+                                    }
+                                    QkNormKind::FullProjectionRmsBeforeRope => {
+                                        let q_proj_view = self
+                                            .backend
+                                            .reshape(&q_lin, vec![seq_len, q_heads, head_dim])?;
+                                        let k_proj_view = self
+                                            .backend
+                                            .reshape(&k_lin, vec![seq_len, kv_heads, head_dim])?;
+                                        observe(Some(layer_idx), "query_projection", &q_proj_view);
+                                        observe(Some(layer_idx), "key_projection", &k_proj_view);
+                                        observe(Some(layer_idx), "value_projection", &v);
+                                        drop(q_proj_view);
+                                        drop(k_proj_view);
+                                        let qn = attn_q_norm
+                                            .expect("validated full-projection query_norm");
+                                        let kn = attn_k_norm
+                                            .expect("validated full-projection key_norm");
+                                        let q_normed = self.backend.rms_norm(&q_lin, qn, eps)?;
+                                        let k_normed = self.backend.rms_norm(&k_lin, kn, eps)?;
+                                        let q = self
+                                            .backend
+                                            .reshape(&q_normed, vec![seq_len, q_heads, head_dim])?;
+                                        let k = self.backend.reshape(
+                                            &k_normed,
+                                            vec![seq_len, kv_heads, head_dim],
+                                        )?;
+                                        observe(Some(layer_idx), "query_norm", &q);
+                                        observe(Some(layer_idx), "key_norm", &k);
+                                        (q, k)
+                                    }
+                                };
 
                                 q = self.backend.rope_split_half(&q, theta, start_pos)?;
                                 k = self.backend.rope_split_half(&k, theta, start_pos)?;

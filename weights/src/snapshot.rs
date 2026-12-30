@@ -37,8 +37,19 @@ impl PrivateSnapshot {
     }
 
     /// Seal this private snapshot and create a read-only virtual memory mapping
-    /// covering exactly `expected_len` bytes, dropping the sole writable file
+    /// covering exactly `expected_len` bytes, dropping our writable `File`
     /// handle immediately afterward.
+    ///
+    /// On Unix, the kernel VMA retains the unlinked inode reference and zero
+    /// file descriptors remain open in the process. On Windows, `memmap2`
+    /// retains an internal private `DuplicateHandle` (`DUPLICATE_SAME_ACCESS`)
+    /// inside `MmapInner` to keep the `FILE_FLAG_DELETE_ON_CLOSE` temporary
+    /// file alive until `UnmapViewOfFile` + `CloseHandle` run on drop, while
+    /// `no_probe_handle()` ensures the section object and mapped view are
+    /// strictly `PAGE_READONLY` / `FILE_MAP_READ`.
+    ///
+    /// **Safety status:** Experimental — pending explicit maintainer safety
+    /// approval (see `validation/runtime-5d4/mapped-storage-safety-review.md`).
     ///
     /// Fails closed if the actual snapshot size disagrees with `expected_len` or
     /// exceeds platform slice-length limits (`isize::MAX`).
@@ -139,15 +150,21 @@ impl AsRef<[u8]> for MappedPrivateSnapshot {
 #[allow(unsafe_code)]
 fn map_private_file(snapshot: File, len: usize) -> io::Result<Mmap> {
     // SAFETY: `snapshot` was created exclusively by `PrivateSnapshot::create`
-    // via `tempfile::tempfile` / `tempfile::tempfile_in` (anonymous/unlinked
-    // `0600` inode on Unix; `share_mode(0)` + `FILE_FLAG_DELETE_ON_CLOSE` on
-    // Windows). No path or clone of the handle escapes `PrivateSnapshot`, we
-    // flush and verify its exact length before mapping, request a strictly
-    // read-only mapping (`no_probe_handle()` prevents creating a writable
-    // section on Windows), and drop the sole writable `File` handle immediately
-    // after `map()` succeeds. Under the OS process-isolation trust model, no
-    // unprivileged actor can modify or truncate the backing storage while the
-    // read-only `Mmap` exists.
+    // via `tempfile::tempfile` / `tempfile::tempfile_in` (anonymous `O_TMPFILE`
+    // or immediately unlinked `0600` inode on Unix; `share_mode(0)` +
+    // `FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE` on Windows). No
+    // path or clone of the handle escapes `PrivateSnapshot`. We flush and
+    // verify the exact byte length before mapping, pass `.no_probe_handle()` so
+    // Windows creates a strictly `PAGE_READONLY` / `FILE_MAP_READ` section and
+    // view (never `PAGE_READWRITE`), and immediately drop our `snapshot` handle
+    // after `map()` succeeds (leaving zero open fds on Unix, and only
+    // `memmap2`'s unexposed private handle on Windows until drop). Within the
+    // trusted-process, local-filesystem threat model documented in
+    // `validation/runtime-5d4/mapped-storage-safety-review.md`, no unprivileged
+    // actor can mutate or truncate the backing storage while the mapping lives.
+    // Note: backing storage I/O faults (SIGBUS on Unix / EXCEPTION_IN_PAGE_ERROR
+    // on Windows) remain uncatchable OS-level faults inherent to file-backed
+    // mappings; mapped mode remains experimental pending maintainer approval.
     let map = unsafe {
         MmapOptions::new()
             .len(len)

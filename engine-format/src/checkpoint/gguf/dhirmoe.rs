@@ -9,7 +9,7 @@
 //! RIF 1.1 owners without dequantization, requantization, or payload duplication.
 
 use super::dhir::sampling_key;
-use super::mapping::{descriptive_key, tensor, Adapter, EMBEDDING, OUTPUT};
+use super::mapping::{descriptive_key, tensor, Adapter, TargetProfile, EMBEDDING, OUTPUT};
 use super::parse::{Parsed, Value};
 use super::{unsupported, Layout, Transform};
 use crate::checkpoint::{invalid, Options, Plan, Result};
@@ -410,6 +410,7 @@ pub(super) fn plan(parsed: &Parsed, options: &Options) -> Result<Adapter> {
     };
 
     Ok(Adapter {
+        target: TargetProfile::DhirMoe,
         configuration,
         plan,
         layout: Layout::SplitHalfMoe { expert_count },

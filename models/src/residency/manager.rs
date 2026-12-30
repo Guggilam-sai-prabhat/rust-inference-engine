@@ -373,12 +373,14 @@ impl BudgetAndStagingCore {
 
     fn cancel_pending_prefetch(&self) {
         let mut discarded = Vec::new();
+        let mut active_waiters: Vec<Arc<PrefetchWaiter>> = Vec::new();
         if let Ok(mut guard) = self.state.lock() {
             guard.cancel_gen = guard.cancel_gen.wrapping_add(1);
             let cancelled = guard.queue.len() as u64;
             guard.queue.clear();
             guard.failed_prefetch.clear();
             guard.prefetch_cancelled = guard.prefetch_cancelled.saturating_add(cancelled);
+            active_waiters.extend(guard.in_flight_prefetch.values().cloned());
             // Discard unconsumed staged buffers so memory returns immediately.
             while let Some(id) = guard.staged_order.pop_front() {
                 if let Some(entry) = guard.staged.remove(&id) {
@@ -394,6 +396,31 @@ impl BudgetAndStagingCore {
             }
         }
         drop(discarded);
+        // Synchronously wait for any currently executing background prefetch read
+        // to release its in-flight reservation before returning from rollback/cancel.
+        if !active_waiters.is_empty() {
+            for w in active_waiters {
+                let _ = w.wait();
+            }
+            let mut late_discarded = Vec::new();
+            if let Ok(mut guard) = self.state.lock() {
+                guard.failed_prefetch.clear();
+                while let Some(id) = guard.staged_order.pop_front() {
+                    if let Some(entry) = guard.staged.remove(&id) {
+                        guard.prefetched_bytes =
+                            guard.prefetched_bytes.saturating_sub(entry.byte_len);
+                        if entry.is_expert {
+                            guard.prefetched_expert_bytes =
+                                guard.prefetched_expert_bytes.saturating_sub(entry.byte_len);
+                        }
+                        guard.prefetch_wasted_bytes =
+                            guard.prefetch_wasted_bytes.saturating_add(entry.byte_len);
+                        late_discarded.push(entry.bytes);
+                    }
+                }
+            }
+            drop(late_discarded);
+        }
     }
 
     fn release_transient_bytes(&self, bytes: u64) {
@@ -489,7 +516,7 @@ fn run_prefetch_worker(core: Arc<BudgetAndStagingCore>) {
 
         // Filter out already-resident, staged, or in-flight owners and attempt
         // a non-evicting best-effort reservation strictly inside the budget.
-        let (filtered_owners, total_bytes, waiter, reservation) = {
+        let (filtered_owners, total_bytes, waiter, mut reservation) = {
             let Ok(mut guard) = core.state.lock() else {
                 return;
             };
@@ -546,10 +573,10 @@ fn run_prefetch_worker(core: Arc<BudgetAndStagingCore>) {
                 filtered,
                 needed,
                 waiter,
-                InFlightReservation {
+                Some(InFlightReservation {
                     core: Arc::clone(&core),
                     bytes: needed,
-                },
+                }),
             )
         };
 
@@ -641,7 +668,10 @@ fn run_prefetch_worker(core: Arc<BudgetAndStagingCore>) {
                         PrefetchOutcome::Cancelled
                     } else {
                         // Atomically transfer reservation -> staged prefetched bytes.
-                        let committed = reservation.commit();
+                        let committed = reservation
+                            .take()
+                            .expect("prefetch reservation active before commit")
+                            .commit();
                         guard.in_flight_reserved_bytes =
                             guard.in_flight_reserved_bytes.saturating_sub(committed);
                         let per_owner_io = if buffers.is_empty() {
@@ -694,6 +724,7 @@ fn run_prefetch_worker(core: Arc<BudgetAndStagingCore>) {
                         PrefetchOutcome::Ready
                     }
                 };
+                drop(reservation);
                 drop(discard_buffers);
                 waiter.complete(outcome);
             }

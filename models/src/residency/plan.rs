@@ -3,7 +3,8 @@
 //! order, supporting both dense decoders and selective sparse MoE expert loading.
 
 use crate::config::{
-    DecoderConfig, FeedForwardConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT, TOKEN_EMBEDDING,
+    AttentionBiasMode, DecoderConfig, FeedForwardConfig, QkNormKind, OUTPUT_NORM, OUTPUT_WEIGHT,
+    TOKEN_EMBEDDING,
 };
 use crate::residency::policy::{
     ResidencyBudgetRequirements, VocabStreamingMode, WeightResidencyConfig, WeightResidencyPolicy,
@@ -124,6 +125,9 @@ pub struct LayerRoleOwners {
     pub attn_q: u32,
     pub attn_k: u32,
     pub attn_v: u32,
+    pub attn_q_bias: Option<u32>,
+    pub attn_k_bias: Option<u32>,
+    pub attn_v_bias: Option<u32>,
     pub attn_o: u32,
     pub attn_q_norm: Option<u32>,
     pub attn_k_norm: Option<u32>,
@@ -354,8 +358,22 @@ impl ExecutionPlan {
             let attn_q = resolve_role(&format!("layers.{layer}.attention.query.weight"))?;
             let attn_k = resolve_role(&format!("layers.{layer}.attention.key.weight"))?;
             let attn_v = resolve_role(&format!("layers.{layer}.attention.value.weight"))?;
+            let (attn_q_bias, attn_k_bias, attn_v_bias) =
+                if config.attention_bias == AttentionBiasMode::QkvOnly {
+                    (
+                        Some(resolve_role(&format!(
+                            "layers.{layer}.attention.query.bias"
+                        ))?),
+                        Some(resolve_role(&format!("layers.{layer}.attention.key.bias"))?),
+                        Some(resolve_role(&format!(
+                            "layers.{layer}.attention.value.bias"
+                        ))?),
+                    )
+                } else {
+                    (None, None, None)
+                };
             let attn_o = resolve_role(&format!("layers.{layer}.attention.output.weight"))?;
-            let (attn_q_norm, attn_k_norm) = if config.qk_norm == QkNormKind::PerHeadRmsBeforeRope {
+            let (attn_q_norm, attn_k_norm) = if config.qk_norm != QkNormKind::None {
                 (
                     Some(resolve_role(&format!(
                         "layers.{layer}.attention.query_norm.weight"
@@ -370,10 +388,16 @@ impl ExecutionPlan {
             let ffn_norm = resolve_role(&format!("layers.{layer}.ffn_norm.weight"))?;
 
             let mut shared_ids = vec![attention_norm, attn_q, attn_k, attn_v, attn_o, ffn_norm];
-            if let Some(id) = attn_q_norm {
-                shared_ids.push(id);
-            }
-            if let Some(id) = attn_k_norm {
+            for id in [
+                attn_q_bias,
+                attn_k_bias,
+                attn_v_bias,
+                attn_q_norm,
+                attn_k_norm,
+            ]
+            .into_iter()
+            .flatten()
+            {
                 shared_ids.push(id);
             }
 
@@ -469,12 +493,34 @@ impl ExecutionPlan {
             let mut unique_owners: Vec<u32> = unique_set.into_iter().collect();
             unique_owners.sort_unstable_by_key(|id| owners[id].payload_offset);
             let unique_bytes = unique_group_bytes(&unique_owners)?;
-            let qkv_group_bytes = unique_group_bytes(&[attn_q, attn_k, attn_v])?;
+            let mut qkv_ids = vec![attn_q, attn_k, attn_v];
+            for id in [attn_q_bias, attn_k_bias, attn_v_bias]
+                .into_iter()
+                .flatten()
+            {
+                qkv_ids.push(id);
+            }
+            let qkv_group_bytes = unique_group_bytes(&qkv_ids)?;
+            let q_op_bytes = match attn_q_bias {
+                Some(b) => unique_group_bytes(&[attn_q, b])?,
+                None => owners[&attn_q].byte_len,
+            };
+            let k_op_bytes = match attn_k_bias {
+                Some(b) => unique_group_bytes(&[attn_k, b])?,
+                None => owners[&attn_k].byte_len,
+            };
+            let v_op_bytes = match attn_v_bias {
+                Some(b) => unique_group_bytes(&[attn_v, b])?,
+                None => owners[&attn_v].byte_len,
+            };
             let largest_single_bytes = unique_owners
                 .iter()
                 .map(|id| owners[id].byte_len)
                 .max()
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .max(q_op_bytes)
+                .max(k_op_bytes)
+                .max(v_op_bytes);
 
             layers.push(LayerRoleOwners {
                 layer_index: layer,
@@ -482,6 +528,9 @@ impl ExecutionPlan {
                 attn_q,
                 attn_k,
                 attn_v,
+                attn_q_bias,
+                attn_k_bias,
+                attn_v_bias,
                 attn_o,
                 attn_q_norm,
                 attn_k_norm,

@@ -1,0 +1,56 @@
+{
+  "admitted_real_checkpoints": [
+    {
+      "key": "qwen2.5_0.5b_bf16",
+      "architecture": "org.rif.qwen2",
+      "status": "ADMITTED",
+      "inspect_summary": [
+        "RIF 1.1, 999600886 bytes",
+        "Architecture \"org.rif.qwen2\", configuration version 1",
+        "Execution: dense Transformer (24 layers, hidden=896, intermediate=4864)",
+        "Weights: total_unique=988065536 bytes, min_feasible_streaming_budget=8978432 bytes",
+        "Tokenizer section present (11487725 bytes). Execution compatibility unchecked.",
+        "Generation defaults section present (242 bytes)."
+      ]
+    },
+    {
+      "key": "qwen2.5_0.5b_q8_0",
+      "architecture": "org.rif.qwen2",
+      "status": "ADMITTED",
+      "inspect_summary": [
+        "RIF 1.1, 675738638 bytes",
+        "Architecture \"org.rif.qwen2\", configuration version 1",
+        "Execution: dense Transformer (24 layers, hidden=896, intermediate=4864)",
+        "Weights: total_unique=669763072 bytes, min_feasible_streaming_budget=4892672 bytes",
+        "Tokenizer section present (5930506 bytes). Execution compatibility unchecked."
+      ]
+    },
+    {
+      "key": "qwen2.5_0.5b_q4_k_m",
+      "architecture": "org.rif.qwen2",
+      "status": "ADMITTED",
+      "inspect_summary": [
+        "RIF 1.1, 491427854 bytes",
+        "Architecture \"org.rif.qwen2\", configuration version 1",
+        "Execution: dense Transformer (24 layers, hidden=896, intermediate=4864)",
+        "Weights: total_unique=485452288 bytes, min_feasible_streaming_budget=3837184 bytes",
+        "Tokenizer section present (5930506 bytes). Execution compatibility unchecked."
+      ]
+    },
+    {
+      "key": "olmoe_1b_7b_q4_k_m",
+      "architecture": "org.rif.olmoe",
+      "status": "ADMITTED",
+      "inspect_summary": [
+        "RIF 1.1, 4214075947 bytes",
+        "Architecture \"org.rif.olmoe\", configuration version 1",
+        "Execution: sparse MoE (16 layers, 64 experts/layer, top-8 active, expert_intermediate=1024, router=Softmax/AfterScoring, normalize_topk=false, scale=1)",
+        "Weights: total_unique=4211730432 bytes (shared=302639104 bytes, router=8388608 bytes, experts=3900702720 bytes), expert_encodings=[Q4_K:2560,Q6_K:512], min_feasible_streaming_budget=3702784 bytes",
+        "Tokenizer section present (1768871 bytes). Execution compatibility unchecked."
+      ]
+    }
+  ],
+  "mapped_cli_experimental_gate_enforced": true,
+  "mapped_cli_stderr": "engine: weight residency policy 'mapped' is experimental and pending explicit maintainer safety approval (see validation/runtime-5d4/mapped-storage-safety-review.md); use 'resident', 'streaming', or 'hybrid', or pass --allow-experimental-mapped to opt in explicitly\nUsage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>]\n       engine validate --model <RIF> [--against <DIR|GGUF>] [--snapshot-dir <DIR>]\n                       [--max-file-bytes <N>]\n       engine convert --model <DIR|GGUF> --output <FILE> [--snapshot-dir <DIR>]\n                      [--max-file-bytes <N>] [--source <ID>] [--source-revision <REV>]\n       engine generate --model <RIF> --prompt <TEXT> [--system <TEXT>] [--chat]\n                       [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]\n                       [--weight-residency <resident|streaming|hybrid|mapped>]\n                       [--allow-experimental-mapped]\n                       [--weight-memory-budget <N> | --max-weight-bytes <N>]\n                       [--weight-prefetch-depth <N>] [--hybrid-cache-policy <pinned|lru|expert-aware>]\n                       [--max-kv-cache-bytes <N>] [--uncached]\n                       [--cpu-mode <auto|scalar|optimized>]\n                       [--threads <auto|N>] [--threads-prefill <N>] [--threads-decode <N>]\n                       [--temperature <F>] [--top-k <N>] [--top-p <F>]\n                       [--repetition-penalty <F>] [--seed <U64>] [--stop <TEXT>]...\n                       [--ignore-eos] [--show-special-tokens] [--no-stream]\n                       [--snapshot-dir <DIR>] [--max-file-bytes <N>]",
+  "conformance_suite": "conformance/tests/architecture_compatibility.rs"
+}

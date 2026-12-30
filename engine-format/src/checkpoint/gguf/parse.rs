@@ -113,11 +113,15 @@ impl Parsed {
             return Err(unsupported("sharded GGUF (split metadata)"));
         }
         match metadata.get("general.architecture") {
-            Some(Value::String(arch)) if matches!(arch.as_str(), "llama" | "dhir" | "dhirmoe") => {}
+            Some(Value::String(arch))
+                if matches!(
+                    arch.as_str(),
+                    "llama" | "dhir" | "dhirmoe" | "qwen2" | "olmoe"
+                ) => {}
             Some(Value::String(arch)) => {
                 return Err(super::super::ConvertError::UnsupportedArchitecture(
                     format!(
-                        "{arch}; expected llama, dhir, or dhirmoe in GGUF general.architecture"
+                        "{arch}; expected llama, dhir, dhirmoe, qwen2, or olmoe in GGUF general.architecture"
                     ),
                 ));
             }

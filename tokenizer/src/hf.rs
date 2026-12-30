@@ -1,11 +1,13 @@
 //! Loader and validator for Hugging Face `HFAS` v1 tokenizer, chat, and generation bundles.
 
 use crate::bpe::{
-    AddedToken, BpeEngine, MissingSymbol, PostProcessor, PreTokenizerStep, SplitBehavior,
+    AddedToken, BpeEngine, MissingSymbol, Normalizer, PostProcessor, PreTokenizerStep,
+    SplitBehavior,
 };
 use crate::bundle::HfasBundle;
 use crate::chat::{ChatTemplate, ChatTemplateSource};
 use crate::{Result, SpecialTokens, TokenizerError, TokenizerProfile};
+use engine_format::runtime::Profile;
 use engine_format::Index;
 use fancy_regex::Regex;
 use serde::Deserialize;
@@ -81,8 +83,8 @@ pub fn load_hf(
     let tok: HfTokenizerJson = serde_json::from_slice(raw_tok_json)
         .map_err(|err| TokenizerError::MalformedAsset(format!("invalid tokenizer.json: {err}")))?;
 
-    // 1. Validate normalizer.
-    validate_normalizer(tok.normalizer.as_ref())?;
+    // 1. Validate & parse normalizer.
+    let normalizer = parse_normalizer(tok.normalizer.as_ref())?;
 
     // 2. Validate & parse BPE model.
     let model_type = tok
@@ -103,7 +105,15 @@ pub fn load_hf(
             "BPE dropout is not supported for deterministic inference".into(),
         ));
     }
-    if bpe.continuing_subword_prefix.is_some() || bpe.end_of_word_suffix.is_some() {
+    if bpe
+        .continuing_subword_prefix
+        .as_deref()
+        .is_some_and(|s| !s.is_empty())
+        || bpe
+            .end_of_word_suffix
+            .as_deref()
+            .is_some_and(|s| !s.is_empty())
+    {
         return Err(TokenizerError::Unsupported(
             "BPE continuing_subword_prefix/end_of_word_suffix are not supported".into(),
         ));
@@ -115,6 +125,9 @@ pub fn load_hf(
     }
 
     // 3. Build dense vocabulary table and validate against model_vocab_size.
+    let allows_padded_vocab = Profile::resolve(index)
+        .map(|profile| profile.capabilities().allows_padded_vocab)
+        .unwrap_or(false);
     let mut id_slots: Vec<Option<String>> = vec![None; model_vocab_size];
     let mut token_to_id: HashMap<String, u32> = HashMap::with_capacity(model_vocab_size);
     for (token, id) in bpe.vocab {
@@ -166,14 +179,36 @@ pub fn load_hf(
         });
     }
 
+    // Determine contiguous active vocabulary range `0..active_vocab_size`.
+    // Internal holes are always rejected; trailing embedding padding slots are
+    // admitted only when the resolved architecture profile explicitly permits them.
+    let active_vocab_size = id_slots
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |last| last + 1);
+    if active_vocab_size == 0 {
+        return Err(TokenizerError::Validation(
+            "tokenizer vocabulary is incomplete: empty vocabulary".into(),
+        ));
+    }
+    if !allows_padded_vocab && active_vocab_size != model_vocab_size {
+        return Err(TokenizerError::Validation(format!(
+            "tokenizer vocabulary is incomplete: missing token for id {active_vocab_size} (model vocab_size={model_vocab_size})"
+        )));
+    }
+
     let mut id_to_token = Vec::with_capacity(model_vocab_size);
     for (idx, slot) in id_slots.into_iter().enumerate() {
-        let Some(token) = slot else {
-            return Err(TokenizerError::Validation(format!(
-                "tokenizer vocabulary is incomplete: missing token for id {idx} (model vocab_size={model_vocab_size})"
-            )));
-        };
-        id_to_token.push(token);
+        if idx < active_vocab_size {
+            let Some(token) = slot else {
+                return Err(TokenizerError::Validation(format!(
+                    "tokenizer vocabulary is incomplete: missing token for id {idx} (active_vocab_size={active_vocab_size}, model vocab_size={model_vocab_size})"
+                )));
+            };
+            id_to_token.push(token);
+        } else {
+            id_to_token.push(String::new());
+        }
     }
 
     // 4. Parse BPE merges (supports both `"a b"` string and `["a", "b"]` pair formats).
@@ -282,7 +317,10 @@ pub fn load_hf(
 
     if let Some(cfg) = &tok_cfg {
         if let Some(declared_vocab) = cfg.get("vocab_size").and_then(Value::as_u64) {
-            if declared_vocab as usize != model_vocab_size {
+            let matches_model = declared_vocab as usize == model_vocab_size;
+            let matches_active =
+                allows_padded_vocab && declared_vocab as usize == active_vocab_size;
+            if !matches_model && !matches_active {
                 return Err(TokenizerError::Validation(format!(
                     "tokenizer_config.json vocab_size ({declared_vocab}) does not match model vocab_size ({model_vocab_size})"
                 )));
@@ -301,6 +339,7 @@ pub fn load_hf(
         unk_token_id,
         &token_to_id,
         &id_to_token,
+        allows_padded_vocab,
     )?;
 
     // Determine default BOS insertion behavior for raw prompts.
@@ -340,7 +379,7 @@ pub fn load_hf(
         .and_then(|&id| id_to_token.get(id as usize).cloned());
     let chat_template = load_hf_chat_template(chat_bundle, tok_cfg.as_ref(), bos_str, eos_str)?;
 
-    let engine = BpeEngine::new(
+    let mut engine = BpeEngine::new(
         model_vocab_size,
         id_to_token,
         token_to_id,
@@ -355,6 +394,12 @@ pub fn load_hf(
         final_post_processor,
         byte_level_decoder,
     )?;
+    if normalizer != Normalizer::None {
+        engine = engine.with_normalizer(normalizer)?;
+    }
+    if active_vocab_size < model_vocab_size {
+        engine = engine.with_padded_vocab(active_vocab_size);
+    }
 
     let _ = bpe.model_type;
     Ok(LoadedHf {
@@ -366,33 +411,41 @@ pub fn load_hf(
     })
 }
 
-fn validate_normalizer(normalizer: Option<&Value>) -> Result<()> {
+fn parse_normalizer(normalizer: Option<&Value>) -> Result<Normalizer> {
     let Some(norm) = normalizer else {
-        return Ok(());
+        return Ok(Normalizer::None);
     };
     if norm.is_null() {
-        return Ok(());
+        return Ok(Normalizer::None);
     }
     let kind = norm
         .get("type")
         .and_then(Value::as_str)
         .unwrap_or("<unknown>");
-    if kind == "Sequence" {
-        let items = norm
-            .get("normalizers")
-            .and_then(Value::as_array)
-            .ok_or_else(|| {
-                TokenizerError::MalformedAsset(
-                    "Sequence normalizer missing normalizers array".into(),
-                )
-            })?;
-        if items.is_empty() {
-            return Ok(());
+    match kind {
+        "NFC" => Ok(Normalizer::Nfc),
+        "Sequence" => {
+            let items = norm
+                .get("normalizers")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    TokenizerError::MalformedAsset(
+                        "Sequence normalizer missing normalizers array".into(),
+                    )
+                })?;
+            let mut resolved = Normalizer::None;
+            for item in items {
+                match parse_normalizer(Some(item))? {
+                    Normalizer::None => {}
+                    Normalizer::Nfc => resolved = Normalizer::Nfc,
+                }
+            }
+            Ok(resolved)
         }
+        other => Err(TokenizerError::Unsupported(format!(
+            "unsupported HF tokenizer normalizer type {other:?}; only null and NFC normalizers are currently qualified"
+        ))),
     }
-    Err(TokenizerError::Unsupported(format!(
-        "unsupported HF tokenizer normalizer type {kind:?}; only null normalizer is currently qualified"
-    )))
 }
 
 fn parse_pre_tokenizer(pre: Option<&Value>) -> Result<Vec<PreTokenizerStep>> {
@@ -823,6 +876,7 @@ fn resolve_named_token(
     Ok(Some(id))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_and_validate_special_tokens(
     hf_cfg: Option<&Value>,
     gen_cfg: Option<&Value>,
@@ -831,6 +885,7 @@ fn resolve_and_validate_special_tokens(
     bpe_unk: Option<u32>,
     token_to_id: &HashMap<String, u32>,
     id_to_token: &[String],
+    allow_sft_pad_override: bool,
 ) -> Result<SpecialTokens> {
     let vocab_size = id_to_token.len();
 
@@ -857,7 +912,9 @@ fn resolve_and_validate_special_tokens(
     )?;
     let bos_token_id = merge_consistent_id("bos_token_id", [cfg_bos, gen_bos, tok_bos, map_bos])?;
 
-    // EOS (supports single ID or list of IDs, e.g. Dhir [1, 12])
+    // EOS (supports single ID or list of IDs, e.g. Dhir [1, 12], or
+    // generation_config.eos_token_id expanding config.eos_token_id as a superset
+    // such as Qwen2.5 config=151645 vs generation_config=[151645, 151643]).
     let cfg_eos = parse_token_id_list(
         hf_cfg.and_then(|c| c.get("eos_token_id")),
         "hugging_face_config.eos_token_id",
@@ -886,9 +943,12 @@ fn resolve_and_validate_special_tokens(
         }
     }
     if !cfg_eos.is_empty() && !gen_eos.is_empty() && cfg_eos != gen_eos {
-        return Err(TokenizerError::Validation(format!(
-            "hugging_face_config.eos_token_id ({cfg_eos:?}) disagrees with generation_config.eos_token_id ({gen_eos:?})"
-        )));
+        let gen_extends_cfg = cfg_eos.iter().all(|id| gen_eos.contains(id));
+        if !gen_extends_cfg {
+            return Err(TokenizerError::Validation(format!(
+                "hugging_face_config.eos_token_id ({cfg_eos:?}) disagrees with generation_config.eos_token_id ({gen_eos:?})"
+            )));
+        }
     }
     let mut eos_token_ids = if !gen_eos.is_empty() {
         gen_eos
@@ -927,7 +987,13 @@ fn resolve_and_validate_special_tokens(
         "special_tokens_map.pad_token",
         token_to_id,
     )?;
-    let pad_token_id = merge_consistent_id("pad_token_id", [cfg_pad, gen_pad, tok_pad, map_pad])?;
+    let pad_token_id = if allow_sft_pad_override {
+        let model_pad = merge_consistent_id("pad_token_id", [cfg_pad, gen_pad])?;
+        let tokenizer_pad = merge_consistent_id("pad_token_id", [tok_pad, map_pad])?;
+        tokenizer_pad.or(model_pad)
+    } else {
+        merge_consistent_id("pad_token_id", [cfg_pad, gen_pad, tok_pad, map_pad])?
+    };
 
     // UNK
     let tok_unk = resolve_named_token(

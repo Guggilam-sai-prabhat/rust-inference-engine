@@ -2,16 +2,16 @@
 //!
 //! Only explicitly qualified GGUF tokenizer profiles are executable:
 //! - `tokenizer.ggml.model == "gpt2"` (ByteLevel BPE) with `tokenizer.ggml.pre` in
-//!   `{"smollm", "gpt-2", "gpt2", "default", "llama3", "llama-bpe", "dhir"}` (or omitted,
-//!   defaulting to standard GPT-2 ByteLevel regex).
+//!   `{"smollm", "gpt-2", "gpt2", "default", "llama3", "llama-bpe", "dhir", "qwen2", "olmo"}`
+//!   (or omitted, defaulting to standard GPT-2 ByteLevel regex).
 //!
 //! All other GGUF tokenizer families (such as `tokenizer.ggml.model == "llama"`
 //! SentencePiece, `"t5"`, `"rwkv"`, `"bert"`) and unrecognized `pre` types are
 //! rejected explicitly with a descriptive diagnostic.
 
 use crate::bpe::{
-    AddedToken, BpeEngine, MissingSymbol, PostProcessor, PreTokenizerStep, SplitBehavior,
-    LLAMA3_REGEX,
+    AddedToken, BpeEngine, MissingSymbol, Normalizer, PostProcessor, PreTokenizerStep,
+    SplitBehavior, LLAMA3_REGEX, QWEN2_REGEX,
 };
 use crate::bundle::{GgtkBundle, GgtkValue};
 use crate::chat::{ChatTemplate, ChatTemplateSource};
@@ -36,7 +36,7 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
     })?;
     if ggml_model != "gpt2" {
         return Err(TokenizerError::Unsupported(format!(
-            "unsupported GGUF tokenizer.ggml.model {ggml_model:?}; only qualified \"gpt2\" ByteLevel BPE profiles are executable in Runtime 2"
+            "unsupported GGUF tokenizer.ggml.model {ggml_model:?}; only qualified \"gpt2\" ByteLevel BPE profiles are executable by the native tokenizer"
         )));
     }
 
@@ -51,41 +51,77 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
     if dhir && add_prefix_space {
         return Err(TokenizerError::Unsupported("GGUF Dhir space prefix".into()));
     }
-    let pre_tokenizer = match pre_name {
-        "dhir" => vec![PreTokenizerStep::ByteLevel {
-            add_prefix_space,
-            use_regex: false,
-        }],
-        "smollm" => vec![
-            PreTokenizerStep::Digits {
-                individual_digits: true,
-            },
-            PreTokenizerStep::ByteLevel {
+    let (pre_tokenizer, normalizer) = match pre_name {
+        "dhir" => (
+            vec![PreTokenizerStep::ByteLevel {
                 add_prefix_space,
-                use_regex: true,
-            },
-        ],
-        "gpt-2" | "gpt2" | "default" => vec![PreTokenizerStep::ByteLevel {
-            add_prefix_space,
-            use_regex: true,
-        }],
-        "llama3" | "llama-bpe" => {
-            let regex = Regex::new(LLAMA3_REGEX).expect("valid static LLAMA3_REGEX");
+                use_regex: false,
+            }],
+            Normalizer::None,
+        ),
+        "smollm" => (
             vec![
-                PreTokenizerStep::SplitRegex {
-                    regex,
-                    behavior: SplitBehavior::Isolated,
-                    invert: false,
+                PreTokenizerStep::Digits {
+                    individual_digits: true,
                 },
                 PreTokenizerStep::ByteLevel {
-                    add_prefix_space: false,
-                    use_regex: false,
+                    add_prefix_space,
+                    use_regex: true,
                 },
-            ]
+            ],
+            Normalizer::None,
+        ),
+        "gpt-2" | "gpt2" | "default" => (
+            vec![PreTokenizerStep::ByteLevel {
+                add_prefix_space,
+                use_regex: true,
+            }],
+            Normalizer::None,
+        ),
+        "olmo" => (
+            vec![PreTokenizerStep::ByteLevel {
+                add_prefix_space,
+                use_regex: true,
+            }],
+            Normalizer::Nfc,
+        ),
+        "llama3" | "llama-bpe" => {
+            let regex = Regex::new(LLAMA3_REGEX).expect("valid static LLAMA3_REGEX");
+            (
+                vec![
+                    PreTokenizerStep::SplitRegex {
+                        regex,
+                        behavior: SplitBehavior::Isolated,
+                        invert: false,
+                    },
+                    PreTokenizerStep::ByteLevel {
+                        add_prefix_space: false,
+                        use_regex: false,
+                    },
+                ],
+                Normalizer::None,
+            )
+        }
+        "qwen2" => {
+            let regex = Regex::new(QWEN2_REGEX).expect("valid static QWEN2_REGEX");
+            (
+                vec![
+                    PreTokenizerStep::SplitRegex {
+                        regex,
+                        behavior: SplitBehavior::Isolated,
+                        invert: false,
+                    },
+                    PreTokenizerStep::ByteLevel {
+                        add_prefix_space: false,
+                        use_regex: false,
+                    },
+                ],
+                Normalizer::Nfc,
+            )
         }
         other => {
             return Err(TokenizerError::Unsupported(format!(
-                "unsupported GGUF tokenizer.ggml.pre {other:?}; qualified profiles are smollm, gpt-2, gpt2, default, llama3, llama-bpe, and dhir"
+                "unsupported GGUF tokenizer.ggml.pre {other:?}; qualified profiles are smollm, gpt-2, gpt2, default, llama3, llama-bpe, dhir, qwen2, and olmo"
             )));
         }
     };
@@ -353,7 +389,7 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
         None => None,
     };
 
-    let engine = BpeEngine::new(
+    let mut engine = BpeEngine::new(
         model_vocab_size,
         tokens,
         token_to_id,
@@ -371,13 +407,15 @@ pub fn load_ggtk(bundle: &GgtkBundle, model_vocab_size: usize) -> Result<LoadedG
         post_processor,
         true,
     )?;
+    if normalizer != Normalizer::None {
+        engine = engine.with_normalizer(normalizer)?;
+    }
+    if dhir {
+        engine = engine.with_gguf_dhir_added_matching();
+    }
 
     Ok(LoadedGgtk {
-        engine: if dhir {
-            engine.with_gguf_dhir_added_matching()
-        } else {
-            engine
-        },
+        engine,
         profile: TokenizerProfile::GgtkGpt2Bpe {
             pre_type: pre_name.to_string(),
         },

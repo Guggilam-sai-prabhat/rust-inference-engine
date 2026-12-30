@@ -12,7 +12,22 @@ pub const OUTPUT_NORM: &str = "output_norm.weight";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QkNormKind {
     None,
+    /// Learned per-head RMSNorm (`[head_dim]`) applied after reshaping into
+    /// `[seq_len, heads, head_dim]` and before split-half RoPE (e.g. Dhir / DhirMoe).
     PerHeadRmsBeforeRope,
+    /// Learned full-projection RMSNorm (`[query_width]` / `[kv_width]`) applied
+    /// to 2D `[seq_len, width]` projections before head reshape and split-half
+    /// RoPE (e.g. OLMoE).
+    FullProjectionRmsBeforeRope,
+}
+
+/// Supported additive attention projection bias modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttentionBiasMode {
+    /// All attention projections (`Q`, `K`, `V`, `O`) are bias-free.
+    None,
+    /// Additive biases on `Q`, `K`, and `V` projections only (`O` is bias-free, e.g. Qwen2).
+    QkvOnly,
 }
 
 /// Supported MoE router scoring functions.
@@ -84,6 +99,7 @@ pub struct DecoderConfig {
     pub query_heads: usize,
     pub kv_heads: usize,
     pub head_dim: usize,
+    pub attention_bias: AttentionBiasMode,
     pub qk_norm: QkNormKind,
     pub rope_theta: f32,
     pub rms_norm_eps: f32,
@@ -147,6 +163,8 @@ struct RawAttention {
     kv_heads: u64,
     head_dim: u64,
     bias: bool,
+    #[serde(default)]
+    qkv_bias: bool,
     dropout: f64,
     qk_norm: String,
 }
@@ -180,7 +198,7 @@ struct RawMlp {
 impl DecoderConfig {
     pub fn from_index(profile: Profile, index: &Index) -> Result<Self, String> {
         let cfg_map = &index.metadata().configuration;
-        let is_moe_profile = matches!(profile, Profile::DhirMoeV1);
+        let is_moe_profile = profile.capabilities().is_moe;
 
         for key in cfg_map.keys() {
             let allowed = if is_moe_profile {
@@ -210,7 +228,7 @@ impl DecoderConfig {
                         | "normalization"
                         | "mlp"
                         | "tied_embeddings"
-                ) || (matches!(profile, Profile::LlamaV1 | Profile::DhirV1)
+                ) || (profile.capabilities().supports_safetensors_import
                     && key == "hugging_face_config")
             };
             if !allowed {
@@ -299,8 +317,24 @@ impl DecoderConfig {
             return Err("non-causal attention is not supported".into());
         }
         if raw_attn.bias {
-            return Err("attention projection biases are not supported".into());
+            return Err(
+                "attention output projection biases (attention.bias = true) are not supported"
+                    .into(),
+            );
         }
+        let caps = profile.capabilities();
+        let attention_bias = match (caps.supports_qkv_bias, raw_attn.qkv_bias) {
+            (true, true) => AttentionBiasMode::QkvOnly,
+            (true, false) => {
+                return Err(format!("{profile:?} requires attention.qkv_bias = true"));
+            }
+            (false, false) => AttentionBiasMode::None,
+            (false, true) => {
+                return Err(format!(
+                    "attention.qkv_bias = true is not supported for {profile:?}"
+                ));
+            }
+        };
         if !raw_attn.dropout.is_finite() || raw_attn.dropout != 0.0 {
             return Err(format!(
                 "unsupported attention.dropout {}; expected 0.0",
@@ -308,12 +342,17 @@ impl DecoderConfig {
             ));
         }
 
-        let qk_norm = match (profile, raw_attn.qk_norm.as_str()) {
-            (Profile::LlamaV1 | Profile::LlamaV2, "none") => QkNormKind::None,
-            (Profile::DhirV1 | Profile::DhirMoeV1, "per_head_rms_before_rope") => {
-                QkNormKind::PerHeadRmsBeforeRope
-            }
-            (_, other) => {
+        if raw_attn.qk_norm.as_str() != caps.qk_norm {
+            return Err(format!(
+                "unsupported attention.qk_norm {:?} for {profile:?}; expected {:?}",
+                raw_attn.qk_norm, caps.qk_norm
+            ));
+        }
+        let qk_norm = match raw_attn.qk_norm.as_str() {
+            "none" => QkNormKind::None,
+            "per_head_rms_before_rope" => QkNormKind::PerHeadRmsBeforeRope,
+            "full_projection_rms_before_rope" => QkNormKind::FullProjectionRmsBeforeRope,
+            other => {
                 return Err(format!(
                     "unsupported attention.qk_norm {other:?} for {profile:?}"
                 ));
@@ -506,6 +545,7 @@ impl DecoderConfig {
             query_heads,
             kv_heads,
             head_dim,
+            attention_bias,
             qk_norm,
             rope_theta,
             rms_norm_eps,
@@ -556,6 +596,9 @@ impl DecoderConfig {
                     | "ffn.up.weight"
                     | "ffn.down.weight"
                     | "moe.router.weight" => Some(WeightOp::LinearProjection),
+                    "attention.query.bias" | "attention.key.bias" | "attention.value.bias" => {
+                        Some(WeightOp::LinearBias)
+                    }
                     _ => {
                         let exp_rest = suffix.strip_prefix("moe.experts.")?;
                         let (exp_str, exp_suffix) = exp_rest.split_once('.')?;
@@ -595,12 +638,27 @@ impl DecoderConfig {
                 format!("layers.{layer}.attention.output.weight"),
                 vec![h, q],
             );
-            if self.qk_norm == QkNormKind::PerHeadRmsBeforeRope {
-                roles.insert(
-                    format!("layers.{layer}.attention.query_norm.weight"),
-                    vec![d],
-                );
-                roles.insert(format!("layers.{layer}.attention.key_norm.weight"), vec![d]);
+            if self.attention_bias == AttentionBiasMode::QkvOnly {
+                roles.insert(format!("layers.{layer}.attention.query.bias"), vec![q]);
+                roles.insert(format!("layers.{layer}.attention.key.bias"), vec![k]);
+                roles.insert(format!("layers.{layer}.attention.value.bias"), vec![k]);
+            }
+            match self.qk_norm {
+                QkNormKind::None => {}
+                QkNormKind::PerHeadRmsBeforeRope => {
+                    roles.insert(
+                        format!("layers.{layer}.attention.query_norm.weight"),
+                        vec![d],
+                    );
+                    roles.insert(format!("layers.{layer}.attention.key_norm.weight"), vec![d]);
+                }
+                QkNormKind::FullProjectionRmsBeforeRope => {
+                    roles.insert(
+                        format!("layers.{layer}.attention.query_norm.weight"),
+                        vec![q],
+                    );
+                    roles.insert(format!("layers.{layer}.attention.key_norm.weight"), vec![k]);
+                }
             }
             match &self.ffn {
                 FeedForwardConfig::Dense { intermediate_size } => {

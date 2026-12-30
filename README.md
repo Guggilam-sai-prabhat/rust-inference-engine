@@ -1,12 +1,23 @@
 # Rust inference engine
 
-A native Rust LLM inference engine. This repository implements Safetensors and
-GGUF conversion, Rust Inference Format (RIF) 1.1, a hardware-neutral causal
-decoder runtime (`Llama` and `Dhir`) with a dense scalar CPU backend, native
-`HFAS`/`GGTK` ByteLevel BPE tokenization, chat templates, deterministic seeded
-sampling, and end-to-end CLI text generation (`engine generate`). KV caching,
-quantized/SIMD/Vulkan kernels, and concurrent serving belong to later milestones.
-The repository name and `engine-*` package prefixes are provisional.
+An independent, general-purpose, open-source native Rust LLM inference engine.
+This repository implements native Safetensors and GGUF v3 conversion, **Rust
+Inference Format (RIF) 1.1**, a hardware-neutral causal decoder runtime
+supporting dense (`Llama`, `Dhir`, `Qwen2`) and sparse Mixture of Experts
+(`DhirMoE`, `OLMoE`) architectures, FP32 head-major KV caching, bounded-memory
+weight residency (`resident`, `streaming`, `hybrid`), native scalar and
+runtime-dispatched SIMD (`AVX2 + FMA + F16C`, `NEON`) multithreaded CPU
+execution across dense (`F32`/`F16`/`BF16`) and 10 packed block encodings
+(`Q4_0`–`Q6_K`), native `HFAS`/`GGTK` ByteLevel BPE tokenization with pure-Rust
+Unicode NFC normalization and chat templates, deterministic seeded sampling, and
+end-to-end CLI text generation (`engine generate`).
+
+See [Model Architecture Compatibility](docs/MODEL_ARCHITECTURE_COMPATIBILITY.md)
+for the full profile capability matrix and
+[Adding Model Architectures](docs/ADDING_MODEL_ARCHITECTURES.md) for the
+contributor onboarding guide. Vulkan GPU execution, continuous batching, and
+HTTP serving belong to later milestones. The repository name and `engine-*`
+package prefixes are provisional.
 
 ## Run
 
@@ -141,20 +152,21 @@ validation errors. No tensor float conversions happen during listing.
 
 | Directory | Milestone and ownership |
 |---|---|
-| weights/ | M1 native safetensors importer, checked metadata, safe mmap access |
-| engine-format/ | Native RIF 1.1 reader, writer, Safetensors and GGUF converters, runtime admission |
+| weights/ | M1 native safetensors importer, checked metadata, audited private-snapshot boundary |
+| engine-format/ | Native RIF 1.1 reader, writer, Safetensors & GGUF converters, `ProfileCapabilities`, `WeightSource` |
 | cli/ | Unified `engine` CLI (`inspect`, `validate`, `convert`, `generate`) |
-| tensor/ | DType vocabulary, checked storage sizing, and IEEE 754 F16/BF16 helpers |
-| backend/ | Hardware-neutral typed `Backend` trait and `ExecutionCapabilities` |
-| backend-cpu/ | Dense F32/F16/BF16 scalar FP32 reference CPU backend |
+| tensor/ | DType & 10-encoding block quantization registry, checked sizing, IEEE 754 F16/BF16 & scalar block decoders |
+| backend/ | Hardware-neutral typed `Backend` trait, `ExecutionCapabilities`, grouped linear & MoE row ops |
+| cpu-kernels/ | Isolated zero-dependency leaf SIMD kernels (`AVX2+FMA+F16C`, `NEON`) behind capability proof tokens |
+| backend-cpu/ | Native scalar reference & multithreaded SIMD CPU backend, head-major KV cache, tiled attention, buffer pool |
 | backend-vk/ | Planned Vulkan compute backend |
-| models/ | Hardware-neutral Llama/Dhir causal decoders and uncached autoregressive generation |
-| tokenizer/ | Native `HFAS`/`GGTK` ByteLevel BPE tokenizer, UTF-8 streaming decoder, and chat templates |
+| models/ | Hardware-neutral dense & MoE causal decoders (`Llama`, `Dhir`, `Qwen2`, `DhirMoE`, `OLMoE`), residency manager, generation |
+| tokenizer/ | Native `HFAS`/`GGTK` ByteLevel BPE tokenizer, pure-Rust Unicode 15.0 NFC, UTF-8 streaming, chat templates |
 | sampler/ | Deterministic seeded sampling (greedy, temperature, top-k, top-p, repetition penalty, stop sequences) |
-| kvcache/ | Planned Runtime 3 KV cache |
+| kvcache/ | Hardware-neutral FP32 KV cache specification, budgeting, checked sizing, and `SequenceId` isolation |
 | scheduler/ | Planned continuous batching scheduler |
 | server/ | Planned HTTP/SSE serving layer |
-| conformance/ | Safetensors, RIF 1.1, forward-pass, tokenizer, and generation conformance tests |
+| conformance/ | Format, cross-architecture, MoE, residency, long-context, fault-recovery, and tokenizer conformance tests |
 
 The placeholder crates intentionally have no speculative operator API or
 unused dependencies. The dependency direction planned for M2 is

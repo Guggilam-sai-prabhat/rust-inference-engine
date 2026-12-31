@@ -21,6 +21,9 @@ pub(crate) struct QuantKernelMetrics {
     pub scratch_alloc_ns: u64,
     pub scratch_alloc_count: u64,
     pub scratch_alloc_bytes: u64,
+    pub act_pack_ns: u64,
+    pub act_pack_bytes: u64,
+    pub used_int_dot: bool,
 }
 
 /// Decode one complete packed row of length `dst.len()` elements directly into
@@ -360,6 +363,7 @@ pub(crate) fn matmul_profiled(
             scratch_alloc_ns,
             scratch_alloc_count: 1,
             scratch_alloc_bytes,
+            ..QuantKernelMetrics::default()
         });
     }
 
@@ -472,6 +476,7 @@ pub(crate) fn matmul_profiled(
         scratch_alloc_ns,
         scratch_alloc_count: 1,
         scratch_alloc_bytes,
+        ..QuantKernelMetrics::default()
     })
 }
 

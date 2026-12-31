@@ -8,8 +8,9 @@
 #![forbid(unsafe_code)]
 
 use engine_backend::{
-    Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCache, KvCacheConfig,
-    KvCacheSpec, LinearProjection, Result as BackendResult, SharedWeightBytes, WeightEncoding,
+    Backend, BackendError, BatchLinearOp, BlockEncoding, ExecutionCapabilities, KvCache,
+    KvCacheConfig, KvCacheSpec, LinearProjection, Result as BackendResult, SharedWeightBytes,
+    WeightEncoding,
 };
 use engine_backend_cpu::{
     CpuBackend, CpuBackendConfig, CpuExecutionMode, CpuKvCache, CpuTensor, CpuWeight, ThreadCount,
@@ -278,6 +279,17 @@ impl Backend for FaultInjectingBackend {
                 .trigger_once(FaultStage::ExpertProjection, "expert_gate_up")?;
         }
         self.inner.linear_grouped(input, projections)
+    }
+
+    fn linear_batch(
+        &self,
+        ops: &[BatchLinearOp<'_, Self::Tensor, Self::Weight>],
+    ) -> BackendResult<Vec<Self::Tensor>> {
+        if !ops.is_empty() {
+            self.fault
+                .trigger_once(FaultStage::ExpertProjection, "expert_batch_projection")?;
+        }
+        self.inner.linear_batch(ops)
     }
 
     fn reshape(&self, input: &Self::Tensor, shape: Vec<usize>) -> BackendResult<Self::Tensor> {

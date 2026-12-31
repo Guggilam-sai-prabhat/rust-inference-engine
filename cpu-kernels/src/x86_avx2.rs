@@ -17,7 +17,7 @@ use std::arch::x86_64::*;
 
 #[inline]
 #[target_feature(enable = "avx2")]
-unsafe fn hsum256_ps(v: __m256) -> f32 {
+pub(crate) unsafe fn hsum256_ps(v: __m256) -> f32 {
     let hi = _mm256_extractf128_ps::<1>(v);
     let lo = _mm256_castps256_ps128(v);
     let sum128 = _mm_add_ps(lo, hi);
@@ -67,7 +67,7 @@ unsafe fn load_bf16x8(ptr: *const u8) -> __m256 {
 
 #[inline]
 #[target_feature(enable = "avx2")]
-unsafe fn prefetch_t0(ptr: *const u8) {
+pub(crate) unsafe fn prefetch_t0(ptr: *const u8) {
     #[allow(unused_unsafe)]
     // SAFETY: Hardware prefetch hint is non-faulting for any valid address.
     unsafe {
@@ -77,7 +77,7 @@ unsafe fn prefetch_t0(ptr: *const u8) {
 
 #[inline]
 #[target_feature(enable = "avx2,f16c")]
-unsafe fn f16_bits_to_f32_f16c(bits: u16) -> f32 {
+pub(crate) unsafe fn f16_bits_to_f32_f16c(bits: u16) -> f32 {
     _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(i32::from(bits))))
 }
 
@@ -2053,7 +2053,7 @@ pub(crate) unsafe fn matvec_q4_k_avx2(w_bytes: &[u8], x: &[f32], out: &mut [f32]
 
 #[inline]
 #[target_feature(enable = "avx2,fma")]
-unsafe fn dot_q6_plane_avx2(
+pub(crate) unsafe fn dot_q6_plane_avx2(
     q32: __m256i,
     x_plane: *const f32,
     sc0: f32,
@@ -2444,7 +2444,7 @@ unsafe fn decode_q4_k_block_avx2(blk_ptr: *const u8, dst: *mut f32) {
 
 #[inline]
 #[target_feature(enable = "avx2")]
-unsafe fn store_q6_plane_avx2(q32: __m256i, ds0: __m256, ds1: __m256, dst: *mut f32) {
+pub(crate) unsafe fn store_q6_plane_avx2(q32: __m256i, ds0: __m256, ds1: __m256, dst: *mut f32) {
     let lo128 = _mm256_castsi256_si128(q32);
     let hi128 = _mm256_extracti128_si256::<1>(q32);
     // SAFETY: Caller guarantees `dst` has 32 writable f32 elements.

@@ -24,12 +24,23 @@
 //!    scalar reference oracle.
 #![deny(unsafe_code)]
 
+pub mod act_quant;
+
 #[cfg(target_arch = "aarch64")]
 mod aarch64_neon;
 #[cfg(target_arch = "x86_64")]
 mod x86_avx2;
 #[cfg(target_arch = "x86_64")]
 mod x86_avx2_elem;
+#[cfg(target_arch = "x86_64")]
+mod x86_avx2_intdot;
+#[cfg(target_arch = "x86_64")]
+mod x86_avx2_quant_ext;
+
+pub use act_quant::{
+    ActivationQuantError, ActivationQuantFormat, IntDotBlockResult, PackedQ8KActivations,
+    PackedQ8_0Activations, Q8_0ActBlock, Q8_KActBlock, MAX_TEMP_ACT_QUANT_BYTES,
+};
 
 /// Cache-blocking tile height (prompt tokens per packed panel).
 pub const GEMM_MC: usize = 64;
@@ -709,6 +720,213 @@ pub mod avx2 {
         unsafe { x86_avx2::matvec_q6_k_avx2(w_bytes, x, out, k) }
     }
 
+    /// Fused `Q4_0` quantized `matvec` with hardware `F16C` scale conversion (`NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_0_f16c(
+        _token: Avx2FmaF16cToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        k: usize,
+    ) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matvec_q4_0_f16c: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), k, "matvec_q4_0_f16c: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 18,
+            "matvec_q4_0_f16c: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaF16cToken` proves AVX2 + FMA + F16C at runtime, and geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q4_0_f16c_avx2(w_bytes, x, out, k) }
+    }
+
+    /// Fused `Q4_0` quantized `matvec` (`ExactFp32Simd`, `NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_0(_token: Avx2FmaToken, w_bytes: &[u8], x: &[f32], out: &mut [f32], k: usize) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matvec_q4_0: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), k, "matvec_q4_0: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 18,
+            "matvec_q4_0: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and block geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q4_0_avx2(w_bytes, x, out, k) }
+    }
+
+    /// Fused `Q4_1` quantized `matvec` with hardware `F16C` scale/min conversion (`NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_1_f16c(
+        _token: Avx2FmaF16cToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        k: usize,
+    ) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matvec_q4_1_f16c: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), k, "matvec_q4_1_f16c: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 20,
+            "matvec_q4_1_f16c: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaF16cToken` proves AVX2 + FMA + F16C at runtime, and geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q4_1_f16c_avx2(w_bytes, x, out, k) }
+    }
+
+    /// Fused `Q4_1` quantized `matvec` (`ExactFp32Simd`, `NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_1(_token: Avx2FmaToken, w_bytes: &[u8], x: &[f32], out: &mut [f32], k: usize) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matvec_q4_1: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), k, "matvec_q4_1: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 20,
+            "matvec_q4_1: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and block geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q4_1_avx2(w_bytes, x, out, k) }
+    }
+
+    /// Fused `Q5_1` quantized `matvec` with hardware `F16C` scale/min conversion (`NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q5_1_f16c(
+        _token: Avx2FmaF16cToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        k: usize,
+    ) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matvec_q5_1_f16c: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), k, "matvec_q5_1_f16c: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 24,
+            "matvec_q5_1_f16c: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaF16cToken` proves AVX2 + FMA + F16C at runtime, and geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q5_1_f16c_avx2(w_bytes, x, out, k) }
+    }
+
+    /// Fused `Q5_1` quantized `matvec` (`ExactFp32Simd`, `NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q5_1(_token: Avx2FmaToken, w_bytes: &[u8], x: &[f32], out: &mut [f32], k: usize) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matvec_q5_1: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), k, "matvec_q5_1: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 24,
+            "matvec_q5_1: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and block geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q5_1_avx2(w_bytes, x, out, k) }
+    }
+
+    /// Fused `Q5_K` quantized `matvec` (`ExactFp32Simd`, `NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q5_k(_token: Avx2FmaToken, w_bytes: &[u8], x: &[f32], out: &mut [f32], k: usize) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 256 == 0,
+            "matvec_q5_k: k must be a positive multiple of 256"
+        );
+        assert_eq!(x.len(), k, "matvec_q5_k: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 256) * 176,
+            "matvec_q5_k: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and block geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q5_k_avx2(w_bytes, x, out, k) }
+    }
+
+    /// Fused `Q2_K` quantized `matvec` (`ExactFp32Simd`, `NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q2_k(_token: Avx2FmaToken, w_bytes: &[u8], x: &[f32], out: &mut [f32], k: usize) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 256 == 0,
+            "matvec_q2_k: k must be a positive multiple of 256"
+        );
+        assert_eq!(x.len(), k, "matvec_q2_k: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 256) * 84,
+            "matvec_q2_k: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and block geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q2_k_avx2(w_bytes, x, out, k) }
+    }
+
+    /// Fused `Q3_K` quantized `matvec` (`ExactFp32Simd`, `NR = 4`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q3_k(_token: Avx2FmaToken, w_bytes: &[u8], x: &[f32], out: &mut [f32], k: usize) {
+        let n = out.len();
+        assert!(
+            k > 0 && k % 256 == 0,
+            "matvec_q3_k: k must be a positive multiple of 256"
+        );
+        assert_eq!(x.len(), k, "matvec_q3_k: x length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 256) * 110,
+            "matvec_q3_k: weight length mismatch"
+        );
+        if n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and block geometry is validated.
+        unsafe { x86_avx2_quant_ext::matvec_q3_k_avx2(w_bytes, x, out, k) }
+    }
+
     /// Cache-blocked `Q8_0` quantized `matmul` with packed `A_pack` and AVX2 FMA micro-kernel.
     #[allow(unsafe_code, clippy::too_many_arguments)]
     pub fn matmul_q8_0(
@@ -911,6 +1129,312 @@ pub mod avx2 {
         out.fill(0.0);
         // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and all geometry is validated.
         unsafe { x86_avx2::matmul_q6_k_avx2(w_bytes, x, out, m, n, k, a_pack, prepacked) }
+    }
+
+    /// Cache-blocked `Q4_0` quantized `matmul` with AVX2 decode + FMA micro-kernel.
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q4_0(
+        token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+    ) {
+        matmul_q4_0_prepacked(token, w_bytes, x, out, m, n, k, a_pack, None);
+    }
+
+    /// Cache-blocked `Q4_0` quantized `matmul` with optional shared [`PackedActivationStrip`].
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q4_0_prepacked(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
+    ) {
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matmul_q4_0: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), m * k, "matmul_q4_0: x length mismatch");
+        assert_eq!(out.len(), m * n, "matmul_q4_0: out length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 18,
+            "matmul_q4_0: weight length mismatch"
+        );
+        if let Some(strip) = prepacked {
+            assert_eq!(strip.mc(), m, "matmul_q4_0: prepacked mc mismatch");
+            assert_eq!(strip.k(), k, "matmul_q4_0: prepacked k mismatch");
+        }
+        if m == 0 || n == 0 {
+            return;
+        }
+        out.fill(0.0);
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and all geometry is validated.
+        unsafe { x86_avx2_quant_ext::matmul_q4_0_avx2(w_bytes, x, out, m, n, k, a_pack, prepacked) }
+    }
+
+    /// Cache-blocked `Q4_1` quantized `matmul` with AVX2 decode + FMA micro-kernel.
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q4_1(
+        token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+    ) {
+        matmul_q4_1_prepacked(token, w_bytes, x, out, m, n, k, a_pack, None);
+    }
+
+    /// Cache-blocked `Q4_1` quantized `matmul` with optional shared [`PackedActivationStrip`].
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q4_1_prepacked(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
+    ) {
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matmul_q4_1: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), m * k, "matmul_q4_1: x length mismatch");
+        assert_eq!(out.len(), m * n, "matmul_q4_1: out length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 20,
+            "matmul_q4_1: weight length mismatch"
+        );
+        if let Some(strip) = prepacked {
+            assert_eq!(strip.mc(), m, "matmul_q4_1: prepacked mc mismatch");
+            assert_eq!(strip.k(), k, "matmul_q4_1: prepacked k mismatch");
+        }
+        if m == 0 || n == 0 {
+            return;
+        }
+        out.fill(0.0);
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and all geometry is validated.
+        unsafe { x86_avx2_quant_ext::matmul_q4_1_avx2(w_bytes, x, out, m, n, k, a_pack, prepacked) }
+    }
+
+    /// Cache-blocked `Q5_1` quantized `matmul` with AVX2 decode + FMA micro-kernel.
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q5_1(
+        token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+    ) {
+        matmul_q5_1_prepacked(token, w_bytes, x, out, m, n, k, a_pack, None);
+    }
+
+    /// Cache-blocked `Q5_1` quantized `matmul` with optional shared [`PackedActivationStrip`].
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q5_1_prepacked(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
+    ) {
+        assert!(
+            k > 0 && k % 32 == 0,
+            "matmul_q5_1: k must be a positive multiple of 32"
+        );
+        assert_eq!(x.len(), m * k, "matmul_q5_1: x length mismatch");
+        assert_eq!(out.len(), m * n, "matmul_q5_1: out length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 32) * 24,
+            "matmul_q5_1: weight length mismatch"
+        );
+        if let Some(strip) = prepacked {
+            assert_eq!(strip.mc(), m, "matmul_q5_1: prepacked mc mismatch");
+            assert_eq!(strip.k(), k, "matmul_q5_1: prepacked k mismatch");
+        }
+        if m == 0 || n == 0 {
+            return;
+        }
+        out.fill(0.0);
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and all geometry is validated.
+        unsafe { x86_avx2_quant_ext::matmul_q5_1_avx2(w_bytes, x, out, m, n, k, a_pack, prepacked) }
+    }
+
+    /// Cache-blocked `Q5_K` quantized `matmul` with AVX2 decode + FMA micro-kernel.
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q5_k(
+        token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+    ) {
+        matmul_q5_k_prepacked(token, w_bytes, x, out, m, n, k, a_pack, None);
+    }
+
+    /// Cache-blocked `Q5_K` quantized `matmul` with optional shared [`PackedActivationStrip`].
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q5_k_prepacked(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
+    ) {
+        assert!(
+            k > 0 && k % 256 == 0,
+            "matmul_q5_k: k must be a positive multiple of 256"
+        );
+        assert_eq!(x.len(), m * k, "matmul_q5_k: x length mismatch");
+        assert_eq!(out.len(), m * n, "matmul_q5_k: out length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 256) * 176,
+            "matmul_q5_k: weight length mismatch"
+        );
+        if let Some(strip) = prepacked {
+            assert_eq!(strip.mc(), m, "matmul_q5_k: prepacked mc mismatch");
+            assert_eq!(strip.k(), k, "matmul_q5_k: prepacked k mismatch");
+        }
+        if m == 0 || n == 0 {
+            return;
+        }
+        out.fill(0.0);
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and all geometry is validated.
+        unsafe { x86_avx2_quant_ext::matmul_q5_k_avx2(w_bytes, x, out, m, n, k, a_pack, prepacked) }
+    }
+
+    /// Cache-blocked `Q2_K` quantized `matmul` with AVX2 decode + FMA micro-kernel.
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q2_k(
+        token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+    ) {
+        matmul_q2_k_prepacked(token, w_bytes, x, out, m, n, k, a_pack, None);
+    }
+
+    /// Cache-blocked `Q2_K` quantized `matmul` with optional shared [`PackedActivationStrip`].
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q2_k_prepacked(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
+    ) {
+        assert!(
+            k > 0 && k % 256 == 0,
+            "matmul_q2_k: k must be a positive multiple of 256"
+        );
+        assert_eq!(x.len(), m * k, "matmul_q2_k: x length mismatch");
+        assert_eq!(out.len(), m * n, "matmul_q2_k: out length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 256) * 84,
+            "matmul_q2_k: weight length mismatch"
+        );
+        if let Some(strip) = prepacked {
+            assert_eq!(strip.mc(), m, "matmul_q2_k: prepacked mc mismatch");
+            assert_eq!(strip.k(), k, "matmul_q2_k: prepacked k mismatch");
+        }
+        if m == 0 || n == 0 {
+            return;
+        }
+        out.fill(0.0);
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and all geometry is validated.
+        unsafe { x86_avx2_quant_ext::matmul_q2_k_avx2(w_bytes, x, out, m, n, k, a_pack, prepacked) }
+    }
+
+    /// Cache-blocked `Q3_K` quantized `matmul` with AVX2 decode + FMA micro-kernel.
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q3_k(
+        token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+    ) {
+        matmul_q3_k_prepacked(token, w_bytes, x, out, m, n, k, a_pack, None);
+    }
+
+    /// Cache-blocked `Q3_K` quantized `matmul` with optional shared [`PackedActivationStrip`].
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub fn matmul_q3_k_prepacked(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
+    ) {
+        assert!(
+            k > 0 && k % 256 == 0,
+            "matmul_q3_k: k must be a positive multiple of 256"
+        );
+        assert_eq!(x.len(), m * k, "matmul_q3_k: x length mismatch");
+        assert_eq!(out.len(), m * n, "matmul_q3_k: out length mismatch");
+        assert_eq!(
+            w_bytes.len(),
+            n * (k / 256) * 110,
+            "matmul_q3_k: weight length mismatch"
+        );
+        if let Some(strip) = prepacked {
+            assert_eq!(strip.mc(), m, "matmul_q3_k: prepacked mc mismatch");
+            assert_eq!(strip.k(), k, "matmul_q3_k: prepacked k mismatch");
+        }
+        if m == 0 || n == 0 {
+            return;
+        }
+        out.fill(0.0);
+        // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime, and all geometry is validated.
+        unsafe { x86_avx2_quant_ext::matmul_q3_k_avx2(w_bytes, x, out, m, n, k, a_pack, prepacked) }
     }
 
     /// Accumulate a decoded pair of FP32 weight rows `(w0, w1)` of length `kc`
@@ -1263,6 +1787,660 @@ pub mod avx2 {
         // SAFETY: `Avx2FmaToken` proves AVX2 + FMA at runtime and all bounds are validated.
         unsafe { x86_avx2_elem::pv_accum_f32_avx2(weights, v_head, head_dim, out, zero_init) }
     }
+
+    // ------------------------------------------------------------------------
+    // Runtime 5E.3: AVX2 Temporary Activation Packing & Integer SIMD Dot Products
+    // ------------------------------------------------------------------------
+
+    /// Quantize `[rows, k]` FP32 activations into [`PackedQ8_0Activations`]
+    /// using AVX2, matching [`PackedQ8_0Activations::pack_scalar`] bit-for-bit.
+    #[allow(unsafe_code)]
+    pub fn pack_q8_0_activations(
+        _token: Avx2FmaToken,
+        x: &[f32],
+        rows: usize,
+        k: usize,
+        max_bytes: usize,
+    ) -> Result<PackedQ8_0Activations, ActivationQuantError> {
+        // SAFETY: `Avx2FmaToken` proves AVX2 at runtime; geometry/budget validated inside.
+        unsafe { x86_avx2_intdot::pack_q8_0_avx2(x, rows, k, max_bytes) }
+    }
+
+    /// Quantize `[rows, k]` FP32 activations into [`PackedQ8KActivations`]
+    /// using AVX2, matching [`PackedQ8KActivations::pack_scalar`] bit-for-bit.
+    #[allow(unsafe_code)]
+    pub fn pack_q8_k_activations(
+        _token: Avx2FmaToken,
+        x: &[f32],
+        rows: usize,
+        k: usize,
+        max_bytes: usize,
+    ) -> Result<PackedQ8KActivations, ActivationQuantError> {
+        // SAFETY: `Avx2FmaToken` proves AVX2 at runtime; geometry/budget validated inside.
+        unsafe { x86_avx2_intdot::pack_q8_k_avx2(x, rows, k, max_bytes) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q8_0` weights with `F16C`.
+    #[allow(unsafe_code)]
+    pub fn matvec_q8_0_intdot_f16c(
+        _token: Avx2FmaF16cToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q8_0_intdot_f16c: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 34,
+            "matvec_q8_0_intdot_f16c: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaF16cToken` proves AVX2+FMA+F16C; `PackedQ8_0Activations` enforces `[-127, 127]`.
+        unsafe { x86_avx2_intdot::matvec_q8_0_intdot_f16c_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q8_0` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q8_0_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q8_0_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 34,
+            "matvec_q8_0_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; `PackedQ8_0Activations` enforces `[-127, 127]`.
+        unsafe { x86_avx2_intdot::matvec_q8_0_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q4_0` weights with `F16C`.
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_0_intdot_f16c(
+        _token: Avx2FmaF16cToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q4_0_intdot_f16c: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 18,
+            "matvec_q4_0_intdot_f16c: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaF16cToken` proves AVX2+FMA+F16C; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q4_0_intdot_f16c_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q4_0` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_0_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q4_0_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 18,
+            "matvec_q4_0_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q4_0_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q4_1` weights with `F16C`.
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_1_intdot_f16c(
+        _token: Avx2FmaF16cToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q4_1_intdot_f16c: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 20,
+            "matvec_q4_1_intdot_f16c: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaF16cToken` proves AVX2+FMA+F16C; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q4_1_intdot_f16c_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q4_1` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_1_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q4_1_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 20,
+            "matvec_q4_1_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q4_1_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q5_0` weights with `F16C`.
+    #[allow(unsafe_code)]
+    pub fn matvec_q5_0_intdot_f16c(
+        _token: Avx2FmaF16cToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q5_0_intdot_f16c: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 22,
+            "matvec_q5_0_intdot_f16c: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaF16cToken` proves AVX2+FMA+F16C; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q5_0_intdot_f16c_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q5_0` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q5_0_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q5_0_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 22,
+            "matvec_q5_0_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q5_0_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q5_1` weights with `F16C`.
+    #[allow(unsafe_code)]
+    pub fn matvec_q5_1_intdot_f16c(
+        _token: Avx2FmaF16cToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q5_1_intdot_f16c: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 24,
+            "matvec_q5_1_intdot_f16c: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaF16cToken` proves AVX2+FMA+F16C; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q5_1_intdot_f16c_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q5_1` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q5_1_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q5_1_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 24,
+            "matvec_q5_1_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q5_1_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q4_K` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q4_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q4_k_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 144,
+            "matvec_q4_k_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q4_k_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q5_K` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q5_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q5_k_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 176,
+            "matvec_q5_k_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q5_k_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q6_K` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q6_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q6_k_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 210,
+            "matvec_q6_k_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q6_k_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q2_K` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q2_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q2_k_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 84,
+            "matvec_q2_k_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q2_k_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matvec` for `Q3_K` weights (`AVX2 + FMA`).
+    #[allow(unsafe_code)]
+    pub fn matvec_q3_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+    ) {
+        assert_eq!(act.rows(), 1, "matvec_q3_k_intdot: requires 1 row");
+        assert_eq!(
+            w_bytes.len(),
+            out.len() * act.blocks_per_row() * 110,
+            "matvec_q3_k_intdot: weight length mismatch"
+        );
+        if out.is_empty() {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; bounds and activation invariants validated.
+        unsafe { x86_avx2_intdot::matvec_q3_k_intdot_avx2(w_bytes, act, out) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q8_0` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q8_0_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q8_0_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 34,
+            "matmul_q8_0_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q8_0_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q4_0` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q4_0_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q4_0_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 18,
+            "matmul_q4_0_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q4_0_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q4_1` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q4_1_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q4_1_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 20,
+            "matmul_q4_1_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q4_1_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q5_0` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q5_0_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q5_0_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 22,
+            "matmul_q5_0_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q5_0_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q5_1` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q5_1_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8_0Activations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q5_1_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 24,
+            "matmul_q5_1_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q5_1_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q4_K` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q4_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q4_k_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 144,
+            "matmul_q4_k_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q4_k_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q5_K` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q5_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q5_k_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 176,
+            "matmul_q5_k_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q5_k_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q6_K` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q6_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q6_k_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 210,
+            "matmul_q6_k_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q6_k_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q2_K` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q2_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q2_k_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 84,
+            "matmul_q2_k_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q2_k_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Native integer SIMD `matmul` (`MR = 4`) for `Q3_K` weights.
+    #[allow(unsafe_code)]
+    pub fn matmul_q3_k_intdot(
+        _token: Avx2FmaToken,
+        w_bytes: &[u8],
+        act: &PackedQ8KActivations,
+        out: &mut [f32],
+        n: usize,
+    ) {
+        assert_eq!(
+            out.len(),
+            act.rows() * n,
+            "matmul_q3_k_intdot: out mismatch"
+        );
+        assert_eq!(
+            w_bytes.len(),
+            n * act.blocks_per_row() * 110,
+            "matmul_q3_k_intdot: weight mismatch"
+        );
+        if act.rows() == 0 || n == 0 {
+            return;
+        }
+        // SAFETY: `Avx2FmaToken` proves AVX2+FMA; all dimensions & activation invariants validated.
+        unsafe { x86_avx2_intdot::matmul_q3_k_intdot_avx2(w_bytes, act, out, n) }
+    }
+
+    /// Inspect raw integer accumulator produced by AVX2 `VPMADDUBSW`+`VPMADDWD`
+    /// for one validated legacy block (`tag`: 0=Q8_0, 1=Q4_0, 2=Q4_1, 3=Q5_0, 4=Q5_1).
+    #[allow(unsafe_code)]
+    pub fn inspect_legacy_block_int_acc(
+        _token: Avx2FmaToken,
+        tag: u8,
+        w_blk: &[u8],
+        act: &PackedQ8_0Activations,
+    ) -> i32 {
+        let expected_len = match tag {
+            0 => 34,
+            1 => 18,
+            2 => 20,
+            3 => 22,
+            4 => 24,
+            _ => panic!("invalid legacy encoding tag {tag}"),
+        };
+        assert_eq!(w_blk.len(), expected_len);
+        assert!(act.blocks().len() == 1);
+        // SAFETY: `Avx2FmaToken` proves AVX2; `PackedQ8_0Activations` enforces `[-127, 127]`.
+        unsafe { x86_avx2_intdot::inspect_legacy_block_int_acc_avx2(tag, w_blk, &act.blocks()[0]) }
+    }
+
+    /// Inspect raw integer accumulators `(primary_acc, min_acc)` produced by AVX2
+    /// `VPMADDUBSW`+`VPMADDWD` for one validated K-quant block
+    /// (`tag`: 5=Q4_K, 6=Q5_K, 7=Q6_K, 8=Q2_K, 9=Q3_K).
+    #[allow(unsafe_code)]
+    pub fn inspect_kquant_block_int_acc(
+        _token: Avx2FmaToken,
+        tag: u8,
+        w_blk: &[u8],
+        act: &PackedQ8KActivations,
+    ) -> (i32, i32) {
+        let expected_len = match tag {
+            5 => 144,
+            6 => 176,
+            7 => 210,
+            8 => 84,
+            9 => 110,
+            _ => panic!("invalid k-quant encoding tag {tag}"),
+        };
+        assert_eq!(w_blk.len(), expected_len);
+        assert!(act.blocks().len() == 1);
+        // SAFETY: `Avx2FmaToken` proves AVX2; `PackedQ8KActivations` enforces `[-127, 127]`.
+        unsafe { x86_avx2_intdot::inspect_kquant_block_int_acc_avx2(tag, w_blk, &act.blocks()[0]) }
+    }
 }
 
 // ============================================================================
@@ -1496,5 +2674,116 @@ mod tests {
         }
         assert!(max_rel <= 5e-7, "max_rel={max_rel}");
         assert!(max_ulp <= 4, "max_ulp={max_ulp}");
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_all_ten_encodings_misaligned_and_malformed_bounds_checks() {
+        let Some(tok) = Avx2FmaToken::detect() else {
+            return;
+        };
+        let tok_f16c = Avx2FmaF16cToken::detect();
+
+        type Avx2QuantMatvecFn = fn(Avx2FmaToken, &[u8], &[f32], &mut [f32], usize);
+        // Test unaligned byte & f32 slice views (&buf[1..], &x[1..]) for every encoding.
+        let legacy_specs: &[(&str, usize, Avx2QuantMatvecFn)] = &[
+            ("Q4_0", 18, avx2::matvec_q4_0),
+            ("Q4_1", 20, avx2::matvec_q4_1),
+            ("Q5_0", 22, avx2::matvec_q5_0),
+            ("Q5_1", 24, avx2::matvec_q5_1),
+            ("Q8_0", 34, avx2::matvec_q8_0),
+        ];
+        for &(name, blk_bytes, kernel) in legacy_specs {
+            let n = 5usize;
+            let k = 64usize;
+            let w_len = n * (k / 32) * blk_bytes;
+            let mut w_pad = vec![0x3cu8; w_len + 7];
+            for off in 0..w_len {
+                w_pad[1 + off] = ((off * 37 + 13) & 0xff) as u8;
+            }
+            // Zero scale bytes so values stay finite.
+            for blk in 0..(n * (k / 32)) {
+                let s = 1 + blk * blk_bytes;
+                w_pad[s] = 0x00;
+                w_pad[s + 1] = 0x38; // 0.5
+                if matches!(name, "Q4_1" | "Q5_1") {
+                    w_pad[s + 2] = 0x00;
+                    w_pad[s + 3] = 0x34; // 0.25
+                }
+            }
+            let x_pad: Vec<f32> = (0..k + 3).map(|i| (i as f32) * 0.05 - 1.0).collect();
+            let mut out_aligned = vec![0.0f32; n];
+            let mut out_unaligned_buf = vec![0.0f32; n + 3];
+            let w_aligned = w_pad[1..1 + w_len].to_vec();
+            let x_aligned = x_pad[1..1 + k].to_vec();
+            kernel(tok, &w_aligned, &x_aligned, &mut out_aligned, k);
+            kernel(
+                tok,
+                &w_pad[1..1 + w_len],
+                &x_pad[1..1 + k],
+                &mut out_unaligned_buf[1..1 + n],
+                k,
+            );
+            assert_eq!(
+                out_aligned,
+                out_unaligned_buf[1..1 + n],
+                "{name}: unaligned slice call must match aligned slice bit-for-bit"
+            );
+
+            // Verify malformed payload length panics safely BEFORE unsafe intrinsics.
+            let bad = std::panic::catch_unwind(|| {
+                let mut o = vec![0.0f32; n];
+                kernel(tok, &w_aligned[..w_len - 1], &x_aligned, &mut o, k);
+            });
+            assert!(bad.is_err(), "{name}: truncated payload must be rejected");
+        }
+
+        if let Some(ftok) = tok_f16c {
+            let mut o = vec![0.0f32; 5];
+            let x = vec![0.5f32; 64];
+            avx2::matvec_q4_0_f16c(ftok, &[0u8; 5 * 2 * 18], &x, &mut o, 64);
+            avx2::matvec_q4_1_f16c(ftok, &[0u8; 5 * 2 * 20], &x, &mut o, 64);
+            avx2::matvec_q5_0_f16c(ftok, &[0u8; 5 * 2 * 22], &x, &mut o, 64);
+            avx2::matvec_q5_1_f16c(ftok, &[0u8; 5 * 2 * 24], &x, &mut o, 64);
+            avx2::matvec_q8_0_f16c(ftok, &[0u8; 5 * 2 * 34], &x, &mut o, 64);
+        }
+
+        let kquant_specs: &[(&str, usize, Avx2QuantMatvecFn)] = &[
+            ("Q2_K", 84, avx2::matvec_q2_k),
+            ("Q3_K", 110, avx2::matvec_q3_k),
+            ("Q4_K", 144, avx2::matvec_q4_k),
+            ("Q5_K", 176, avx2::matvec_q5_k),
+            ("Q6_K", 210, avx2::matvec_q6_k),
+        ];
+        for &(name, blk_bytes, kernel) in kquant_specs {
+            let n = 5usize;
+            let k = 256usize;
+            let w_len = n * blk_bytes;
+            let w_pad = vec![0u8; w_len + 5];
+            let x_pad: Vec<f32> = (0..k + 3).map(|i| ((i as f32) * 0.01).sin()).collect();
+            let mut out_aligned = vec![0.0f32; n];
+            let mut out_unaligned_buf = vec![0.0f32; n + 3];
+            let w_aligned = w_pad[1..1 + w_len].to_vec();
+            let x_aligned = x_pad[1..1 + k].to_vec();
+            kernel(tok, &w_aligned, &x_aligned, &mut out_aligned, k);
+            kernel(
+                tok,
+                &w_pad[1..1 + w_len],
+                &x_pad[1..1 + k],
+                &mut out_unaligned_buf[1..1 + n],
+                k,
+            );
+            assert_eq!(
+                out_aligned,
+                out_unaligned_buf[1..1 + n],
+                "{name} misaligned"
+            );
+
+            let bad = std::panic::catch_unwind(|| {
+                let mut o = vec![0.0f32; n];
+                kernel(tok, &w_aligned[..w_len - 1], &x_aligned, &mut o, k);
+            });
+            assert!(bad.is_err(), "{name}: truncated payload must be rejected");
+        }
     }
 }

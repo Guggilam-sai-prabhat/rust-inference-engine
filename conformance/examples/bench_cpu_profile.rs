@@ -45,9 +45,9 @@ use engine_backend_cpu::{
 };
 use engine_format::{Limits, RifReader};
 use engine_models::{
-    compute_routing_plan, DecoderModel, HybridCachePolicy, MoeConfig, MoeExecutionStats,
-    ResidencyStats, RouterScoreFunction, RoutingConfig, TopKSelectionOrder, VocabStreamingMode,
-    WeightResidencyConfig, WeightResidencyPolicy,
+    compute_routing_plan, DecoderModel, HybridCachePolicy, LayerRoutingTrace, MoeConfig,
+    MoeExecutionStats, ResidencyStats, RouterScoreFunction, RoutingConfig, TopKSelectionOrder,
+    VocabStreamingMode, WeightResidencyConfig, WeightResidencyPolicy,
 };
 use engine_sampler::{Sampler, SamplingConfig, StopSequenceFilter};
 use engine_tensor::{decode_block_validated, BlockFieldType, DType};
@@ -133,6 +133,10 @@ struct KernelSelectionJson {
     dense_matmul: BTreeMap<String, String>,
     quant_matvec: BTreeMap<String, String>,
     quant_matmul: BTreeMap<String, String>,
+    quant_int_dot_matvec: BTreeMap<String, String>,
+    quant_int_dot_matmul: BTreeMap<String, String>,
+    int_dot_active: bool,
+    supported_int_dot_encodings: Vec<String>,
     rms_norm_kernels: BTreeMap<String, String>,
     swiglu_kernel: String,
     rope_kernel: String,
@@ -143,6 +147,7 @@ struct KernelSelectionJson {
     grouped_projections_enabled: bool,
     transformed_weight_bytes: u64,
     peak_temp_buffer_bytes: u64,
+    peak_temp_act_quant_bytes: u64,
     peak_worker_scratch_bytes: u64,
     peak_attention_scratch_bytes: u64,
     rope_table_bytes: u64,
@@ -152,6 +157,13 @@ struct KernelSelectionJson {
     buffer_pool_alloc_misses: u64,
     parallel_dispatches: u64,
     serial_executions: u64,
+    dense_exact_calls: u64,
+    quant_scalar_calls: u64,
+    quant_exact_simd_calls: u64,
+    quant_int_dot_calls: u64,
+    int_dot_fallback_to_exact_calls: u64,
+    activation_pack_calls: u64,
+    activation_pack_reuses: u64,
 }
 
 impl From<&CpuKernelReport> for KernelSelectionJson {
@@ -202,6 +214,22 @@ impl From<&CpuKernelReport> for KernelSelectionJson {
                 .iter()
                 .map(|(e, k)| (e.name().into(), (*k).into()))
                 .collect(),
+            quant_int_dot_matvec: r
+                .quant_int_dot_matvec
+                .iter()
+                .map(|(e, k)| (e.name().into(), (*k).into()))
+                .collect(),
+            quant_int_dot_matmul: r
+                .quant_int_dot_matmul
+                .iter()
+                .map(|(e, k)| (e.name().into(), (*k).into()))
+                .collect(),
+            int_dot_active: r.int_dot_active,
+            supported_int_dot_encodings: r
+                .supported_int_dot_encodings
+                .iter()
+                .map(|e| e.name().into())
+                .collect(),
             rms_norm_kernels: r
                 .rms_norm_kernels
                 .iter()
@@ -216,6 +244,7 @@ impl From<&CpuKernelReport> for KernelSelectionJson {
             grouped_projections_enabled: r.grouped_projections_enabled,
             transformed_weight_bytes: r.transformed_weight_bytes,
             peak_temp_buffer_bytes: r.peak_temp_buffer_bytes,
+            peak_temp_act_quant_bytes: r.peak_temp_act_quant_bytes,
             peak_worker_scratch_bytes: r.peak_worker_scratch_bytes,
             peak_attention_scratch_bytes: r.peak_attention_scratch_bytes,
             rope_table_bytes: r.rope_table_bytes,
@@ -225,6 +254,13 @@ impl From<&CpuKernelReport> for KernelSelectionJson {
             buffer_pool_alloc_misses: r.buffer_pool_alloc_misses,
             parallel_dispatches: r.parallel_dispatches,
             serial_executions: r.serial_executions,
+            dense_exact_calls: r.dense_exact_calls,
+            quant_scalar_calls: r.quant_scalar_calls,
+            quant_exact_simd_calls: r.quant_exact_simd_calls,
+            quant_int_dot_calls: r.quant_int_dot_calls,
+            int_dot_fallback_to_exact_calls: r.int_dot_fallback_to_exact_calls,
+            activation_pack_calls: r.activation_pack_calls,
+            activation_pack_reuses: r.activation_pack_reuses,
         }
     }
 }
@@ -581,6 +617,8 @@ struct E2eReport {
     ttft_s: f64,
     decode_s: f64,
     decode_ms_per_tok: f64,
+    decode_p50_ms: f64,
+    decode_p95_ms: f64,
     decode_tok_per_s: f64,
     decode_active_weight_bytes_per_token: u64,
     decode_effective_weight_gb_s: f64,
@@ -588,6 +626,7 @@ struct E2eReport {
     decode_expert_gb_s: f64,
     transformed_weight_bytes: u64,
     peak_temp_buffer_bytes: u64,
+    peak_temp_act_quant_bytes: u64,
     peak_worker_scratch_bytes: u64,
     peak_attention_scratch_bytes: u64,
     rope_table_bytes: u64,
@@ -599,6 +638,13 @@ struct E2eReport {
     prefill_threads: usize,
     parallel_dispatches: u64,
     serial_executions: u64,
+    worker_imbalance_ratio: f64,
+    activation_pack_calls: u64,
+    activation_pack_reuses: u64,
+    quant_int_dot_calls: u64,
+    quant_exact_simd_calls: u64,
+    quant_scalar_calls: u64,
+    int_dot_fallback_to_exact_calls: u64,
     prefill_dispatches_per_run: u64,
     decode_dispatches_per_run: u64,
     prefill_sync_overhead_ms: f64,
@@ -1876,6 +1922,7 @@ fn run_e2e(
     let mut detok_ms_samples = Vec::with_capacity(reps);
     let mut rep_prefill_tok_per_s = Vec::with_capacity(reps);
     let mut rep_decode_tok_per_s = Vec::with_capacity(reps);
+    let mut last_step_lat_ms: Vec<f64> = Vec::new();
 
     let mut generated_ids = Vec::with_capacity(gen_tokens);
     let mut generated_text = String::new();
@@ -1971,6 +2018,7 @@ fn run_e2e(
         let read_dec_before = rstats_before_dec.user_space_bytes_read;
         let exp_read_dec_before = rstats_before_dec.expert_storage_bytes_read;
         let mut rep_decode_s = 0.0f64;
+        let mut step_lat_ms: Vec<f64> = Vec::with_capacity(gen_tokens);
         decode_steps = 0;
         for _ in 1..gen_tokens {
             let t_dec = Instant::now();
@@ -1979,7 +2027,9 @@ fn run_e2e(
             } else {
                 model.decode_token(next_tok, &mut cache)?
             };
-            rep_decode_s += t_dec.elapsed().as_secs_f64();
+            let step_s = t_dec.elapsed().as_secs_f64();
+            rep_decode_s += step_s;
+            step_lat_ms.push(step_s * 1000.0);
             decode_steps += 1;
 
             let t_s = Instant::now();
@@ -2039,6 +2089,7 @@ fn run_e2e(
         } else {
             0.0
         });
+        last_step_lat_ms = step_lat_ms;
     }
     let total_inference_wall_s = t_all_inf.elapsed().as_secs_f64();
 
@@ -2096,6 +2147,17 @@ fn run_e2e(
         .as_ref()
         .and_then(|p| p.ops.iter().find(|o| o.op == "thread_pool_sync"))
         .map_or(0.0, |o| o.inclusive_ms);
+    let (decode_p50_ms, decode_p95_ms) = if last_step_lat_ms.is_empty() {
+        (0.0, 0.0)
+    } else {
+        last_step_lat_ms.sort_by(|a, b| a.total_cmp(b));
+        let p50 = last_step_lat_ms[last_step_lat_ms.len() / 2];
+        let p95_idx = ((last_step_lat_ms.len() as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(last_step_lat_ms.len() - 1);
+        (p50, last_step_lat_ms[p95_idx])
+    };
+    let tp_stats = model.backend().thread_pool_stats();
     let report = E2eReport {
         model_path: model_path.display().to_string(),
         cpu_mode: krep.execution_mode.as_str().into(),
@@ -2146,6 +2208,8 @@ fn run_e2e(
         } else {
             0.0
         },
+        decode_p50_ms,
+        decode_p95_ms,
         decode_tok_per_s,
         decode_active_weight_bytes_per_token,
         decode_effective_weight_gb_s,
@@ -2153,6 +2217,7 @@ fn run_e2e(
         decode_expert_gb_s,
         transformed_weight_bytes: krep.transformed_weight_bytes,
         peak_temp_buffer_bytes: krep.peak_temp_buffer_bytes,
+        peak_temp_act_quant_bytes: krep.peak_temp_act_quant_bytes,
         peak_worker_scratch_bytes: krep.peak_worker_scratch_bytes,
         peak_attention_scratch_bytes: krep.peak_attention_scratch_bytes,
         rope_table_bytes: krep.rope_table_bytes,
@@ -2164,6 +2229,13 @@ fn run_e2e(
         prefill_threads: krep.prefill_threads,
         parallel_dispatches: krep.parallel_dispatches,
         serial_executions: krep.serial_executions,
+        worker_imbalance_ratio: tp_stats.worker_imbalance_ratio(),
+        activation_pack_calls: krep.activation_pack_calls,
+        activation_pack_reuses: krep.activation_pack_reuses,
+        quant_int_dot_calls: krep.quant_int_dot_calls,
+        quant_exact_simd_calls: krep.quant_exact_simd_calls,
+        quant_scalar_calls: krep.quant_scalar_calls,
+        int_dot_fallback_to_exact_calls: krep.int_dot_fallback_to_exact_calls,
         prefill_dispatches_per_run,
         decode_dispatches_per_run,
         prefill_sync_overhead_ms,
@@ -5043,6 +5115,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut reps = 1usize;
     let mut requests_count = 6usize;
     let mut load_only = false;
+    let mut skip_scalar = false;
+    let mut eval_tokens = 64usize;
 
     let mut i = 1;
     while i < args.len() {
@@ -5186,6 +5260,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 reps = args[i].parse()?;
             }
             "--load-only" => load_only = true,
+            "--skip-scalar" => skip_scalar = true,
+            "--eval-tokens" => {
+                i += 1;
+                eval_tokens = args[i].parse()?;
+            }
             other => return Err(format!("unexpected option {other:?}").into()),
         }
         i += 1;
@@ -5360,6 +5439,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             iters,
             json,
         ),
+        "bench-5e-micro" => run_bench_5e_micro(threads, json),
+        "qualify-5e-accuracy" => {
+            let mut residency_cfg = match weight_residency {
+                WeightResidencyPolicy::Resident => WeightResidencyConfig::resident(),
+                WeightResidencyPolicy::Mapped => WeightResidencyConfig::mapped(),
+                WeightResidencyPolicy::Streaming => {
+                    WeightResidencyConfig::streaming(weight_memory_budget.unwrap_or(1 << 30))
+                }
+                WeightResidencyPolicy::Hybrid => {
+                    WeightResidencyConfig::hybrid(weight_memory_budget.unwrap_or(2 << 30))
+                        .with_hybrid_cache_policy(hybrid_cache_policy)
+                }
+            };
+            if let Some(budget) = weight_memory_budget {
+                residency_cfg = residency_cfg.with_budget(budget);
+            }
+            if let Some(depth) = weight_prefetch_depth {
+                residency_cfg = residency_cfg.with_prefetch_depth(depth);
+            }
+            run_qualify_5e_accuracy(
+                model_path.ok_or("missing --model")?,
+                snapshot_dir,
+                prompt_ids_override,
+                eval_tokens,
+                gen_tokens,
+                max_context,
+                threads,
+                residency_cfg,
+                skip_scalar,
+                json,
+            )
+        }
         "verify" => run_verify(
             model_path.ok_or("missing --model")?,
             snapshot_dir,
@@ -5376,4 +5487,719 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         other => Err(format!("unknown subcommand {other:?}").into()),
     }
+}
+
+// ============================================================================
+// Runtime 5E: Complete 10-Encoding Microbenchmark & Three-Way Accuracy Suite
+// ============================================================================
+
+#[derive(Serialize)]
+struct Bench5eMicroRow {
+    encoding: String,
+    shape_label: String,
+    cache_regime: String,
+    m: usize,
+    n: usize,
+    k: usize,
+    weight_bytes: usize,
+    blocks_total: usize,
+    threads: usize,
+    scalar_us: f64,
+    exact_simd_us: f64,
+    int_dot_us: f64,
+    scalar_ns_per_block: f64,
+    exact_simd_ns_per_block: f64,
+    int_dot_ns_per_block: f64,
+    exact_simd_gflops: f64,
+    int_dot_gflops: f64,
+    exact_simd_packed_gb_s: f64,
+    int_dot_packed_gb_s: f64,
+    speedup_exact_vs_scalar: f64,
+    speedup_int_vs_scalar: f64,
+    speedup_int_vs_exact: f64,
+    exact_scratch_bytes: u64,
+    int_dot_temp_act_bytes: u64,
+    exact_vs_scalar_max_abs: f64,
+    exact_vs_scalar_rel_l2: f64,
+    int_vs_intref_max_abs: f64,
+    int_vs_exact_max_abs: f64,
+    int_vs_exact_rel_l2: f64,
+}
+
+#[derive(Serialize)]
+struct Bench5eMicroReport {
+    arch: String,
+    active_tier: String,
+    threads: usize,
+    rows: Vec<Bench5eMicroRow>,
+}
+
+fn bench_linear_us(
+    backend: &CpuBackend,
+    x: &CpuTensor,
+    w: &engine_backend_cpu::CpuWeight,
+    iters: usize,
+) -> (f64, Vec<f32>) {
+    let warm = backend.linear(x, w, None).unwrap();
+    let out_sample = warm.as_slice().to_vec();
+    black_box(&warm);
+    let mut samples = Vec::with_capacity(iters);
+    for _ in 0..iters {
+        let t0 = Instant::now();
+        let y = backend.linear(x, w, None).unwrap();
+        black_box(y.as_slice()[0]);
+        samples.push(t0.elapsed().as_secs_f64() * 1e6);
+    }
+    (median(&mut samples), out_sample)
+}
+
+fn run_bench_5e_micro(threads: ThreadCount, json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let scalar_be = CpuBackend::scalar();
+    let exact_be = CpuBackend::try_with_config(
+        CpuBackendConfig::default()
+            .with_mode(CpuExecutionMode::Optimized)
+            .with_thread_count(threads),
+    )?;
+    let int_be = CpuBackend::try_with_config(
+        CpuBackendConfig::default()
+            .with_mode(CpuExecutionMode::FastIntDotSimd)
+            .with_thread_count(threads),
+    )?;
+
+    let krep = exact_be.kernel_report();
+    let shapes: &[(&str, &str, usize, usize, usize, usize, usize)] = &[
+        ("small_matvec", "L1/L2-cache-resident", 1, 256, 256, 15, 40),
+        ("attn_decode", "L2/L3-cache-resident", 1, 1024, 1024, 5, 25),
+        ("ffn_decode", "L3/DRAM-transition", 1, 4096, 1536, 3, 15),
+        ("vocab_decode", "DRAM-streaming", 1, 32768, 1024, 1, 7),
+        (
+            "attn_prefill_m32",
+            "compute-bound-cache",
+            32,
+            1024,
+            1024,
+            1,
+            7,
+        ),
+        (
+            "ffn_prefill_m32",
+            "compute-bound-DRAM",
+            32,
+            4096,
+            1536,
+            1,
+            5,
+        ),
+    ];
+
+    let mut rows = Vec::new();
+    for &enc in &BlockEncoding::ALL {
+        let blk_elems = enc.block_elements();
+        for &(label, regime, m, n, k, sc_iters, opt_iters) in shapes {
+            let num_blocks = n * (k / blk_elems);
+            let w_bytes = make_packed(enc, num_blocks);
+            let weight_bytes = w_bytes.len();
+            let x_vals: Vec<f32> = (0..(m * k))
+                .map(|i| (((i * 37 + 13) % 1024) as f32 / 512.0 - 1.0) * 0.75)
+                .collect();
+            let x = CpuTensor::from_vec(vec![m, k], x_vals.clone())?;
+
+            let w_s = scalar_be.upload_quantized_weight(enc, vec![n, k], w_bytes.clone())?;
+            let w_e = exact_be.upload_quantized_weight(enc, vec![n, k], w_bytes.clone())?;
+            let w_i = int_be.upload_quantized_weight(enc, vec![n, k], w_bytes.clone())?;
+
+            exact_be.reset_temp_buffer_peak();
+            int_be.reset_temp_buffer_peak();
+
+            let (scalar_us, y_s) = bench_linear_us(&scalar_be, &x, &w_s, sc_iters);
+            let (exact_us, y_e) = bench_linear_us(&exact_be, &x, &w_e, opt_iters);
+            let (int_us, y_i) = bench_linear_us(&int_be, &x, &w_i, opt_iters);
+
+            let mut exact_vs_scalar_max_abs = 0.0f64;
+            let mut ex_sq_diff = 0.0f64;
+            let mut sc_sq_ref = 0.0f64;
+            for (&a, &b) in y_s.iter().zip(y_e.iter()) {
+                let d = f64::from(b) - f64::from(a);
+                exact_vs_scalar_max_abs = exact_vs_scalar_max_abs.max(d.abs());
+                ex_sq_diff += d * d;
+                sc_sq_ref += f64::from(a) * f64::from(a);
+            }
+            let exact_vs_scalar_rel_l2 = if sc_sq_ref > 0.0 {
+                (ex_sq_diff / sc_sq_ref).sqrt()
+            } else {
+                0.0
+            };
+
+            let mut int_vs_intref_max_abs = 0.0f64;
+            if m == 1 {
+                let mut y_ref = vec![0.0f32; n];
+                engine_backend_cpu::int_dot_ops::matvec_int_ref(
+                    enc, &w_bytes, &x_vals, &mut y_ref,
+                )?;
+                int_vs_intref_max_abs = y_ref
+                    .iter()
+                    .zip(y_i.iter())
+                    .map(|(&a, &b)| (f64::from(a) - f64::from(b)).abs())
+                    .fold(0.0f64, f64::max);
+            }
+
+            let mut int_vs_exact_max_abs = 0.0f64;
+            let mut sq_diff = 0.0f64;
+            let mut sq_ref = 0.0f64;
+            for (&e, &i_v) in y_e.iter().zip(y_i.iter()) {
+                let d = f64::from(i_v) - f64::from(e);
+                int_vs_exact_max_abs = int_vs_exact_max_abs.max(d.abs());
+                sq_diff += d * d;
+                sq_ref += f64::from(e) * f64::from(e);
+            }
+            let int_vs_exact_rel_l2 = if sq_ref > 0.0 {
+                (sq_diff / sq_ref).sqrt()
+            } else {
+                0.0
+            };
+
+            let ops = 2.0 * (m as f64) * (n as f64) * (k as f64);
+            let blocks_f = num_blocks as f64;
+            let exact_gflops = ops / (exact_us * 1e3);
+            let int_gflops = ops / (int_us * 1e3);
+            let exact_gb_s = (weight_bytes as f64) / (exact_us * 1e3);
+            let int_gb_s = (weight_bytes as f64) / (int_us * 1e3);
+
+            rows.push(Bench5eMicroRow {
+                encoding: enc.name().into(),
+                shape_label: label.into(),
+                cache_regime: regime.into(),
+                m,
+                n,
+                k,
+                weight_bytes,
+                blocks_total: num_blocks,
+                threads: krep.worker_count,
+                scalar_us,
+                exact_simd_us: exact_us,
+                int_dot_us: int_us,
+                scalar_ns_per_block: (scalar_us * 1e3) / blocks_f,
+                exact_simd_ns_per_block: (exact_us * 1e3) / blocks_f,
+                int_dot_ns_per_block: (int_us * 1e3) / blocks_f,
+                exact_simd_gflops: exact_gflops,
+                int_dot_gflops: int_gflops,
+                exact_simd_packed_gb_s: exact_gb_s,
+                int_dot_packed_gb_s: int_gb_s,
+                speedup_exact_vs_scalar: scalar_us / exact_us.max(1e-9),
+                speedup_int_vs_scalar: scalar_us / int_us.max(1e-9),
+                speedup_int_vs_exact: exact_us / int_us.max(1e-9),
+                exact_scratch_bytes: exact_be.peak_worker_scratch_bytes(),
+                int_dot_temp_act_bytes: int_be.peak_temp_act_quant_bytes(),
+                exact_vs_scalar_max_abs,
+                exact_vs_scalar_rel_l2,
+                int_vs_intref_max_abs,
+                int_vs_exact_max_abs,
+                int_vs_exact_rel_l2,
+            });
+        }
+    }
+
+    let report = Bench5eMicroReport {
+        arch: krep.capabilities.arch.as_str().into(),
+        active_tier: krep.active_tier.as_str().into(),
+        threads: krep.worker_count,
+        rows,
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        for r in &report.rows {
+            println!(
+                "{:<5} {:<18} m={:<2} sc={:8.1}us ex={:7.1}us ({:5.2}x) int={:7.1}us ({:5.2}x vs ex) gb/s={:5.2}/{:5.2}",
+                r.encoding,
+                r.shape_label,
+                r.m,
+                r.scalar_us,
+                r.exact_simd_us,
+                r.speedup_exact_vs_scalar,
+                r.int_dot_us,
+                r.speedup_int_vs_exact,
+                r.exact_simd_packed_gb_s,
+                r.int_dot_packed_gb_s,
+            );
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct LogitPairMetrics {
+    positions_evaluated: usize,
+    max_abs_err: f64,
+    mean_abs_err: f64,
+    rmse: f64,
+    rel_l2_err: f64,
+    min_cosine_sim: f64,
+    mean_cosine_sim: f64,
+    top1_matches: usize,
+    top1_agreement_pct: f64,
+    top1_mismatches_near_tie: usize,
+    top5_set_overlap_mean: f64,
+    top5_exact_order_matches: usize,
+}
+
+#[derive(Serialize)]
+struct MoeRoutingAccuracyReport {
+    total_decisions: usize,
+    exact_set_matches: usize,
+    exact_order_matches: usize,
+    exact_set_agreement_pct: f64,
+    slot_overlap_pct: f64,
+    max_weight_diff: f64,
+    mean_weight_diff: f64,
+    mismatched_routes: usize,
+    mismatched_near_tie_lt_0_05: usize,
+    mismatched_near_tie_lt_0_20: usize,
+    mismatched_min_margin: Option<f64>,
+    mismatched_median_margin: Option<f64>,
+    mismatched_max_margin: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct Qualify5eAccuracyReport {
+    model_path: String,
+    architecture_profile: String,
+    is_moe: bool,
+    threads: usize,
+    eval_token_ids: Vec<u32>,
+    eval_positions: usize,
+    gen_tokens: usize,
+    scalar_vs_exact: Option<LogitPairMetrics>,
+    exact_vs_int_dot: LogitPairMetrics,
+    scalar_nll: Option<f64>,
+    scalar_ppl: Option<f64>,
+    exact_nll: f64,
+    exact_ppl: f64,
+    int_dot_nll: f64,
+    int_dot_ppl: f64,
+    int_dot_relative_ppl_delta_pct: f64,
+    ppl_gate_2pct_pass: bool,
+    greedy_exact_tokens: Vec<u32>,
+    greedy_int_dot_tokens: Vec<u32>,
+    greedy_scalar_tokens: Option<Vec<u32>>,
+    greedy_exact_vs_int_matched: usize,
+    greedy_first_divergent_step: Option<usize>,
+    moe_exact_vs_int_dot: Option<MoeRoutingAccuracyReport>,
+    int_dot_kernel_report: KernelSelectionJson,
+}
+
+fn log_softmax_target_nll(logits: &[f32], target: u32) -> f64 {
+    let mut max_v = f64::NEG_INFINITY;
+    for &v in logits {
+        let vf = f64::from(v);
+        if vf > max_v {
+            max_v = vf;
+        }
+    }
+    let mut sum_exp = 0.0f64;
+    for &v in logits {
+        sum_exp += (f64::from(v) - max_v).exp();
+    }
+    let log_z = max_v + sum_exp.ln();
+    log_z - f64::from(logits[target as usize])
+}
+
+fn top_k_indices(logits: &[f32], k: usize) -> Vec<(usize, f32)> {
+    let mut best: Vec<(usize, f32)> = Vec::with_capacity(k + 1);
+    for (idx, &v) in logits.iter().enumerate() {
+        if best.len() < k || v > best.last().unwrap().1 {
+            best.push((idx, v));
+            best.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            if best.len() > k {
+                best.pop();
+            }
+        }
+    }
+    best
+}
+
+fn compare_logit_sequences(ref_seq: &[Vec<f32>], act_seq: &[Vec<f32>]) -> LogitPairMetrics {
+    assert_eq!(ref_seq.len(), act_seq.len());
+    let n_pos = ref_seq.len();
+    let mut max_abs = 0.0f64;
+    let mut sum_abs = 0.0f64;
+    let mut sum_sq = 0.0f64;
+    let mut sum_ref_sq = 0.0f64;
+    let mut total_elems = 0usize;
+    let mut min_cos = 1.0f64;
+    let mut sum_cos = 0.0f64;
+    let mut top1_matches = 0usize;
+    let mut top1_near_tie = 0usize;
+    let mut top5_overlap_sum = 0.0f64;
+    let mut top5_exact_order = 0usize;
+
+    for (r, a) in ref_seq.iter().zip(act_seq.iter()) {
+        let mut dot = 0.0f64;
+        let mut nr = 0.0f64;
+        let mut na = 0.0f64;
+        for (&rv, &av) in r.iter().zip(a.iter()) {
+            let rf = f64::from(rv);
+            let af = f64::from(av);
+            let d = (af - rf).abs();
+            max_abs = max_abs.max(d);
+            sum_abs += d;
+            sum_sq += d * d;
+            sum_ref_sq += rf * rf;
+            dot += rf * af;
+            nr += rf * rf;
+            na += af * af;
+            total_elems += 1;
+        }
+        let cos = if nr > 0.0 && na > 0.0 {
+            dot / (nr.sqrt() * na.sqrt())
+        } else {
+            1.0
+        };
+        min_cos = min_cos.min(cos);
+        sum_cos += cos;
+
+        let rt5 = top_k_indices(r, 5);
+        let at5 = top_k_indices(a, 5);
+        if rt5[0].0 == at5[0].0 {
+            top1_matches += 1;
+        } else if rt5.len() >= 2 && f64::from(rt5[0].1 - rt5[1].1) < 0.05 {
+            top1_near_tie += 1;
+        }
+        let overlap = at5
+            .iter()
+            .filter(|(id, _)| rt5.iter().any(|(rid, _)| rid == id))
+            .count();
+        top5_overlap_sum += overlap as f64 / rt5.len().max(1) as f64;
+        if rt5.iter().map(|p| p.0).eq(at5.iter().map(|p| p.0)) {
+            top5_exact_order += 1;
+        }
+    }
+
+    LogitPairMetrics {
+        positions_evaluated: n_pos,
+        max_abs_err: max_abs,
+        mean_abs_err: sum_abs / total_elems.max(1) as f64,
+        rmse: (sum_sq / total_elems.max(1) as f64).sqrt(),
+        rel_l2_err: if sum_ref_sq > 0.0 {
+            (sum_sq / sum_ref_sq).sqrt()
+        } else {
+            0.0
+        },
+        min_cosine_sim: min_cos,
+        mean_cosine_sim: sum_cos / n_pos.max(1) as f64,
+        top1_matches,
+        top1_agreement_pct: (top1_matches as f64 * 100.0) / n_pos.max(1) as f64,
+        top1_mismatches_near_tie: top1_near_tie,
+        top5_set_overlap_mean: top5_overlap_sum / n_pos.max(1) as f64,
+        top5_exact_order_matches: top5_exact_order,
+    }
+}
+
+fn compare_moe_traces(
+    ref_traces: &[LayerRoutingTrace],
+    act_traces: &[LayerRoutingTrace],
+) -> Option<MoeRoutingAccuracyReport> {
+    if ref_traces.is_empty() || ref_traces.len() != act_traces.len() {
+        return None;
+    }
+    let mut total_decisions = 0usize;
+    let mut exact_set = 0usize;
+    let mut exact_order = 0usize;
+    let mut slot_matches = 0usize;
+    let mut slot_total = 0usize;
+    let mut max_w_diff = 0.0f64;
+    let mut sum_w_diff = 0.0f64;
+    let mut w_count = 0usize;
+    let mut mismatch_margins: Vec<f64> = Vec::new();
+
+    for (rt, at) in ref_traces.iter().zip(act_traces.iter()) {
+        let k = rt.experts_per_token;
+        let ne = rt.expert_count;
+        for tok in 0..rt.num_tokens {
+            let re = &rt.selected_experts[tok];
+            let ae = &at.selected_experts[tok];
+            let rw = &rt.selected_weights[tok];
+            let aw = &at.selected_weights[tok];
+            total_decisions += 1;
+            slot_total += k;
+            if re == ae {
+                exact_order += 1;
+            }
+            let mut re_s = re.to_vec();
+            let mut ae_s = ae.to_vec();
+            re_s.sort_unstable();
+            ae_s.sort_unstable();
+            if re_s == ae_s {
+                exact_set += 1;
+            } else {
+                let mut scores: Vec<f32> = rt.router_logits[tok * ne..(tok + 1) * ne].to_vec();
+                scores.sort_by(|a, b| b.total_cmp(a));
+                if k < scores.len() {
+                    mismatch_margins.push(f64::from(scores[k - 1] - scores[k]));
+                }
+            }
+            for &e in ae {
+                if re.contains(&e) {
+                    slot_matches += 1;
+                }
+            }
+            for (&a_id, &a_wt) in ae.iter().zip(aw.iter()) {
+                if let Some(pos) = re.iter().position(|&r_id| r_id == a_id) {
+                    let diff = (f64::from(a_wt) - f64::from(rw[pos])).abs();
+                    max_w_diff = max_w_diff.max(diff);
+                    sum_w_diff += diff;
+                    w_count += 1;
+                }
+            }
+        }
+    }
+    mismatch_margins.sort_by(|a, b| a.total_cmp(b));
+    let near_05 = mismatch_margins.iter().filter(|&&m| m < 0.05).count();
+    let near_20 = mismatch_margins.iter().filter(|&&m| m < 0.20).count();
+    let min_m = mismatch_margins.first().copied();
+    let med_m =
+        (!mismatch_margins.is_empty()).then(|| mismatch_margins[mismatch_margins.len() / 2]);
+    let max_m = mismatch_margins.last().copied();
+    Some(MoeRoutingAccuracyReport {
+        total_decisions,
+        exact_set_matches: exact_set,
+        exact_order_matches: exact_order,
+        exact_set_agreement_pct: (exact_set as f64 * 100.0) / total_decisions.max(1) as f64,
+        slot_overlap_pct: (slot_matches as f64 * 100.0) / slot_total.max(1) as f64,
+        max_weight_diff: max_w_diff,
+        mean_weight_diff: sum_w_diff / w_count.max(1) as f64,
+        mismatched_routes: total_decisions - exact_set,
+        mismatched_near_tie_lt_0_05: near_05,
+        mismatched_near_tie_lt_0_20: near_20,
+        mismatched_min_margin: min_m,
+        mismatched_median_margin: med_m,
+        mismatched_max_margin: max_m,
+    })
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn eval_model_accuracy_mode(
+    model_path: &PathBuf,
+    snapshot_dir: &Option<PathBuf>,
+    eval_ids: &[u32],
+    gen_tokens: usize,
+    max_context: Option<usize>,
+    mode: CpuExecutionMode,
+    threads: ThreadCount,
+    residency_cfg: &WeightResidencyConfig,
+) -> Result<
+    (
+        Vec<Vec<f32>>,
+        f64,
+        Vec<u32>,
+        Vec<LayerRoutingTrace>,
+        CpuKernelReport,
+        String,
+        bool,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let reader =
+        RifReader::open_with_limits(model_path, Limits::default(), snapshot_dir.as_deref())?;
+    let mut cfg = CpuBackendConfig::default()
+        .with_mode(mode)
+        .with_thread_count(threads);
+    if let Some(mc) = max_context {
+        cfg.max_context_len = cfg.max_context_len.max(mc);
+    }
+    let backend = CpuBackend::try_with_config(cfg)?;
+    let model = DecoderModel::load_from_reader_with_residency(reader, residency_cfg, backend)?;
+    let arch = format!("{:?}", model.profile());
+    let is_moe = model.config().is_moe();
+    let max_ctx = max_context
+        .unwrap_or_else(|| model.config().max_position_embeddings.min(4096))
+        .max(eval_ids.len() + gen_tokens + 8);
+    let mut cache = model.create_kv_cache(
+        Some(max_ctx),
+        KvCacheConfig::default().with_initial_capacity(eval_ids.len() + 4),
+    )?;
+
+    let mut traces: Vec<LayerRoutingTrace> = Vec::new();
+    let mut step_logits: Vec<Vec<f32>> = Vec::with_capacity(eval_ids.len() - 1);
+    let mut nll_sum = 0.0f64;
+
+    let mut first_logits = model.prefill_observed_routing(&eval_ids[..1], &mut cache, |tr| {
+        traces.push(tr);
+    })?;
+    nll_sum += log_softmax_target_nll(&first_logits, eval_ids[1]);
+    step_logits.push(first_logits);
+
+    for pos in 1..(eval_ids.len() - 1) {
+        first_logits = model.decode_token_observed_routing(eval_ids[pos], &mut cache, |tr| {
+            traces.push(tr);
+        })?;
+        nll_sum += log_softmax_target_nll(&first_logits, eval_ids[pos + 1]);
+        step_logits.push(first_logits);
+    }
+    let mean_nll = nll_sum / (eval_ids.len() - 1) as f64;
+
+    let prompt_len = eval_ids.len().min(16);
+    let mut gen_cache = model.create_kv_cache(
+        Some(max_ctx),
+        KvCacheConfig::default().with_initial_capacity(prompt_len + gen_tokens + 4),
+    )?;
+    let mut greedy_tokens = Vec::with_capacity(gen_tokens);
+    let mut logits = model.prefill(&eval_ids[..prompt_len], &mut gen_cache)?;
+    let mut next_tok = top_k_indices(&logits, 1)[0].0 as u32;
+    greedy_tokens.push(next_tok);
+    for _ in 1..gen_tokens {
+        logits = model.decode_token(next_tok, &mut gen_cache)?;
+        next_tok = top_k_indices(&logits, 1)[0].0 as u32;
+        greedy_tokens.push(next_tok);
+    }
+
+    let krep = model.backend().kernel_report();
+    Ok((
+        step_logits,
+        mean_nll,
+        greedy_tokens,
+        traces,
+        krep,
+        arch,
+        is_moe,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_qualify_5e_accuracy(
+    model_path: PathBuf,
+    snapshot_dir: Option<PathBuf>,
+    prompt_ids_override: Option<Vec<u32>>,
+    eval_tokens: usize,
+    gen_tokens: usize,
+    max_context: Option<usize>,
+    threads: ThreadCount,
+    residency_cfg: WeightResidencyConfig,
+    skip_scalar: bool,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const EVAL_CORPUS: &str = "Neural networks learn distributed representations by optimizing differentiable loss functions over large datasets. In modern transformer language models, each layer applies RMS normalization, multi-head grouped-query attention with rotary positional embeddings, and gated feed-forward networks. Quantized matrix multiplication compresses weights to low-bit integer formats while preserving predictive accuracy across reasoning, code generation, and factual recall tasks. Sparse mixture-of-experts architectures route each token to a small subset of specialized experts so model capacity scales without proportionally increasing per-token floating-point operations.";
+
+    let eval_ids = if let Some(ids) = prompt_ids_override {
+        ids
+    } else {
+        let mut reader =
+            RifReader::open_with_limits(&model_path, Limits::default(), snapshot_dir.as_deref())?;
+        let tokenizer = Tokenizer::from_rif(&mut reader)?;
+        let mut ids = tokenizer.encode(EVAL_CORPUS, true)?;
+        while ids.len() < eval_tokens {
+            let more = tokenizer.encode(EVAL_CORPUS, false)?;
+            ids.extend_from_slice(&more);
+        }
+        ids.truncate(eval_tokens.max(4));
+        ids
+    };
+
+    let (exact_logits, exact_nll, greedy_exact, exact_traces, _, arch, is_moe) =
+        eval_model_accuracy_mode(
+            &model_path,
+            &snapshot_dir,
+            &eval_ids,
+            gen_tokens,
+            max_context,
+            CpuExecutionMode::Optimized,
+            threads,
+            &residency_cfg,
+        )?;
+
+    let (int_logits, int_nll, greedy_int, int_traces, int_krep, _, _) = eval_model_accuracy_mode(
+        &model_path,
+        &snapshot_dir,
+        &eval_ids,
+        gen_tokens,
+        max_context,
+        CpuExecutionMode::FastIntDotSimd,
+        threads,
+        &residency_cfg,
+    )?;
+
+    let (scalar_vs_exact, scalar_nll, scalar_ppl, greedy_scalar) = if !skip_scalar {
+        let (sc_logits, sc_nll, sc_greedy, _, _, _, _) = eval_model_accuracy_mode(
+            &model_path,
+            &snapshot_dir,
+            &eval_ids,
+            gen_tokens,
+            max_context,
+            CpuExecutionMode::ScalarReference,
+            ThreadCount::Fixed(1),
+            &residency_cfg,
+        )?;
+        (
+            Some(compare_logit_sequences(&sc_logits, &exact_logits)),
+            Some(sc_nll),
+            Some(sc_nll.exp()),
+            Some(sc_greedy),
+        )
+    } else {
+        (None, None, None, None)
+    };
+
+    let exact_vs_int_dot = compare_logit_sequences(&exact_logits, &int_logits);
+    let exact_ppl = exact_nll.exp();
+    let int_dot_ppl = int_nll.exp();
+    let rel_ppl_delta_pct = ((int_dot_ppl - exact_ppl) / exact_ppl.max(1e-12)) * 100.0;
+    let greedy_matched = greedy_exact
+        .iter()
+        .zip(greedy_int.iter())
+        .filter(|(a, b)| a == b)
+        .count();
+    let first_div = greedy_exact
+        .iter()
+        .zip(greedy_int.iter())
+        .position(|(a, b)| a != b);
+    let moe_report = if is_moe {
+        compare_moe_traces(&exact_traces, &int_traces)
+    } else {
+        None
+    };
+
+    let report = Qualify5eAccuracyReport {
+        model_path: model_path.display().to_string(),
+        architecture_profile: arch,
+        is_moe,
+        threads: int_krep.worker_count,
+        eval_token_ids: eval_ids.clone(),
+        eval_positions: eval_ids.len() - 1,
+        gen_tokens,
+        scalar_vs_exact,
+        exact_vs_int_dot,
+        scalar_nll,
+        scalar_ppl,
+        exact_nll,
+        exact_ppl,
+        int_dot_nll: int_nll,
+        int_dot_ppl,
+        int_dot_relative_ppl_delta_pct: rel_ppl_delta_pct,
+        ppl_gate_2pct_pass: rel_ppl_delta_pct <= 2.0,
+        greedy_exact_tokens: greedy_exact,
+        greedy_int_dot_tokens: greedy_int,
+        greedy_scalar_tokens: greedy_scalar,
+        greedy_exact_vs_int_matched: greedy_matched,
+        greedy_first_divergent_step: first_div,
+        moe_exact_vs_int_dot: moe_report,
+        int_dot_kernel_report: KernelSelectionJson::from(&int_krep),
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "model={} exact_ppl={:.4} int_dot_ppl={:.4} delta={:+.3}% gate_2pct={} top1={:.1}% cos_min={:.6} greedy={}/{}",
+            report.model_path,
+            report.exact_ppl,
+            report.int_dot_ppl,
+            report.int_dot_relative_ppl_delta_pct,
+            report.ppl_gate_2pct_pass,
+            report.exact_vs_int_dot.top1_agreement_pct,
+            report.exact_vs_int_dot.min_cosine_sim,
+            report.greedy_exact_vs_int_matched,
+            report.gen_tokens,
+        );
+    }
+    Ok(())
 }

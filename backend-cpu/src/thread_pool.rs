@@ -240,6 +240,8 @@ enum WorkerOutcome {
 struct WorkerState {
     job: Option<Arc<WorkerJobFn>>,
     active_workers: usize,
+    measure_active: bool,
+    last_active_ns: u64,
     outcome: WorkerOutcome,
     scratch: WorkerScratch,
 }
@@ -249,6 +251,8 @@ impl Default for WorkerState {
         Self {
             job: None,
             active_workers: 1,
+            measure_active: false,
+            last_active_ns: 0,
             outcome: WorkerOutcome::Ok,
             scratch: WorkerScratch::new(),
         }
@@ -300,6 +304,25 @@ pub struct ThreadPoolStats {
     pub peak_attention_scratch_bytes: u64,
     /// Cumulative scheduling/barrier synchronization overhead (recorded when timing enabled).
     pub recorded_sync_ns: u64,
+    /// Number of profiled parallel dispatches where per-worker active time was recorded.
+    pub imbalance_samples: u64,
+    /// Sum across profiled dispatches of the slowest worker's active execution time (ns).
+    pub worker_max_active_ns_sum: u64,
+    /// Sum across profiled dispatches of the fastest worker's active execution time (ns).
+    pub worker_min_active_ns_sum: u64,
+    /// Sum across profiled dispatches of `(max_worker_ns - min_worker_ns)` (ns).
+    pub worker_imbalance_ns_sum: u64,
+}
+
+impl ThreadPoolStats {
+    /// Aggregate load-imbalance ratio `(max - min) / max` across profiled dispatches (`0.0` = perfectly balanced).
+    pub fn worker_imbalance_ratio(&self) -> f64 {
+        if self.worker_max_active_ns_sum == 0 {
+            0.0
+        } else {
+            (self.worker_imbalance_ns_sum as f64) / (self.worker_max_active_ns_sum as f64)
+        }
+    }
 }
 
 struct PoolShared {
@@ -319,6 +342,10 @@ struct PoolShared {
     parallel_dispatches: AtomicU64,
     serial_executions: AtomicU64,
     recorded_sync_ns: AtomicU64,
+    imbalance_samples: AtomicU64,
+    worker_max_active_ns_sum: AtomicU64,
+    worker_min_active_ns_sum: AtomicU64,
+    worker_imbalance_ns_sum: AtomicU64,
 }
 
 /// Persistent reusable CPU worker thread pool with caller-as-worker-0 execution.
@@ -383,6 +410,10 @@ impl CpuThreadPool {
             parallel_dispatches: AtomicU64::new(0),
             serial_executions: AtomicU64::new(0),
             recorded_sync_ns: AtomicU64::new(0),
+            imbalance_samples: AtomicU64::new(0),
+            worker_max_active_ns_sum: AtomicU64::new(0),
+            worker_min_active_ns_sum: AtomicU64::new(0),
+            worker_imbalance_ns_sum: AtomicU64::new(0),
         });
 
         let mut handles = Vec::with_capacity(bg_count);
@@ -445,7 +476,17 @@ impl CpuThreadPool {
             peak_worker_scratch_bytes: peak_bytes,
             peak_attention_scratch_bytes: attn_peak_bytes,
             recorded_sync_ns: self.shared.recorded_sync_ns.load(Ordering::Relaxed),
+            imbalance_samples: self.shared.imbalance_samples.load(Ordering::Relaxed),
+            worker_max_active_ns_sum: self.shared.worker_max_active_ns_sum.load(Ordering::Relaxed),
+            worker_min_active_ns_sum: self.shared.worker_min_active_ns_sum.load(Ordering::Relaxed),
+            worker_imbalance_ns_sum: self.shared.worker_imbalance_ns_sum.load(Ordering::Relaxed),
         }
+    }
+
+    /// Returns `true` when this pool exceeds detected physical CPU cores (SMT).
+    #[inline]
+    pub fn is_smt_oversubscribed(&self) -> bool {
+        self.shared.is_smt_oversubscribed
     }
 
     /// Peak aggregate attention score scratch bytes across all workers.
@@ -504,6 +545,16 @@ impl CpuThreadPool {
             }
         }
         self.shared.recorded_sync_ns.store(0, Ordering::Relaxed);
+        self.shared.imbalance_samples.store(0, Ordering::Relaxed);
+        self.shared
+            .worker_max_active_ns_sum
+            .store(0, Ordering::Relaxed);
+        self.shared
+            .worker_min_active_ns_sum
+            .store(0, Ordering::Relaxed);
+        self.shared
+            .worker_imbalance_ns_sum
+            .store(0, Ordering::Relaxed);
     }
 
     /// Execute work across up to `requested_workers` threads (`1..=worker_count`).
@@ -569,6 +620,8 @@ impl CpuThreadPool {
                 })?;
                 st.job = Some(Arc::clone(&job_arc));
                 st.active_workers = target_workers;
+                st.measure_active = measure_sync;
+                st.last_active_ns = 0;
                 st.outcome = WorkerOutcome::Ok;
             }
             // Dekker step 1 (SeqCst): publish new generation before observing `is_parked`.
@@ -589,6 +642,7 @@ impl CpuThreadPool {
             .fetch_add(1, Ordering::Relaxed);
 
         // Execute worker 0 inline on the calling thread while background workers run.
+        let t_w0 = measure_sync.then(Instant::now);
         let w0_outcome = {
             let _in_worker = InWorkerGuard::enter();
             match self.shared.worker0_scratch.lock() {
@@ -617,6 +671,9 @@ impl CpuThreadPool {
                 }),
             }
         };
+        let w0_active_ns = t_w0.map_or(0, |t| t.elapsed().as_nanos() as u64);
+        let mut min_worker_ns = w0_active_ns;
+        let mut max_worker_ns = w0_active_ns;
 
         // Always wait for ALL dispatched background workers to finish before
         // returning (even if worker 0 failed or panicked) so no worker continues
@@ -653,6 +710,10 @@ impl CpuThreadPool {
             match slot.state.lock() {
                 Ok(mut st) => {
                     st.job = None;
+                    if measure_sync {
+                        min_worker_ns = min_worker_ns.min(st.last_active_ns);
+                        max_worker_ns = max_worker_ns.max(st.last_active_ns);
+                    }
                     let outcome = std::mem::replace(&mut st.outcome, WorkerOutcome::Ok);
                     if first_error.is_none() {
                         match outcome {
@@ -689,6 +750,19 @@ impl CpuThreadPool {
             self.shared
                 .recorded_sync_ns
                 .fetch_add(sync_ns, Ordering::Relaxed);
+            self.shared
+                .imbalance_samples
+                .fetch_add(1, Ordering::Relaxed);
+            self.shared
+                .worker_max_active_ns_sum
+                .fetch_add(max_worker_ns, Ordering::Relaxed);
+            self.shared
+                .worker_min_active_ns_sum
+                .fetch_add(min_worker_ns, Ordering::Relaxed);
+            self.shared.worker_imbalance_ns_sum.fetch_add(
+                max_worker_ns.saturating_sub(min_worker_ns),
+                Ordering::Relaxed,
+            );
         }
 
         if let Some(err) = first_error {
@@ -850,12 +924,15 @@ fn worker_loop(shared: Arc<PoolShared>, slot_idx: usize, worker_id: usize) {
         // Phase 3: Single uncontended lock: take job, execute with panic isolation, record outcome.
         if let Ok(mut st) = slot.state.lock() {
             let active_workers = st.active_workers;
+            let measure_active = st.measure_active;
             let job_opt = st.job.take();
             if let Some(job) = job_opt {
                 let _in_worker = InWorkerGuard::enter();
+                let t_run = measure_active.then(Instant::now);
                 let res = catch_unwind(AssertUnwindSafe(|| {
                     job(worker_id, active_workers, &mut st.scratch)
                 }));
+                st.last_active_ns = t_run.map_or(0, |t| t.elapsed().as_nanos() as u64);
                 let peak = st.scratch.update_peak();
                 let attn_peak = st.scratch.peak_attn_scratch_bytes();
                 slot.scratch_peak_bytes.fetch_max(peak, Ordering::Relaxed);

@@ -230,6 +230,25 @@ impl<'a, W> LinearProjection<'a, W> {
     }
 }
 
+/// Descriptor for one independent `(input, weight, bias)` linear projection
+/// inside [`Backend::linear_batch`].
+#[derive(Debug, Clone, Copy)]
+pub struct BatchLinearOp<'a, T, W> {
+    pub input: &'a T,
+    pub weight: &'a W,
+    pub bias: Option<&'a W>,
+}
+
+impl<'a, T, W> BatchLinearOp<'a, T, W> {
+    pub const fn new(input: &'a T, weight: &'a W, bias: Option<&'a W>) -> Self {
+        Self {
+            input,
+            weight,
+            bias,
+        }
+    }
+}
+
 /// Common compute backend interface for dense and block-quantized transformer
 /// forward execution.
 pub trait Backend {
@@ -401,6 +420,20 @@ pub trait Backend {
         bias: Option<&Self::Weight>,
     ) -> Result<Self::Tensor>;
 
+    /// Execute a linear projection strictly on the backend's exact floating-point
+    /// path (disabling approximate temporary activation quantization if active).
+    ///
+    /// Used for numerically sensitive gating layers such as MoE routers. Backends
+    /// without approximate integer execution paths simply delegate to [`Self::linear`].
+    fn linear_exact(
+        &self,
+        input: &Self::Tensor,
+        weight: &Self::Weight,
+        bias: Option<&Self::Weight>,
+    ) -> Result<Self::Tensor> {
+        self.linear(input, weight, bias)
+    }
+
     /// Execute multiple independent linear projections sharing the same rank-2
     /// input activation `[m, k]` in one coordinated call, returning one `[m, n_i]`
     /// output tensor per entry in `projections`.
@@ -421,6 +454,24 @@ pub trait Backend {
         let mut outputs = Vec::with_capacity(projections.len());
         for proj in projections {
             outputs.push(self.linear(input, proj.weight, proj.bias)?);
+        }
+        Ok(outputs)
+    }
+
+    /// Execute multiple independent `(input_i, weight_i, bias_i)` linear projections
+    /// in one coordinated call, returning outputs in the exact order of `ops`.
+    ///
+    /// Each operation may have distinct row count `m_i`, widths `(n_i, k_i)`,
+    /// optional bias, and mixed dense or quantized encodings. Used for independent
+    /// sparse MoE expert projections (`down` in decode, concurrent selected experts
+    /// in prefill). Default implementation runs [`Self::linear`] sequentially.
+    fn linear_batch(
+        &self,
+        ops: &[BatchLinearOp<'_, Self::Tensor, Self::Weight>],
+    ) -> Result<Vec<Self::Tensor>> {
+        let mut outputs = Vec::with_capacity(ops.len());
+        for op in ops {
+            outputs.push(self.linear(op.input, op.weight, op.bias)?);
         }
         Ok(outputs)
     }

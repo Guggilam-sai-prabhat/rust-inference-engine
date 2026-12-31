@@ -1,0 +1,606 @@
+{
+  "comparison": "Comparison A: ScalarReference vs ExactFp32Simd (10/10 RIF 1.1 encodings)",
+  "rows": [
+    {
+      "encoding": "Q4_0",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_0",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_0",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_0",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_0",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_0",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_1",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_1",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_1",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_1",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_1",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_1",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_0",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_0",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_0",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_0",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_0",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_0",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_1",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_1",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_1",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_1",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_1",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_1",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q8_0",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q8_0",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q8_0",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q8_0",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q8_0",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q8_0",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q2_K",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q2_K",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q2_K",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q2_K",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q2_K",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q2_K",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q3_K",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q3_K",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q3_K",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q3_K",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q3_K",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q3_K",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_K",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.0,
+      "exact_vs_scalar_rel_l2": 0.0,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_K",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 3.0517578125e-05,
+      "exact_vs_scalar_rel_l2": 1.1963587164189741e-08,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_K",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0008544921875,
+      "exact_vs_scalar_rel_l2": 2.910780224989436e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_K",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.00048828125,
+      "exact_vs_scalar_rel_l2": 1.2142148567469647e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_K",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 3.0517578125e-05,
+      "exact_vs_scalar_rel_l2": 1.1963587164189071e-08,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q4_K",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0008544921875,
+      "exact_vs_scalar_rel_l2": 2.508235777938578e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_K",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.00018310546875,
+      "exact_vs_scalar_rel_l2": 1.3360118394613224e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_K",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.001007080078125,
+      "exact_vs_scalar_rel_l2": 7.170784254606851e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_K",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.00146484375,
+      "exact_vs_scalar_rel_l2": 8.971383469571004e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_K",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0013427734375,
+      "exact_vs_scalar_rel_l2": 6.496777408996586e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_K",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.0009765625,
+      "exact_vs_scalar_rel_l2": 7.144245003838958e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q5_K",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.00146484375,
+      "exact_vs_scalar_rel_l2": 8.765466669023469e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q6_K",
+      "shape_label": "small_matvec",
+      "m": 1,
+      "n": 256,
+      "k": 256,
+      "exact_vs_scalar_max_abs": 0.000244140625,
+      "exact_vs_scalar_rel_l2": 1.6671551213826524e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q6_K",
+      "shape_label": "attn_decode",
+      "m": 1,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.00146484375,
+      "exact_vs_scalar_rel_l2": 4.5135456504051964e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q6_K",
+      "shape_label": "ffn_decode",
+      "m": 1,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0029296875,
+      "exact_vs_scalar_rel_l2": 5.673316074338442e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q6_K",
+      "shape_label": "vocab_decode",
+      "m": 1,
+      "n": 32768,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.00244140625,
+      "exact_vs_scalar_rel_l2": 4.572153807847903e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q6_K",
+      "shape_label": "attn_prefill_m32",
+      "m": 32,
+      "n": 1024,
+      "k": 1024,
+      "exact_vs_scalar_max_abs": 0.00146484375,
+      "exact_vs_scalar_rel_l2": 4.499886387866061e-07,
+      "status": "PASS"
+    },
+    {
+      "encoding": "Q6_K",
+      "shape_label": "ffn_prefill_m32",
+      "m": 32,
+      "n": 4096,
+      "k": 1536,
+      "exact_vs_scalar_max_abs": 0.0029296875,
+      "exact_vs_scalar_rel_l2": 5.696388817007515e-07,
+      "status": "PASS"
+    }
+  ],
+  "all_pass": true
+}

@@ -15,7 +15,10 @@ mod quant;
 pub mod thread_pool;
 
 pub use buffer_pool::BufferPoolStats;
-pub use dispatch::{CpuExecutionMode, CpuKernelReport, ParallelWorkload};
+pub use dispatch::{
+    choose_grouped_strategy, estimate_row_compute_cost, CpuExecutionMode, CpuKernelReport,
+    GroupedScheduleStrategy, ParallelWorkload,
+};
 pub use features::{Aarch64Features, CpuArch, CpuCapabilities, SimdTier, X86Features};
 pub use kvcache::{
     CpuAttentionAlgorithm, CpuKvCache, CpuKvCacheLayout, CpuKvCacheMemoryDetails,
@@ -26,11 +29,255 @@ pub use profiler::{
 };
 pub use thread_pool::{CpuThreadPool, ThreadCount, ThreadPoolStats, MAX_CPU_THREADS};
 
+pub use engine_cpu_kernels::{
+    ActivationQuantError, ActivationQuantFormat, IntDotBlockResult, PackedQ8KActivations,
+    PackedQ8_0Activations, Q8_0ActBlock, Q8_KActBlock, MAX_TEMP_ACT_QUANT_BYTES,
+};
+
+/// Safe qualification and diagnostic helpers for temporary activation packing,
+/// independent `i64` scalar integer-dot reference evaluation, and AVX2
+/// block-level integer accumulator verification (`#![forbid(unsafe_code)]`).
+pub mod int_dot_ops {
+    use super::*;
+    use engine_cpu_kernels::act_quant;
+
+    /// Pack `[rows, k]` FP32 activations into [`PackedQ8_0Activations`] using
+    /// AVX2 if supported on this host, else the bit-exact scalar reference.
+    pub fn pack_q8_0_auto(
+        x: &[f32],
+        rows: usize,
+        k: usize,
+        max_bytes: usize,
+    ) -> std::result::Result<PackedQ8_0Activations, ActivationQuantError> {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(tok) = engine_cpu_kernels::Avx2FmaToken::detect() {
+            return engine_cpu_kernels::avx2::pack_q8_0_activations(tok, x, rows, k, max_bytes);
+        }
+        PackedQ8_0Activations::pack_scalar(x, rows, k, max_bytes)
+    }
+
+    /// Pack `[rows, k]` FP32 activations into [`PackedQ8KActivations`] using
+    /// AVX2 if supported on this host, else the bit-exact scalar reference.
+    pub fn pack_q8_k_auto(
+        x: &[f32],
+        rows: usize,
+        k: usize,
+        max_bytes: usize,
+    ) -> std::result::Result<PackedQ8KActivations, ActivationQuantError> {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(tok) = engine_cpu_kernels::Avx2FmaToken::detect() {
+            return engine_cpu_kernels::avx2::pack_q8_k_activations(tok, x, rows, k, max_bytes);
+        }
+        PackedQ8KActivations::pack_scalar(x, rows, k, max_bytes)
+    }
+
+    /// Independent pure-safe `i64` scalar integer dot for one legacy 32-element block.
+    pub fn dot_int_ref_legacy_block(
+        enc: BlockEncoding,
+        w_blk: &[u8],
+        act: &Q8_0ActBlock,
+    ) -> IntDotBlockResult {
+        match enc {
+            BlockEncoding::Q8_0 => act_quant::dot_int_ref_q8_0_block(w_blk, act),
+            BlockEncoding::Q4_0 => act_quant::dot_int_ref_q4_0_block(w_blk, act),
+            BlockEncoding::Q4_1 => act_quant::dot_int_ref_q4_1_block(w_blk, act),
+            BlockEncoding::Q5_0 => act_quant::dot_int_ref_q5_0_block(w_blk, act),
+            BlockEncoding::Q5_1 => act_quant::dot_int_ref_q5_1_block(w_blk, act),
+            other => panic!(
+                "{} is a K-quant encoding; use dot_int_ref_kquant_block",
+                other.name()
+            ),
+        }
+    }
+
+    /// Independent pure-safe `i64` scalar integer dot for one K-quant 256-element block.
+    pub fn dot_int_ref_kquant_block(
+        enc: BlockEncoding,
+        w_blk: &[u8],
+        act: &Q8_KActBlock,
+    ) -> IntDotBlockResult {
+        match enc {
+            BlockEncoding::Q4_K => act_quant::dot_int_ref_q4_k_block(w_blk, act),
+            BlockEncoding::Q5_K => act_quant::dot_int_ref_q5_k_block(w_blk, act),
+            BlockEncoding::Q6_K => act_quant::dot_int_ref_q6_k_block(w_blk, act),
+            BlockEncoding::Q2_K => act_quant::dot_int_ref_q2_k_block(w_blk, act),
+            BlockEncoding::Q3_K => act_quant::dot_int_ref_q3_k_block(w_blk, act),
+            other => panic!(
+                "{} is a legacy encoding; use dot_int_ref_legacy_block",
+                other.name()
+            ),
+        }
+    }
+
+    /// Inspect raw AVX2 `VPMADDUBSW`+`VPMADDWD` integer accumulator `(primary, min)`
+    /// for one legacy block before FP32 scaling (returns `None` on non-AVX2 hosts).
+    pub fn inspect_avx2_legacy_block_int_acc(
+        enc: BlockEncoding,
+        w_blk: &[u8],
+        act: &PackedQ8_0Activations,
+    ) -> Option<i32> {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(tok) = engine_cpu_kernels::Avx2FmaToken::detect() {
+            let tag = match enc {
+                BlockEncoding::Q8_0 => 0,
+                BlockEncoding::Q4_0 => 1,
+                BlockEncoding::Q4_1 => 2,
+                BlockEncoding::Q5_0 => 3,
+                BlockEncoding::Q5_1 => 4,
+                other => panic!("{} is not a legacy block encoding", other.name()),
+            };
+            return Some(engine_cpu_kernels::avx2::inspect_legacy_block_int_acc(
+                tok, tag, w_blk, act,
+            ));
+        }
+        let _ = (enc, w_blk, act);
+        None
+    }
+
+    /// Inspect raw AVX2 `VPMADDUBSW`+`VPMADDWD` integer accumulators `(primary, min)`
+    /// for one K-quant block before FP32 scaling (returns `None` on non-AVX2 hosts).
+    pub fn inspect_avx2_kquant_block_int_acc(
+        enc: BlockEncoding,
+        w_blk: &[u8],
+        act: &PackedQ8KActivations,
+    ) -> Option<(i32, i32)> {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(tok) = engine_cpu_kernels::Avx2FmaToken::detect() {
+            let tag = match enc {
+                BlockEncoding::Q4_K => 5,
+                BlockEncoding::Q5_K => 6,
+                BlockEncoding::Q6_K => 7,
+                BlockEncoding::Q2_K => 8,
+                BlockEncoding::Q3_K => 9,
+                other => panic!("{} is not a K-quant block encoding", other.name()),
+            };
+            return Some(engine_cpu_kernels::avx2::inspect_kquant_block_int_acc(
+                tok, tag, w_blk, act,
+            ));
+        }
+        let _ = (enc, w_blk, act);
+        None
+    }
+
+    /// Independent pure-safe `i64` scalar integer-dot `matvec` for any RIF 1.1 encoding.
+    pub fn matvec_int_ref(
+        enc: BlockEncoding,
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+    ) -> std::result::Result<(), ActivationQuantError> {
+        let k = x.len();
+        match enc {
+            BlockEncoding::Q8_0 => {
+                let act = PackedQ8_0Activations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_0_act(
+                    34,
+                    act_quant::dot_int_ref_q8_0_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q4_0 => {
+                let act = PackedQ8_0Activations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_0_act(
+                    18,
+                    act_quant::dot_int_ref_q4_0_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q4_1 => {
+                let act = PackedQ8_0Activations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_0_act(
+                    20,
+                    act_quant::dot_int_ref_q4_1_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q5_0 => {
+                let act = PackedQ8_0Activations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_0_act(
+                    22,
+                    act_quant::dot_int_ref_q5_0_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q5_1 => {
+                let act = PackedQ8_0Activations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_0_act(
+                    24,
+                    act_quant::dot_int_ref_q5_1_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q4_K => {
+                let act = PackedQ8KActivations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_k_act(
+                    144,
+                    act_quant::dot_int_ref_q4_k_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q5_K => {
+                let act = PackedQ8KActivations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_k_act(
+                    176,
+                    act_quant::dot_int_ref_q5_k_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q6_K => {
+                let act = PackedQ8KActivations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_k_act(
+                    210,
+                    act_quant::dot_int_ref_q6_k_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q2_K => {
+                let act = PackedQ8KActivations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_k_act(
+                    84,
+                    act_quant::dot_int_ref_q2_k_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+            BlockEncoding::Q3_K => {
+                let act = PackedQ8KActivations::pack_scalar(x, 1, k, MAX_TEMP_ACT_QUANT_BYTES)?;
+                act_quant::matvec_int_ref_q8_k_act(
+                    110,
+                    act_quant::dot_int_ref_q3_k_block,
+                    w_bytes,
+                    &act,
+                    out,
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 use buffer_pool::{CpuBufferPool, PooledBuffer};
 use dispatch::{CpuKernelDispatcher, RopeTrigSnapshot};
 use engine_backend::{
-    Backend, BackendError, BlockEncoding, ExecutionCapabilities, KvCache, KvCacheConfig,
-    KvCacheSpec, LinearProjection, Result, SharedWeightBytes, WeightEncoding,
+    Backend, BackendError, BatchLinearOp, BlockEncoding, ExecutionCapabilities, KvCache,
+    KvCacheConfig, KvCacheSpec, LinearProjection, Result, SharedWeightBytes, WeightEncoding,
     DEFAULT_MAX_KV_CACHE_BYTES,
 };
 use engine_tensor::{bf16_bits_to_f32, f16_bits_to_f32, DType};
@@ -92,6 +339,12 @@ pub struct CpuBackendConfig {
     pub attention_tile_size: usize,
     /// Enable coordinated grouped same-input linear projections (`Q/K/V`, `Gate/Up`).
     pub grouped_projections: bool,
+    /// When `true` in `FastIntDotSimd` mode, reject unsupported integer-dot
+    /// combinations (missing ISA, non-finite activations, scratch budget exceeded)
+    /// with an explicit error instead of falling back to `ExactFp32Simd`.
+    pub strict_int_dot_policy: bool,
+    /// Hard byte cap for one temporary packed activation buffer (`Q8_0`/`Q8_K`).
+    pub max_temp_act_quant_bytes: usize,
 }
 
 impl Default for CpuBackendConfig {
@@ -110,6 +363,8 @@ impl Default for CpuBackendConfig {
             attention_algorithm: CpuAttentionAlgorithm::Auto,
             attention_tile_size: DEFAULT_ATTENTION_TILE_SIZE,
             grouped_projections: true,
+            strict_int_dot_policy: false,
+            max_temp_act_quant_bytes: MAX_TEMP_ACT_QUANT_BYTES,
         }
     }
 }
@@ -129,6 +384,8 @@ impl From<CpuReferenceConfig> for CpuBackendConfig {
             attention_algorithm: CpuAttentionAlgorithm::ScalarBaseline,
             attention_tile_size: DEFAULT_ATTENTION_TILE_SIZE,
             grouped_projections: false,
+            strict_int_dot_policy: false,
+            max_temp_act_quant_bytes: MAX_TEMP_ACT_QUANT_BYTES,
         }
     }
 }
@@ -188,6 +445,16 @@ impl CpuBackendConfig {
 
     pub const fn with_grouped_projections(mut self, enabled: bool) -> Self {
         self.grouped_projections = enabled;
+        self
+    }
+
+    pub const fn with_strict_int_dot_policy(mut self, strict: bool) -> Self {
+        self.strict_int_dot_policy = strict;
+        self
+    }
+
+    pub const fn with_max_temp_act_quant_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_temp_act_quant_bytes = max_bytes;
         self
     }
 }
@@ -259,6 +526,12 @@ impl CpuBackend {
         Self::with_config(CpuBackendConfig::default().with_mode(CpuExecutionMode::Optimized))
     }
 
+    /// Create a CPU backend explicitly opting in to `CpuExecutionMode::FastIntDotSimd`
+    /// with physical-core-aware automatic threading.
+    pub fn int_dot() -> Self {
+        Self::with_config(CpuBackendConfig::default().with_mode(CpuExecutionMode::FastIntDotSimd))
+    }
+
     /// Create a CPU backend explicitly locked to `CpuExecutionMode::Optimized`
     /// with a fixed total worker count (`1` = single-threaded optimized reference).
     pub fn with_threads(threads: usize) -> Result<Self> {
@@ -296,7 +569,12 @@ impl CpuBackend {
         profiler: Option<Arc<CpuProfiler>>,
         strict: bool,
     ) -> Result<Self> {
-        let dispatcher = CpuKernelDispatcher::new(config.execution_mode, config.tier_override);
+        let dispatcher = CpuKernelDispatcher::new(
+            config.execution_mode,
+            config.tier_override,
+            config.strict_int_dot_policy,
+            config.max_temp_act_quant_bytes,
+        );
         let auto_default = dispatcher.capabilities().recommended_default_threads();
 
         let (decode_threads, prefill_threads, pool_workers) = if config.execution_mode
@@ -473,11 +751,23 @@ impl CpuBackend {
         self.thread_pool.peak_worker_scratch_bytes()
     }
 
+    /// Peak temporary quantized activation packing buffer memory (`Q8_0`/`Q8_K`).
+    pub fn peak_temp_act_quant_bytes(&self) -> u64 {
+        self.dispatcher.peak_temp_act_quant_bytes()
+    }
+
     /// Reset the tracked temporary-buffer and worker-scratch high-water marks.
     pub fn reset_temp_buffer_peak(&self) {
         self.thread_pool.reset_scratch_peak();
+        self.dispatcher.reset_temp_act_quant_peak();
         let cur = self.thread_pool.peak_a_pack_bytes_per_worker();
         self.peak_temp_buffer_bytes.store(cur, Ordering::Relaxed);
+    }
+
+    fn with_exact_dispatcher(&self) -> Self {
+        let mut exact = self.clone();
+        exact.dispatcher = self.dispatcher.exact_clone();
+        exact
     }
 
     fn record_temp_buffer_bytes(&self, bytes: u64) {
@@ -765,6 +1055,12 @@ impl CpuTensor {
 
     pub(crate) fn data_arc(&self) -> Arc<PooledBuffer> {
         Arc::clone(&self.data)
+    }
+
+    /// True iff both tensors borrow the exact same immutable backing allocation
+    /// and have identical shape (used strictly within one `linear_batch` call).
+    pub(crate) fn same_backing_and_shape(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data) && self.shape == other.shape
     }
 
     pub fn shape(&self) -> &[usize] {
@@ -1357,6 +1653,8 @@ impl Backend for CpuBackend {
             let is_vocab = p.is_output_weight(weight);
             let op = if is_vocab {
                 ProfileOp::VocabOutputProjection
+            } else if q_metrics.used_int_dot {
+                ProfileOp::QuantizedIntDotMatvec
             } else if is_quant {
                 ProfileOp::QuantizedMatvec
             } else {
@@ -1369,6 +1667,15 @@ impl Backend for CpuBackend {
             };
             let macs = (n as u64) * (k as u64);
             let w_bytes = w_data.len() as u64;
+            if q_metrics.act_pack_bytes > 0 {
+                p.record_substage(
+                    ProfileOp::ActivationQuantPack,
+                    1,
+                    q_metrics.act_pack_ns,
+                    k as u64,
+                    q_metrics.act_pack_bytes,
+                );
+            }
             if q_metrics.blocks_decoded > 0 {
                 p.record_substage(
                     ProfileOp::QuantizedBlockDecode,
@@ -1463,6 +1770,8 @@ impl Backend for CpuBackend {
             let is_vocab = p.is_output_weight(weight);
             let op = if is_vocab {
                 ProfileOp::VocabOutputProjection
+            } else if q_metrics.used_int_dot {
+                ProfileOp::QuantizedIntDotMatmul
             } else if is_quant {
                 ProfileOp::QuantizedMatmul
             } else {
@@ -1482,6 +1791,15 @@ impl Backend for CpuBackend {
                 1u64
             };
             let w_bytes = (w_data.len() as u64).saturating_mul(w_passes);
+            if q_metrics.act_pack_bytes > 0 {
+                p.record_substage(
+                    ProfileOp::ActivationQuantPack,
+                    1,
+                    q_metrics.act_pack_ns,
+                    (m * k) as u64,
+                    q_metrics.act_pack_bytes,
+                );
+            }
             if q_metrics.blocks_decoded > 0 {
                 p.record_substage(
                     ProfileOp::QuantizedBlockDecode,
@@ -1603,6 +1921,19 @@ impl Backend for CpuBackend {
         Ok(out)
     }
 
+    fn linear_exact(
+        &self,
+        input: &Self::Tensor,
+        weight: &Self::Weight,
+        bias: Option<&Self::Weight>,
+    ) -> Result<Self::Tensor> {
+        if self.dispatcher.mode() == CpuExecutionMode::FastIntDotSimd {
+            self.with_exact_dispatcher().linear(input, weight, bias)
+        } else {
+            self.linear(input, weight, bias)
+        }
+    }
+
     fn linear_grouped(
         &self,
         input: &Self::Tensor,
@@ -1677,9 +2008,44 @@ impl Backend for CpuBackend {
 
         let time_blocks =
             profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
-        if self.dispatcher.mode() == CpuExecutionMode::ScalarReference
-            || !self.config.grouped_projections
-            || time_blocks
+        let max_workers = if m == 1 {
+            self.decode_threads
+        } else {
+            self.prefill_threads
+        };
+        let enc_rows: Vec<(WeightEncoding, usize)> = projections
+            .iter()
+            .zip(out_widths.iter())
+            .map(|(p, &n_p)| (p.weight.encoding(), n_p))
+            .collect();
+        let int_dot_active = self.dispatcher.int_dot_active();
+        let strategy = if self.dispatcher.mode() == CpuExecutionMode::ScalarReference || time_blocks
+        {
+            GroupedScheduleStrategy::DirectSerial
+        } else {
+            choose_grouped_strategy(
+                &enc_rows,
+                m,
+                k,
+                max_workers.min(self.thread_pool.worker_count()),
+                self.dispatcher.active_tier(),
+                int_dot_active,
+                self.config.grouped_projections,
+            )
+        };
+        let reuse_int_dot_pack = int_dot_active
+            && self.config.grouped_projections
+            && projections
+                .iter()
+                .filter(|p| p.weight.is_quantized())
+                .count()
+                > 1;
+        if !reuse_int_dot_pack
+            && matches!(
+                strategy,
+                GroupedScheduleStrategy::DirectSerial
+                    | GroupedScheduleStrategy::IndependentParallel
+            )
         {
             let mut results = Vec::with_capacity(projections.len());
             for proj in projections {
@@ -1755,6 +2121,8 @@ impl Backend for CpuBackend {
             let mut total_macs = 0u64;
             let mut total_w_bytes = 0u64;
             let mut total_blocks = 0u64;
+            let mut total_pack_ns = 0u64;
+            let mut peak_pack_bytes = 0u64;
             let role_kind = if m == 1 {
                 "grouped_matvec"
             } else {
@@ -1775,6 +2143,17 @@ impl Backend for CpuBackend {
                 total_macs = total_macs.saturating_add(macs);
                 total_w_bytes = total_w_bytes.saturating_add(wb);
                 total_blocks = total_blocks.saturating_add(qm.blocks_decoded);
+                total_pack_ns = total_pack_ns.saturating_add(qm.act_pack_ns);
+                peak_pack_bytes = peak_pack_bytes.max(qm.act_pack_bytes);
+            }
+            if peak_pack_bytes > 0 {
+                p.record_substage(
+                    ProfileOp::ActivationQuantPack,
+                    1,
+                    total_pack_ns,
+                    (m * k) as u64,
+                    peak_pack_bytes,
+                );
             }
             // Attribute encoding shares proportionally by MACs for per-encoding visibility.
             for ((w, &n_p), qm) in weights
@@ -1829,6 +2208,235 @@ impl Backend for CpuBackend {
             .into_iter()
             .zip(out_widths)
             .map(|(data, n_p)| self.wrap_tensor(vec![m, n_p], data))
+            .collect();
+        Ok(tensors)
+    }
+
+    fn linear_batch(
+        &self,
+        ops: &[BatchLinearOp<'_, Self::Tensor, Self::Weight>],
+    ) -> Result<Vec<Self::Tensor>> {
+        if ops.is_empty() {
+            return Ok(Vec::new());
+        }
+        if ops.len() == 1 {
+            return Ok(vec![self.linear(
+                ops[0].input,
+                ops[0].weight,
+                ops[0].bias,
+            )?]);
+        }
+
+        let profiler = self.profiler.as_deref();
+        let t_total = profiler.map(|_| Instant::now());
+
+        // Upfront atomic validation across all operations in the batch.
+        let mut shapes: Vec<(usize, usize, usize)> = Vec::with_capacity(ops.len());
+        let mut any_prefill = false;
+        for op in ops {
+            let [m_i, k_i] = op.input.shape.as_slice() else {
+                return Err(BackendError::ShapeMismatch {
+                    op: "linear_batch",
+                    message: format!("expected rank-2 input [m, k], got {:?}", op.input.shape),
+                });
+            };
+            let [n_i, wk_i] = op.weight.shape() else {
+                return Err(BackendError::ShapeMismatch {
+                    op: "linear_batch",
+                    message: format!("expected rank-2 weight [n, k], got {:?}", op.weight.shape()),
+                });
+            };
+            if *wk_i != *k_i {
+                return Err(BackendError::ShapeMismatch {
+                    op: "linear_batch",
+                    message: format!("inner dimension mismatch: input k={k_i}, weight k={wk_i}"),
+                });
+            }
+            let _ = m_i
+                .checked_mul(*n_i)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op: "linear_batch",
+                    message: "output size overflow".into(),
+                })?;
+            if let Some(bias) = op.bias {
+                let WeightEncoding::Dense(_) = bias.encoding() else {
+                    return Err(BackendError::UnsupportedEncoding {
+                        op: "linear_batch",
+                        encoding: bias.encoding(),
+                    });
+                };
+                if bias.shape() != [*n_i] {
+                    return Err(BackendError::ShapeMismatch {
+                        op: "linear_batch",
+                        message: format!(
+                            "bias shape {:?} does not match output width [{n_i}]",
+                            bias.shape()
+                        ),
+                    });
+                }
+            }
+            if *m_i > 1 {
+                any_prefill = true;
+            }
+            shapes.push((*m_i, *n_i, *k_i));
+        }
+
+        let time_blocks =
+            profiler.is_some_and(|p| p.mode() == ProfilingMode::OperatorWithBlockDecode);
+        if self.dispatcher.mode() == CpuExecutionMode::ScalarReference
+            || !self.config.grouped_projections
+            || time_blocks
+        {
+            let mut results = Vec::with_capacity(ops.len());
+            for op in ops {
+                results.push(self.linear(op.input, op.weight, op.bias)?);
+            }
+            return Ok(results);
+        }
+
+        let inputs: Vec<CpuTensor> = ops.iter().map(|op| op.input.clone()).collect();
+        let weights: Vec<CpuWeight> = ops.iter().map(|op| op.weight.clone()).collect();
+        let t_alloc = profiler.map(|_| Instant::now());
+        let mut outs: Vec<Vec<f32>> = Vec::with_capacity(ops.len());
+        let mut alloc_count = 0u64;
+        let mut alloc_bytes = 0u64;
+        for &(m_i, n_i, _) in &shapes {
+            let len = m_i * n_i;
+            let (buf, fresh) = self.alloc_overwrite(len);
+            if fresh {
+                alloc_count += 1;
+                alloc_bytes += (len * 4) as u64;
+            }
+            outs.push(buf);
+        }
+        let alloc_ns = t_alloc.map_or(0, |t| t.elapsed().as_nanos() as u64);
+
+        let max_workers = if any_prefill {
+            self.prefill_threads
+        } else {
+            self.decode_threads
+        };
+        let (q_metrics_list, _used_workers, sync_ns) = self.dispatcher.linear_batch_parallel(
+            &self.thread_pool,
+            max_workers,
+            &inputs,
+            &weights,
+            &mut outs,
+            profiler.is_some(),
+        )?;
+        if any_prefill {
+            let temp_bytes = self.thread_pool.peak_a_pack_bytes_per_worker();
+            self.record_temp_buffer_bytes(temp_bytes);
+        }
+
+        for (op, (out_vec, &(_, n_i, _))) in ops.iter().zip(outs.iter_mut().zip(shapes.iter())) {
+            if let Some(bias) = op.bias {
+                let WeightEncoding::Dense(bias_dtype) = bias.encoding() else {
+                    unreachable!();
+                };
+                let (mut decoded_bias, _) = self.alloc_overwrite(n_i);
+                decode_slice(bias_dtype, bias.packed_bytes(), &mut decoded_bias);
+                for row in out_vec.chunks_exact_mut(n_i) {
+                    for (y, &b) in row.iter_mut().zip(decoded_bias.iter()) {
+                        *y += b;
+                    }
+                }
+                drop(self.buffer_pool.wrap(decoded_bias));
+            }
+        }
+
+        if let Some(p) = profiler {
+            let inclusive_ns = t_total.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let mut total_macs = 0u64;
+            let mut total_w_bytes = 0u64;
+            let mut total_blocks = 0u64;
+            let mut total_out_elems = 0u64;
+            let mut total_pack_ns = 0u64;
+            let mut peak_pack_bytes = 0u64;
+            let role_kind = if any_prefill {
+                "batch_matmul"
+            } else {
+                "batch_matvec"
+            };
+            for ((w, &(m_i, n_i, k_i)), qm) in
+                weights.iter().zip(shapes.iter()).zip(q_metrics_list.iter())
+            {
+                let m_passes = if m_i <= 1 {
+                    1u64
+                } else {
+                    m_i.div_ceil(engine_cpu_kernels::GEMM_MC) as u64
+                };
+                total_macs = total_macs.saturating_add((m_i as u64) * (n_i as u64) * (k_i as u64));
+                total_w_bytes =
+                    total_w_bytes.saturating_add((w.byte_len() as u64).saturating_mul(m_passes));
+                total_blocks = total_blocks.saturating_add(qm.blocks_decoded);
+                total_out_elems = total_out_elems.saturating_add((m_i * n_i) as u64);
+                total_pack_ns = total_pack_ns.saturating_add(qm.act_pack_ns);
+                peak_pack_bytes = peak_pack_bytes.max(qm.act_pack_bytes);
+            }
+            if peak_pack_bytes > 0 {
+                p.record_substage(
+                    ProfileOp::ActivationQuantPack,
+                    1,
+                    total_pack_ns,
+                    total_out_elems,
+                    peak_pack_bytes,
+                );
+            }
+            for ((w, &(m_i, n_i, k_i)), qm) in
+                weights.iter().zip(shapes.iter()).zip(q_metrics_list.iter())
+            {
+                let m_passes = if m_i <= 1 {
+                    1u64
+                } else {
+                    m_i.div_ceil(engine_cpu_kernels::GEMM_MC) as u64
+                };
+                let macs = (m_i as u64) * (n_i as u64) * (k_i as u64);
+                let wb = (w.byte_len() as u64).saturating_mul(m_passes);
+                let share_ns = if total_macs > 0 {
+                    ((inclusive_ns as u128) * (macs as u128) / (total_macs as u128)) as u64
+                } else {
+                    0
+                };
+                p.record_encoding(
+                    role_kind,
+                    w.encoding(),
+                    share_ns,
+                    qm.decode_ns,
+                    0,
+                    qm.blocks_decoded,
+                    wb,
+                    macs,
+                );
+            }
+            if total_blocks > 0 {
+                p.record_substage(
+                    ProfileOp::QuantizedBlockDecode,
+                    total_blocks,
+                    0,
+                    total_macs,
+                    total_w_bytes,
+                );
+            }
+            if sync_ns > 0 {
+                p.record_substage(ProfileOp::ThreadPoolSync, 1, sync_ns, total_out_elems, 0);
+            }
+            p.record_op(
+                ProfileOp::GroupedLinearProjection,
+                inclusive_ns,
+                0,
+                alloc_ns,
+                alloc_count,
+                alloc_bytes,
+                total_macs,
+                total_w_bytes,
+            );
+        }
+
+        let tensors = outs
+            .into_iter()
+            .zip(shapes)
+            .map(|(data, (m_i, n_i, _))| self.wrap_tensor(vec![m_i, n_i], data))
             .collect();
         Ok(tensors)
     }
@@ -2476,12 +3084,28 @@ impl Backend for CpuReferenceBackend {
         self.inner.linear(input, weight, bias)
     }
 
+    fn linear_exact(
+        &self,
+        input: &Self::Tensor,
+        weight: &Self::Weight,
+        bias: Option<&Self::Weight>,
+    ) -> Result<Self::Tensor> {
+        self.inner.linear_exact(input, weight, bias)
+    }
+
     fn linear_grouped(
         &self,
         input: &Self::Tensor,
         projections: &[LinearProjection<'_, Self::Weight>],
     ) -> Result<Vec<Self::Tensor>> {
         self.inner.linear_grouped(input, projections)
+    }
+
+    fn linear_batch(
+        &self,
+        ops: &[BatchLinearOp<'_, Self::Tensor, Self::Weight>],
+    ) -> Result<Vec<Self::Tensor>> {
+        self.inner.linear_batch(ops)
     }
 
     fn reshape(&self, input: &Self::Tensor, shape: Vec<usize>) -> Result<Self::Tensor> {

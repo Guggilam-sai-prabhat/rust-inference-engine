@@ -1,0 +1,96 @@
+{
+  "formats": [
+    "Q8_0ActBlock (32 elems, 44 B)",
+    "Q8_KActBlock (256 elems, 292 B)"
+  ],
+  "clamping_invariant": "qs[j] strictly in [-127, +127] (never -128)",
+  "rounding_semantics": "IEEE 754 round_ties_even (bit-exact scalar vs AVX2)",
+  "non_finite_handling": "Returns ActivationQuantError::NonFiniteActivation (never silently clamps); dispatcher uses documented ExactFp32Simd fallback unless strict_int_dot_policy=true",
+  "conformance_suite": "conformance/tests/runtime_activation_quantization.rs (3/3 PASS)",
+  "temp_act_bytes_by_shape": [
+    {
+      "encoding": "Q8_0",
+      "shape": "small_matvec",
+      "m": 1,
+      "k": 256,
+      "temp_act_bytes": 352
+    },
+    {
+      "encoding": "Q8_0",
+      "shape": "attn_decode",
+      "m": 1,
+      "k": 1024,
+      "temp_act_bytes": 1408
+    },
+    {
+      "encoding": "Q8_0",
+      "shape": "ffn_decode",
+      "m": 1,
+      "k": 1536,
+      "temp_act_bytes": 2112
+    },
+    {
+      "encoding": "Q8_0",
+      "shape": "vocab_decode",
+      "m": 1,
+      "k": 1024,
+      "temp_act_bytes": 1408
+    },
+    {
+      "encoding": "Q8_0",
+      "shape": "attn_prefill_m32",
+      "m": 32,
+      "k": 1024,
+      "temp_act_bytes": 45056
+    },
+    {
+      "encoding": "Q8_0",
+      "shape": "ffn_prefill_m32",
+      "m": 32,
+      "k": 1536,
+      "temp_act_bytes": 67584
+    },
+    {
+      "encoding": "Q4_K",
+      "shape": "small_matvec",
+      "m": 1,
+      "k": 256,
+      "temp_act_bytes": 292
+    },
+    {
+      "encoding": "Q4_K",
+      "shape": "attn_decode",
+      "m": 1,
+      "k": 1024,
+      "temp_act_bytes": 1168
+    },
+    {
+      "encoding": "Q4_K",
+      "shape": "ffn_decode",
+      "m": 1,
+      "k": 1536,
+      "temp_act_bytes": 1752
+    },
+    {
+      "encoding": "Q4_K",
+      "shape": "vocab_decode",
+      "m": 1,
+      "k": 1024,
+      "temp_act_bytes": 1168
+    },
+    {
+      "encoding": "Q4_K",
+      "shape": "attn_prefill_m32",
+      "m": 32,
+      "k": 1024,
+      "temp_act_bytes": 37376
+    },
+    {
+      "encoding": "Q4_K",
+      "shape": "ffn_prefill_m32",
+      "m": 32,
+      "k": 1536,
+      "temp_act_bytes": 56064
+    }
+  ]
+}

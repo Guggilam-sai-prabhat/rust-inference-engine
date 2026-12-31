@@ -1093,18 +1093,182 @@ mod tests {
 
     #[test]
     fn nfc_latin_hangul_indic_and_reordering() {
-        // Latin combining acute
-        assert_eq!(normalize_nfc("cafe\u{0301}"), "caf\u{00E9}");
-        // Canonical ordering of combining marks (dot below 220 + circumflex 230)
-        assert_eq!(normalize_nfc("a\u{0302}\u{0323}"), "\u{1EAD}");
-        assert_eq!(normalize_nfc("a\u{0323}\u{0302}"), "\u{1EAD}");
-        // Hangul Jamo L+V+T -> precomposed syllable
-        assert_eq!(normalize_nfc("\u{1100}\u{1161}\u{11A8}"), "\u{AC01}");
-        // Singleton decomposition (Ohm sign U+2126 -> Greek Omega U+03A9)
-        assert_eq!(normalize_nfc("\u{2126}"), "\u{03A9}");
-        // Indic Devanagari Nukta canonical composition (U+0928 + U+093C -> U+0929)
-        assert_eq!(normalize_nfc("\u{0928}\u{093C}"), "\u{0929}");
-        // Blocked combining mark does not compose past same-CCC intervening mark
-        assert_eq!(normalize_nfc("e\u{0300}\u{0301}"), "\u{00E8}\u{0301}");
+        // Multi-codepoint Unicode 15.0 conformance vectors verified against
+        // Python 3.12 `unicodedata.normalize("NFC", ...)` and HF `tokenizers::NFC`.
+        let vectors: &[(&str, &str, &str)] = &[
+            ("latin_acute", "cafe\u{0301}", "caf\u{00E9}"),
+            ("reorder_220_230_a", "a\u{0302}\u{0323}", "\u{1EAD}"),
+            ("reorder_220_230_b", "a\u{0323}\u{0302}", "\u{1EAD}"),
+            (
+                "reorder_3marks_a",
+                "a\u{0323}\u{0302}\u{0301}",
+                "\u{1EAD}\u{0301}",
+            ),
+            (
+                "reorder_3marks_b",
+                "a\u{0301}\u{0323}\u{0302}",
+                "\u{1EA1}\u{0301}\u{0302}",
+            ),
+            (
+                "blocked_same_ccc_1",
+                "e\u{0300}\u{0301}",
+                "\u{00E8}\u{0301}",
+            ),
+            (
+                "blocked_same_ccc_2",
+                "e\u{0301}\u{0300}",
+                "\u{00E9}\u{0300}",
+            ),
+            ("hangul_lv", "\u{1100}\u{1161}", "\u{AC00}"),
+            ("hangul_lvt", "\u{1100}\u{1161}\u{11A8}", "\u{AC01}"),
+            ("hangul_lv_plus_t", "\u{AC00}\u{11A8}", "\u{AC01}"),
+            (
+                "hangul_lvt_plus_t_no_recompose",
+                "\u{AC01}\u{11A8}",
+                "\u{AC01}\u{11A8}",
+            ),
+            (
+                "hangul_l_comb_v_blocked",
+                "\u{1100}\u{0301}\u{1161}",
+                "\u{1100}\u{0301}\u{1161}",
+            ),
+            (
+                "hangul_lv_comb_t_blocked",
+                "\u{1100}\u{1161}\u{0301}\u{11A8}",
+                "\u{AC00}\u{0301}\u{11A8}",
+            ),
+            (
+                "hangul_lvt_plus_comb",
+                "\u{1100}\u{1161}\u{11A8}\u{0301}",
+                "\u{AC01}\u{0301}",
+            ),
+            (
+                "hangul_multi_syllable",
+                "\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}",
+                "\u{D55C}\u{AE00}",
+            ),
+            (
+                "greek_polytonic_ordered",
+                "\u{03B1}\u{0313}\u{0300}\u{0345}",
+                "\u{1F82}",
+            ),
+            (
+                "greek_polytonic_reordered",
+                "\u{03B1}\u{0345}\u{0300}\u{0313}",
+                "\u{1FB2}\u{0313}",
+            ),
+            ("greek_precomposed_idempotent", "\u{1F82}", "\u{1F82}"),
+            ("indic_devanagari_nukta", "\u{0928}\u{093C}", "\u{0929}"),
+            (
+                "indic_bengali_two_part_vowel",
+                "\u{09C7}\u{09BE}",
+                "\u{09CB}",
+            ),
+            (
+                "indic_bengali_blocked_by_mark",
+                "\u{09C7}\u{0300}\u{09BE}",
+                "\u{09C7}\u{0300}\u{09BE}",
+            ),
+            (
+                "hebrew_canonical_order_a",
+                "\u{05D0}\u{05B0}\u{05BC}\u{05C1}",
+                "\u{05D0}\u{05B0}\u{05BC}\u{05C1}",
+            ),
+            (
+                "hebrew_canonical_order_b",
+                "\u{05D0}\u{05C1}\u{05BC}\u{05B0}",
+                "\u{05D0}\u{05B0}\u{05BC}\u{05C1}",
+            ),
+            ("arabic_madda", "\u{0627}\u{0653}", "\u{0622}"),
+            ("arabic_hamza", "\u{064A}\u{0654}", "\u{0626}"),
+            (
+                "arabic_shadda_fatha_a",
+                "\u{0627}\u{064E}\u{0651}",
+                "\u{0627}\u{064E}\u{0651}",
+            ),
+            (
+                "arabic_shadda_fatha_b",
+                "\u{0627}\u{0651}\u{064E}",
+                "\u{0627}\u{064E}\u{0651}",
+            ),
+            ("excl_0344", "\u{0344}", "\u{0308}\u{0301}"),
+            ("excl_0f73", "\u{0F73}", "\u{0F71}\u{0F72}"),
+            ("singleton_ohm", "\u{2126}", "\u{03A9}"),
+            ("excl_fb1d", "\u{FB1D}", "\u{05D9}\u{05B4}"),
+            (
+                "precomp_dot_reorder_a",
+                "\u{1E0A}\u{0323}",
+                "\u{1E0C}\u{0307}",
+            ),
+            (
+                "precomp_dot_reorder_b",
+                "\u{1E0C}\u{0307}",
+                "\u{1E0C}\u{0307}",
+            ),
+            ("vietnamese_o_circ_dot", "o\u{0302}\u{0323}", "\u{1ED9}"),
+            ("vietnamese_u_horn_grave_a", "u\u{031B}\u{0300}", "\u{1EEB}"),
+            ("vietnamese_u_horn_grave_b", "u\u{0300}\u{031B}", "\u{1EEB}"),
+            ("vietnamese_u_horn_dot", "u\u{031B}\u{0323}", "\u{1EF1}"),
+            ("angstrom_a_ring_acute_1", "A\u{030A}\u{0301}", "\u{01FA}"),
+            ("angstrom_a_ring_acute_2", "\u{00C5}\u{0301}", "\u{01FA}"),
+            ("angstrom_a_ring_acute_3", "\u{212B}\u{0301}", "\u{01FA}"),
+            ("kana_ka_dakuten", "\u{304B}\u{3099}", "\u{304C}"),
+            ("kana_ka_handakuten", "\u{304B}\u{309A}", "\u{304B}\u{309A}"),
+            (
+                "kana_ha_double_mark",
+                "\u{306F}\u{3099}\u{309A}",
+                "\u{3070}\u{309A}",
+            ),
+            (
+                "leading_combining_marks",
+                "\u{0300}\u{0323}a\u{0301}",
+                "\u{0323}\u{0300}\u{00E1}",
+            ),
+            (
+                "only_combining_marks",
+                "\u{0301}\u{0300}",
+                "\u{0301}\u{0300}",
+            ),
+            (
+                "combining_3_classes",
+                "a\u{0301}\u{031B}\u{0323}\u{0334}",
+                "\u{1EA1}\u{0334}\u{031B}\u{0301}",
+            ),
+            (
+                "combining_reverse_classes",
+                "a\u{0301}\u{0323}\u{031B}\u{0334}",
+                "\u{1EA1}\u{0334}\u{031B}\u{0301}",
+            ),
+        ];
+        for &(label, input, expected) in vectors {
+            let actual = normalize_nfc(input);
+            assert_eq!(actual, expected, "NFC mismatch on {label}");
+            // Idempotence: NFC(NFC(x)) == NFC(x)
+            assert_eq!(
+                normalize_nfc(&actual),
+                expected,
+                "NFC not idempotent on {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn nfc_hangul_exhaustive_11172_syllables_and_jamo_roundtrip() {
+        for s_idx in 0..HANGUL_S_COUNT {
+            let syl = char::from_u32(HANGUL_S_BASE + s_idx).unwrap();
+            let l = char::from_u32(HANGUL_L_BASE + s_idx / HANGUL_N_COUNT).unwrap();
+            let v =
+                char::from_u32(HANGUL_V_BASE + (s_idx % HANGUL_N_COUNT) / HANGUL_T_COUNT).unwrap();
+            let t_idx = s_idx % HANGUL_T_COUNT;
+            let mut jamo = String::new();
+            jamo.push(l);
+            jamo.push(v);
+            if t_idx != 0 {
+                jamo.push(char::from_u32(HANGUL_T_BASE + t_idx).unwrap());
+            }
+            let expected = syl.to_string();
+            assert_eq!(normalize_nfc(&jamo), expected);
+            assert_eq!(normalize_nfc(&expected), expected);
+        }
     }
 }

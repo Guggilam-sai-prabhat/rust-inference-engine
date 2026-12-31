@@ -8,8 +8,8 @@ use crate::residency::{
 };
 use crate::{ModelError, Result};
 use engine_backend::{
-    Backend, BackendError, KvCache, KvCacheConfig, KvCacheError, KvCacheSpec, LinearProjection,
-    WeightEncoding,
+    Backend, BackendError, BatchLinearOp, KvCache, KvCacheConfig, KvCacheError, KvCacheSpec,
+    LinearProjection, WeightEncoding,
 };
 use engine_format::runtime::{AdmittedModel, AdmittedWeightSource, Profile};
 use engine_format::{
@@ -854,7 +854,7 @@ impl<B: Backend> DecoderModel<B> {
         let hidden_size = self.config.hidden_size;
 
         let t_router = Instant::now();
-        let router_logits_tensor = self.backend.linear(normed, router, None)?;
+        let router_logits_tensor = self.backend.linear_exact(normed, router, None)?;
         let router_logits = self.backend.tensor_to_f32_vec(&router_logits_tensor)?;
         let router_projection_ns = t_router.elapsed().as_nanos() as u64;
         observe(Some(layer_idx), "router_logits", &router_logits_tensor);
@@ -923,20 +923,104 @@ impl<B: Backend> DecoderModel<B> {
             let row_bytes = (hidden_size * std::mem::size_of::<f32>()) as u64;
             peak_gather_scatter_bytes = peak_gather_scatter_bytes.max(row_bytes);
 
+            let mut gated_list = Vec::with_capacity(plan.active_batches.len());
+            let t_swiglu = Instant::now();
             for (batch, (gate, up)) in plan.active_batches.iter().zip(pairs) {
-                let exp = &experts[batch.expert_id];
                 if let Some(obs) = expert_observer.as_deref_mut() {
                     obs(layer_idx, batch.expert_id, "gate", &gate);
                     obs(layer_idx, batch.expert_id, "up", &up);
                 }
-                let t_c = Instant::now();
                 let gated = self.backend.swiglu(&gate, &up)?;
                 if let Some(obs) = expert_observer.as_deref_mut() {
                     obs(layer_idx, batch.expert_id, "swiglu", &gated);
                 }
-                let exp_out = self.backend.linear(&gated, &exp.down, None)?;
-                expert_compute_ns =
-                    expert_compute_ns.saturating_add(t_c.elapsed().as_nanos() as u64);
+                gated_list.push(gated);
+            }
+            let down_ops: Vec<BatchLinearOp<'_, B::Tensor, B::Weight>> = plan
+                .active_batches
+                .iter()
+                .zip(gated_list.iter())
+                .map(|(batch, gated)| {
+                    BatchLinearOp::new(gated, &experts[batch.expert_id].down, None)
+                })
+                .collect();
+            let down_outs = self.backend.linear_batch(&down_ops)?;
+            expert_compute_ns =
+                expert_compute_ns.saturating_add(t_swiglu.elapsed().as_nanos() as u64);
+
+            for (batch, exp_out) in plan.active_batches.iter().zip(down_outs) {
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "down", &exp_out);
+                }
+                let t_agg = Instant::now();
+                self.backend.scatter_add_weighted_rows(
+                    &mut moe_accum,
+                    &exp_out,
+                    &batch.token_indices,
+                    &batch.weights,
+                )?;
+                expert_aggregation_ns =
+                    expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+            }
+        } else if group_moe_tokens && plan.active_batches.len() > 1 {
+            // Concurrent expert-grouped prefill across active experts using
+            // cost-weighted batch linear scheduling, preserving strictly
+            // ascending `expert_id` output aggregation.
+            let mut exp_inputs = Vec::with_capacity(plan.active_batches.len());
+            let mut total_batch_io = 0u64;
+            for batch in &plan.active_batches {
+                expert_param_bytes =
+                    expert_param_bytes.saturating_add(experts[batch.expert_id].byte_len);
+                let t_disp = Instant::now();
+                let exp_input = self.backend.gather_rows(normed, &batch.token_indices)?;
+                token_dispatch_ns =
+                    token_dispatch_ns.saturating_add(t_disp.elapsed().as_nanos() as u64);
+                total_batch_io = total_batch_io.saturating_add(
+                    (batch.token_indices.len() * hidden_size * std::mem::size_of::<f32>() * 2)
+                        as u64,
+                );
+                exp_inputs.push(exp_input);
+            }
+            peak_gather_scatter_bytes = peak_gather_scatter_bytes.max(total_batch_io);
+
+            let t_comp = Instant::now();
+            let mut gu_ops = Vec::with_capacity(plan.active_batches.len() * 2);
+            for (batch, inp) in plan.active_batches.iter().zip(exp_inputs.iter()) {
+                let exp = &experts[batch.expert_id];
+                gu_ops.push(BatchLinearOp::new(inp, &exp.gate, None));
+                gu_ops.push(BatchLinearOp::new(inp, &exp.up, None));
+            }
+            let gu_outs = self.backend.linear_batch(&gu_ops)?;
+            drop(exp_inputs);
+
+            let mut gated_list = Vec::with_capacity(plan.active_batches.len());
+            let mut gu_iter = gu_outs.into_iter();
+            for batch in &plan.active_batches {
+                let gate = gu_iter.next().expect("batch gate output");
+                let up = gu_iter.next().expect("batch up output");
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "gate", &gate);
+                    obs(layer_idx, batch.expert_id, "up", &up);
+                }
+                let gated = self.backend.swiglu(&gate, &up)?;
+                if let Some(obs) = expert_observer.as_deref_mut() {
+                    obs(layer_idx, batch.expert_id, "swiglu", &gated);
+                }
+                gated_list.push(gated);
+            }
+            let down_ops: Vec<BatchLinearOp<'_, B::Tensor, B::Weight>> = plan
+                .active_batches
+                .iter()
+                .zip(gated_list.iter())
+                .map(|(batch, gated)| {
+                    BatchLinearOp::new(gated, &experts[batch.expert_id].down, None)
+                })
+                .collect();
+            let down_outs = self.backend.linear_batch(&down_ops)?;
+            expert_compute_ns =
+                expert_compute_ns.saturating_add(t_comp.elapsed().as_nanos() as u64);
+
+            for (batch, exp_out) in plan.active_batches.iter().zip(down_outs) {
                 if let Some(obs) = expert_observer.as_deref_mut() {
                     obs(layer_idx, batch.expert_id, "down", &exp_out);
                 }
@@ -1268,21 +1352,33 @@ impl<B: Backend> DecoderModel<B> {
             peak_gather_scatter_bytes =
                 peak_gather_scatter_bytes.max((hidden_size * std::mem::size_of::<f32>()) as u64);
 
+            let mut gated_list = Vec::with_capacity(plan.active_batches.len());
+            let t_c = Instant::now();
             for (batch, (gate, up)) in plan.active_batches.iter().zip(pairs) {
-                let er = &experts[batch.expert_id];
                 if let Some(obs) = expert_observer.as_deref_mut() {
                     obs(layer_idx, batch.expert_id, "gate", &gate);
                     obs(layer_idx, batch.expert_id, "up", &up);
                 }
-                let t_c = Instant::now();
                 let gated = self.backend.swiglu(&gate, &up)?;
                 if let Some(obs) = expert_observer.as_deref_mut() {
                     obs(layer_idx, batch.expert_id, "swiglu", &gated);
                 }
-                let down_w = group_lease.get(er.down).expect("leased cached expert down");
-                let exp_out = self.backend.linear(&gated, down_w, None)?;
-                expert_compute_ns =
-                    expert_compute_ns.saturating_add(t_c.elapsed().as_nanos() as u64);
+                gated_list.push(gated);
+            }
+            let down_ops: Vec<BatchLinearOp<'_, B::Tensor, B::Weight>> = plan
+                .active_batches
+                .iter()
+                .zip(gated_list.iter())
+                .map(|(batch, gated)| {
+                    let er = &experts[batch.expert_id];
+                    let down_w = group_lease.get(er.down).expect("leased cached expert down");
+                    BatchLinearOp::new(gated, down_w, None)
+                })
+                .collect();
+            let down_outs = self.backend.linear_batch(&down_ops)?;
+            expert_compute_ns = expert_compute_ns.saturating_add(t_c.elapsed().as_nanos() as u64);
+
+            for (batch, exp_out) in plan.active_batches.iter().zip(down_outs) {
                 if let Some(obs) = expert_observer.as_deref_mut() {
                     obs(layer_idx, batch.expert_id, "down", &exp_out);
                 }
@@ -1299,7 +1395,149 @@ impl<B: Backend> DecoderModel<B> {
             drop(group_lease);
         } else if group_moe_tokens {
             let batch_count = plan.active_batches.len();
-            for (batch_pos, batch) in plan.active_batches.iter().enumerate() {
+            let mut batch_pos = 0usize;
+            while batch_pos < batch_count {
+                // Budget-aware wave formation: pack consecutive selected experts
+                // into a concurrent execution wave ONLY when their combined weight
+                // footprint fits cleanly within the remaining dynamic residency
+                // budget (and cap wave width to 4 experts to bound activation memory).
+                // Automatically falls back to bounded single-expert sequential
+                // acquisition whenever concurrent acquisition would exceed budget.
+                let mut wave_end = batch_pos + 1;
+                if full_layer_mode && seq_len > 1 && batch_pos + 1 < batch_count {
+                    // Preserve half of dynamic_budget as headroom for in-flight
+                    // prefetch / temporary I/O buffers when acquiring non-resident
+                    // experts concurrently; already-resident experts need zero new
+                    // budget bytes.
+                    let all_already_resident = |er: &ExpertRoleOwners| {
+                        er.unique_owners.iter().all(|&id| mgr.is_owner_resident(id))
+                    };
+                    let wave_cap = dynamic_budget / 2;
+                    let first_er = &experts[plan.active_batches[batch_pos].expert_id];
+                    let mut wave_bytes = if all_already_resident(first_er) {
+                        0
+                    } else {
+                        first_er.unique_bytes
+                    };
+                    let mut wave_total_bytes = first_er.unique_bytes;
+                    while wave_end < batch_count && (wave_end - batch_pos) < 4 {
+                        let next_er = &experts[plan.active_batches[wave_end].expert_id];
+                        let next_new = if all_already_resident(next_er) {
+                            0
+                        } else {
+                            next_er.unique_bytes
+                        };
+                        if wave_total_bytes.saturating_add(next_er.unique_bytes) <= dynamic_budget
+                            && wave_bytes.saturating_add(next_new) <= wave_cap
+                        {
+                            wave_bytes = wave_bytes.saturating_add(next_new);
+                            wave_total_bytes =
+                                wave_total_bytes.saturating_add(next_er.unique_bytes);
+                            wave_end += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+
+                if wave_end - batch_pos >= 2 {
+                    let wave = &plan.active_batches[batch_pos..wave_end];
+                    let mut wave_owners = Vec::with_capacity(wave.len() * 3);
+                    let mut wave_inputs = Vec::with_capacity(wave.len());
+                    let mut wave_io_bytes = 0u64;
+                    for b in wave {
+                        let er = &experts[b.expert_id];
+                        expert_param_bytes = expert_param_bytes.saturating_add(er.unique_bytes);
+                        wave_owners.extend_from_slice(&er.unique_owners);
+                        let t_disp = Instant::now();
+                        let inp = self.backend.gather_rows(normed, &b.token_indices)?;
+                        token_dispatch_ns =
+                            token_dispatch_ns.saturating_add(t_disp.elapsed().as_nanos() as u64);
+                        wave_io_bytes = wave_io_bytes.saturating_add(
+                            (b.token_indices.len() * hidden_size * std::mem::size_of::<f32>() * 2)
+                                as u64,
+                        );
+                        wave_inputs.push(inp);
+                    }
+                    peak_gather_scatter_bytes = peak_gather_scatter_bytes.max(wave_io_bytes);
+
+                    let wave_lease = mgr.acquire_owners(&wave_owners, &self.backend)?;
+                    if wave_end < batch_count {
+                        let next_exp = &experts[plan.active_batches[wave_end].expert_id];
+                        mgr.schedule_prefetch(next_exp.unique_owners.clone());
+                    } else {
+                        mgr.schedule_next_stage_prefetch(ExecutionStage::Layer(layer_idx));
+                    }
+
+                    let t_comp = Instant::now();
+                    let mut gu_ops = Vec::with_capacity(wave.len() * 2);
+                    for (b, inp) in wave.iter().zip(wave_inputs.iter()) {
+                        let er = &experts[b.expert_id];
+                        gu_ops.push(BatchLinearOp::new(
+                            inp,
+                            wave_lease.get(er.gate).expect("leased wave expert gate"),
+                            None,
+                        ));
+                        gu_ops.push(BatchLinearOp::new(
+                            inp,
+                            wave_lease.get(er.up).expect("leased wave expert up"),
+                            None,
+                        ));
+                    }
+                    let gu_outs = self.backend.linear_batch(&gu_ops)?;
+                    drop(wave_inputs);
+
+                    let mut gated_list = Vec::with_capacity(wave.len());
+                    let mut gu_iter = gu_outs.into_iter();
+                    for b in wave {
+                        let gate = gu_iter.next().expect("wave gate output");
+                        let up = gu_iter.next().expect("wave up output");
+                        if let Some(obs) = expert_observer.as_deref_mut() {
+                            obs(layer_idx, b.expert_id, "gate", &gate);
+                            obs(layer_idx, b.expert_id, "up", &up);
+                        }
+                        let gated = self.backend.swiglu(&gate, &up)?;
+                        if let Some(obs) = expert_observer.as_deref_mut() {
+                            obs(layer_idx, b.expert_id, "swiglu", &gated);
+                        }
+                        gated_list.push(gated);
+                    }
+                    let down_ops: Vec<BatchLinearOp<'_, B::Tensor, B::Weight>> = wave
+                        .iter()
+                        .zip(gated_list.iter())
+                        .map(|(b, gated)| {
+                            let er = &experts[b.expert_id];
+                            BatchLinearOp::new(
+                                gated,
+                                wave_lease.get(er.down).expect("leased wave expert down"),
+                                None,
+                            )
+                        })
+                        .collect();
+                    let down_outs = self.backend.linear_batch(&down_ops)?;
+                    expert_compute_ns =
+                        expert_compute_ns.saturating_add(t_comp.elapsed().as_nanos() as u64);
+                    drop(wave_lease);
+
+                    for (b, exp_out) in wave.iter().zip(down_outs) {
+                        if let Some(obs) = expert_observer.as_deref_mut() {
+                            obs(layer_idx, b.expert_id, "down", &exp_out);
+                        }
+                        let t_agg = Instant::now();
+                        self.backend.scatter_add_weighted_rows(
+                            &mut moe_accum,
+                            &exp_out,
+                            &b.token_indices,
+                            &b.weights,
+                        )?;
+                        expert_aggregation_ns =
+                            expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+                    }
+                    batch_pos = wave_end;
+                    continue;
+                }
+
+                let batch = &plan.active_batches[batch_pos];
                 let exp_roles = &experts[batch.expert_id];
                 expert_param_bytes = expert_param_bytes.saturating_add(exp_roles.unique_bytes);
 
@@ -1345,6 +1583,7 @@ impl<B: Backend> DecoderModel<B> {
                 )?;
                 expert_aggregation_ns =
                     expert_aggregation_ns.saturating_add(t_agg.elapsed().as_nanos() as u64);
+                batch_pos += 1;
             }
         } else {
             // Un-grouped per-token execution for Workload E baseline comparisons.
@@ -1863,7 +2102,7 @@ impl<B: Backend> DecoderModel<B> {
                 let (router_logits, router_projection_ns) = {
                     let r_lease = mgr.acquire_owner(*router, &self.backend)?;
                     let t_r = Instant::now();
-                    let r_tensor = self.backend.linear(&normed, r_lease.weight(), None)?;
+                    let r_tensor = self.backend.linear_exact(&normed, r_lease.weight(), None)?;
                     let logits = self.backend.tensor_to_f32_vec(&r_tensor)?;
                     let r_ns = t_r.elapsed().as_nanos() as u64;
                     observe(Some(layer_idx), "router_logits", &r_tensor);
@@ -2123,7 +2362,8 @@ impl<B: Backend> DecoderModel<B> {
                                 observe(Some(layer_idx), "ffn_norm", &ffn_in);
 
                                 let t_r = Instant::now();
-                                let r_tensor = self.backend.linear(&ffn_in, router_w, None)?;
+                                let r_tensor =
+                                    self.backend.linear_exact(&ffn_in, router_w, None)?;
                                 let logits = self.backend.tensor_to_f32_vec(&r_tensor)?;
                                 let r_ns = t_r.elapsed().as_nanos() as u64;
                                 observe(Some(layer_idx), "router_logits", &r_tensor);

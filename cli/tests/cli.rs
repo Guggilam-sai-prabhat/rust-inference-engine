@@ -750,6 +750,60 @@ fn cli_generate_executes_quantized_rif_cached_and_uncached_identically() {
     assert!(err_sc.contains("mode=scalar"), "{err_sc}");
     assert!(err_sc.contains("workers=1 bg_threads=0"), "{err_sc}");
 
+    // Verify `--cpu-mode simd` alias and `--cpu-mode int-dot` opt-in execution + diagnostics.
+    let simd_alias = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--max-new-tokens",
+        "6",
+        "--ignore-eos",
+        "--cpu-mode",
+        "simd",
+        "--threads",
+        "2",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert!(simd_alias.status.success());
+    assert_eq!(simd_alias.stdout, opt_4t.stdout);
+    let err_simd = String::from_utf8(simd_alias.stderr).unwrap();
+    assert!(err_simd.contains("mode=optimized"), "{err_simd}");
+    assert!(err_simd.contains("int_dot_active=false"), "{err_simd}");
+
+    let int_dot_run = cli(&[
+        "generate",
+        "--model",
+        model_str,
+        "--prompt",
+        "abc",
+        "--max-new-tokens",
+        "6",
+        "--ignore-eos",
+        "--cpu-mode",
+        "int-dot",
+        "--threads",
+        "2",
+        "--snapshot-dir",
+        snap_str,
+    ]);
+    assert!(
+        int_dot_run.status.success(),
+        "int-dot CLI failed: {}",
+        String::from_utf8_lossy(&int_dot_run.stderr)
+    );
+    let int_stdout = String::from_utf8(int_dot_run.stdout).unwrap();
+    assert!(
+        !int_stdout.contains("[engine]"),
+        "diagnostics must never pollute stdout: {int_stdout:?}"
+    );
+    let err_int = String::from_utf8(int_dot_run.stderr).unwrap();
+    assert!(err_int.contains("mode=int-dot"), "{err_int}");
+    assert!(err_int.contains("act_pack_calls="), "{err_int}");
+    assert!(err_int.contains("peak_temp_act_quant_bytes="), "{err_int}");
+
     // Verify that `mapped` residency is isolated from default CLI execution unless explicitly opted in.
     let gated_mapped = cli(&[
         "generate",

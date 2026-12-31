@@ -32,7 +32,7 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
                        [--weight-memory-budget <N> | --max-weight-bytes <N>]
                        [--weight-prefetch-depth <N>] [--hybrid-cache-policy <pinned|lru|expert-aware>]
                        [--max-kv-cache-bytes <N>] [--uncached]
-                       [--cpu-mode <auto|scalar|optimized>]
+                       [--cpu-mode <auto|scalar|simd|optimized|int-dot>]
                        [--threads <auto|N>] [--threads-prefill <N>] [--threads-decode <N>]
                        [--temperature <F>] [--top-k <N>] [--top-p <F>]
                        [--repetition-penalty <F>] [--seed <U64>] [--stop <TEXT>]...
@@ -317,7 +317,7 @@ fn parse() -> Result<Option<Arguments>, String> {
             }
             "--cpu-mode" if !cpu_mode_set => {
                 gen.cpu_mode = CpuExecutionMode::parse_str(utf8()?)
-                    .ok_or("--cpu-mode requires one of: auto, scalar, optimized")?;
+                    .ok_or("--cpu-mode requires one of: auto, scalar, simd, optimized, int-dot")?;
                 cpu_mode_set = true;
             }
             "--threads" if !threads_set => {
@@ -783,13 +783,20 @@ fn run_generate(
     } else {
         "est"
     };
+    let int_dot_encs: Vec<&str> = krep
+        .supported_int_dot_encodings
+        .iter()
+        .map(|e| e.name())
+        .collect();
     writeln!(
         stderr,
-        "[engine] cpu: arch={} mode={} tier={} best_hw_tier={} threads_cfg={} workers={} bg_threads={} decode_threads={} prefill_threads={} physical_cores={}({}) logical_threads={} kv_layout={} attn_algo={} attn_tile={} grouped_proj={} features=[{}] transformed_weight_bytes={} peak_temp_buffer_bytes={} peak_worker_scratch_bytes={} peak_attn_scratch_bytes={} rope_table_bytes={} buffer_pool_peak_bytes={}",
+        "[engine] cpu: arch={} mode={} tier={} best_hw_tier={} int_dot_active={} supported_int_dot=[{}] threads_cfg={} workers={} bg_threads={} decode_threads={} prefill_threads={} physical_cores={}({}) logical_threads={} kv_layout={} attn_algo={} attn_tile={} grouped_proj={} features=[{}] int_dot_calls={} exact_simd_calls={} scalar_calls={} dense_exact_calls={} int_dot_fallbacks={} act_pack_calls={} act_pack_reuses={} transformed_weight_bytes={} peak_temp_buffer_bytes={} peak_temp_act_quant_bytes={} peak_worker_scratch_bytes={} peak_attn_scratch_bytes={} rope_table_bytes={} buffer_pool_peak_bytes={}",
         krep.capabilities.arch,
         krep.execution_mode,
         krep.active_tier,
         krep.capabilities.best_hardware_tier,
+        krep.int_dot_active,
+        int_dot_encs.join(","),
         krep.configured_threads,
         krep.worker_count,
         krep.background_threads,
@@ -803,8 +810,16 @@ fn run_generate(
         krep.attention_tile_size,
         krep.grouped_projections_enabled,
         krep.capabilities.runtime_feature_names().join(","),
+        krep.quant_int_dot_calls,
+        krep.quant_exact_simd_calls,
+        krep.quant_scalar_calls,
+        krep.dense_exact_calls,
+        krep.int_dot_fallback_to_exact_calls,
+        krep.activation_pack_calls,
+        krep.activation_pack_reuses,
         krep.transformed_weight_bytes,
         krep.peak_temp_buffer_bytes,
+        krep.peak_temp_act_quant_bytes,
         krep.peak_worker_scratch_bytes,
         krep.peak_attention_scratch_bytes,
         krep.rope_table_bytes,

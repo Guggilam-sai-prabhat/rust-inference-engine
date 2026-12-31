@@ -40,6 +40,12 @@ pub enum ProfileOp {
     QuantizedMatvec,
     /// Layer quantized matrix-matrix product (`matmul`, `m > 1`, excluding vocab head).
     QuantizedMatmul,
+    /// Layer quantized native integer SIMD `matvec` (`FastIntDotSimd`).
+    QuantizedIntDotMatvec,
+    /// Layer quantized native integer SIMD `matmul` (`FastIntDotSimd`).
+    QuantizedIntDotMatmul,
+    /// Temporary activation quantization/packing sub-stage (`Q8_0` / `Q8_K` blocks).
+    ActivationQuantPack,
     /// Quantized block decoding sub-stage (inside quantized matvec/matmul/embedding/vocab).
     QuantizedBlockDecode,
     /// RMSNorm (layer attention_norm, ffn_norm, output_norm, Dhir Q/K norm).
@@ -89,12 +95,15 @@ pub enum ProfileOp {
 }
 
 impl ProfileOp {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 31] = [
         Self::EmbeddingLookup,
         Self::DenseMatvec,
         Self::DenseMatmul,
         Self::QuantizedMatvec,
         Self::QuantizedMatmul,
+        Self::QuantizedIntDotMatvec,
+        Self::QuantizedIntDotMatmul,
+        Self::ActivationQuantPack,
         Self::GroupedLinearProjection,
         Self::QuantizedBlockDecode,
         Self::RmsNorm,
@@ -127,6 +136,9 @@ impl ProfileOp {
             Self::DenseMatmul => "dense_matmul",
             Self::QuantizedMatvec => "quantized_matvec",
             Self::QuantizedMatmul => "quantized_matmul",
+            Self::QuantizedIntDotMatvec => "quantized_int_dot_matvec",
+            Self::QuantizedIntDotMatmul => "quantized_int_dot_matmul",
+            Self::ActivationQuantPack => "activation_quant_pack",
             Self::GroupedLinearProjection => "grouped_linear_projection",
             Self::QuantizedBlockDecode => "quantized_block_decode",
             Self::RmsNorm => "rms_norm",
@@ -211,6 +223,8 @@ impl CpuProfileSnapshot {
             ProfileOp::DenseMatmul,
             ProfileOp::QuantizedMatvec,
             ProfileOp::QuantizedMatmul,
+            ProfileOp::QuantizedIntDotMatvec,
+            ProfileOp::QuantizedIntDotMatmul,
             ProfileOp::GroupedLinearProjection,
             ProfileOp::VocabOutputProjection,
             ProfileOp::RmsNorm,

@@ -133,6 +133,21 @@ Runtime Milestone 5D.4 generalizes the architecture profile, tokenizer, residenc
    - `CpuKernelDispatcher::quant_matmul_prepacked` keeps `ms == 1` remainder strips of multi-token `matmul` on the blocked GEMM kernel (preserving `matvec_parallel` for true `m == 1` decode), ensuring `100%` bit-exact `1T`/`2T`/`4T`/`8T` determinism across wide vocabulary matrices (`V = 151,936`).
    - `engine generate --weight-residency mapped` now fails closed unless `--allow-experimental-mapped` is explicitly supplied, pending maintainer approval of the unsafe mapping boundary audited in [mapped-storage-safety-review.md](../validation/runtime-5d4/mapped-storage-safety-review.md).
 
+## Runtime 5E advanced quantized CPU execution & final CPU optimization
+
+Runtime Milestone 5E completes CPU optimization while keeping RIF 1.1, admission preflight, residency contracts, and the hardware-neutral `Backend` boundary intact ([CPU Execution Modes](CPU_EXECUTION_MODES.md), [CPU Kernel Compatibility](CPU_KERNEL_COMPATIBILITY.md), [Activation Quantization](ACTIVATION_QUANTIZATION.md), [Runtime 5E Report](../validation/runtime-5e/report.md)):
+
+1. **Hardware-neutral batched & exact linear extensions (`engine-backend`, `engine-models`)**:
+   - Adds `BatchLinearOp<'a, T, W>` + `Backend::linear_batch` (with default sequential `Backend::linear` fallback) so `DecoderModel` batches independent sparse MoE expert projections (decode expert `down` projections and budget-headroom-bounded prefill expert waves) without exposing CPU scheduling internals.
+   - Adds `Backend::linear_exact` (defaulting to `Backend::linear`) so MoE router projections remain permanently on the exact numerical path even when opt-in approximate integer dot execution is enabled.
+2. **Dynamic workload-aware CPU scheduling (`engine-backend-cpu`)**:
+   - Extends `CpuThreadPool` and `CpuKernelDispatcher` with cost-weighted, projection-boundary-preserving dynamic tile work-stealing across mixed dense/quantized projections (`DirectSerial`, `IndependentParallel`, `GroupedDynamic`), atomic worker error cancellation, SMT oversubscription detection, and low-overhead worker imbalance telemetry — eliminating the Runtime 5D.4 grouped decode regression on `Dhir-2B`.
+3. **Complete 10/10 exact SIMD coverage & opt-in native integer SIMD dot products (`engine-cpu-kernels`, `engine-backend-cpu`, `engine-cli`)**:
+   - Completes native AVX2+FMA (+F16C) `ExactFp32Simd` fused `matvec` and `A_pack` `matmul` kernels across all ten RIF 1.1 block encodings (`Q4_0`, `Q4_1`, `Q5_0`, `Q5_1`, `Q8_0`, `Q2_K`, `Q3_K`, `Q4_K`, `Q5_K`, `Q6_K`) with zero persistent weight repacking (`transformed_weight_bytes == 0`).
+   - Adds explicitly opt-in `CpuExecutionMode::FastIntDotSimd` (`engine generate --cpu-mode int-dot`) with bit-exact temporary `Q8_0` / `Q8_K` activation packing (`[-127, +127]` saturation-free `VPMADDUBSW` proof), execution-scoped packing reuse across grouped projections, bounded scratch accounting (`<= 16 MiB` hard cap), and observable kernel-usage diagnostics. `Auto` remains `ExactFp32Simd`.
+4. **Vulkan Milestone 6 readiness**:
+   - Preserves the hardware-neutral `Backend`, `ExecutionCapabilities`, `WeightSource`, `SharedWeightBytes`, and `KvCache` traits cleanly without leaking CPU worker pools, head-major CPU layouts, or temporary `Q8_0`/`Q8_K` host buffers into `engine-models` or `engine-format` ([CPU Optimization Handoff](../validation/runtime-5e/cpu-optimization-handoff.md)).
+
 ## Dense and encoded access
 
 | Storage | Access contract |

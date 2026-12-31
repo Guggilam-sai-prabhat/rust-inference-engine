@@ -18,7 +18,8 @@ use crate::{CpuTensor, CpuWeight};
 use engine_backend::{BackendError, BlockEncoding, Result, WeightEncoding};
 use engine_cpu_kernels::{
     pack_activation_panel, Avx2FmaF16cToken, Avx2FmaToken, NeonToken, PackedActivationStrip,
-    GEMM_KC, GEMM_MC, GEMM_NC,
+    PackedQ8KActivations, PackedQ8_0Activations, GEMM_KC, GEMM_MC, GEMM_NC,
+    MAX_TEMP_ACT_QUANT_BYTES,
 };
 use engine_tensor::quant::{
     decode_q2_k_block, decode_q3_k_block, decode_q4_0_block, decode_q4_1_block, decode_q4_k_block,
@@ -26,7 +27,7 @@ use engine_tensor::quant::{
 };
 use engine_tensor::{bf16_bits_to_f32, f16_bits_to_f32, DType};
 use std::fmt;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -75,6 +76,176 @@ pub enum ParallelWorkload {
     VocabProjection,
     /// Multi-token prompt prefill projection (`M > 1`).
     PromptPrefill,
+}
+
+/// Scheduling strategy selected by the cost-aware grouped projection planner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupedScheduleStrategy {
+    /// Execute projections sequentially on the calling thread without waking the pool.
+    DirectSerial,
+    /// Dispatch each projection through its own independent parallel kernel path.
+    IndependentParallel,
+    /// Merge all projections into one cost-weighted dynamic tile queue on the pool.
+    GroupedDynamic,
+}
+
+/// Estimate relative computational cost per output row for workload-aware tile
+/// sizing across mixed dense and quantized weight encodings.
+#[inline]
+pub fn estimate_row_compute_cost(
+    encoding: WeightEncoding,
+    k: usize,
+    m: usize,
+    simd_tier: SimdTier,
+    int_dot_active: bool,
+) -> u64 {
+    let per_elem_weight: u64 = match (simd_tier, int_dot_active, encoding) {
+        (SimdTier::Scalar, _, WeightEncoding::Dense(_)) => 16,
+        (SimdTier::Scalar, _, WeightEncoding::Block(BlockEncoding::Q8_0)) => 24,
+        (SimdTier::Scalar, _, WeightEncoding::Block(BlockEncoding::Q4_0 | BlockEncoding::Q4_1)) => {
+            28
+        }
+        (SimdTier::Scalar, _, WeightEncoding::Block(BlockEncoding::Q5_0 | BlockEncoding::Q5_1)) => {
+            32
+        }
+        (SimdTier::Scalar, _, WeightEncoding::Block(BlockEncoding::Q4_K)) => 36,
+        (SimdTier::Scalar, _, WeightEncoding::Block(BlockEncoding::Q5_K | BlockEncoding::Q6_K)) => {
+            42
+        }
+        (SimdTier::Scalar, _, WeightEncoding::Block(BlockEncoding::Q2_K | BlockEncoding::Q3_K)) => {
+            48
+        }
+        (_, true, WeightEncoding::Block(BlockEncoding::Q4_0 | BlockEncoding::Q4_1)) => 6,
+        (_, true, WeightEncoding::Block(BlockEncoding::Q8_0)) => 6,
+        (_, true, WeightEncoding::Block(BlockEncoding::Q4_K)) => 7,
+        (_, true, WeightEncoding::Block(BlockEncoding::Q5_0 | BlockEncoding::Q5_1)) => 8,
+        (_, true, WeightEncoding::Block(BlockEncoding::Q5_K | BlockEncoding::Q6_K)) => 9,
+        (_, true, WeightEncoding::Block(BlockEncoding::Q2_K | BlockEncoding::Q3_K)) => 10,
+        (_, _, WeightEncoding::Dense(DType::BF16)) => 7,
+        (_, _, WeightEncoding::Dense(DType::F32)) => 8,
+        (_, _, WeightEncoding::Dense(DType::F16)) => 9,
+        (_, _, WeightEncoding::Dense(_)) => 10,
+        (_, _, WeightEncoding::Block(BlockEncoding::Q8_0)) => 10,
+        (_, _, WeightEncoding::Block(BlockEncoding::Q4_0 | BlockEncoding::Q4_1)) => 16,
+        (_, _, WeightEncoding::Block(BlockEncoding::Q6_K)) => 18,
+        (_, _, WeightEncoding::Block(BlockEncoding::Q4_K)) => 20,
+        (_, _, WeightEncoding::Block(BlockEncoding::Q5_0 | BlockEncoding::Q5_1)) => 22,
+        (_, _, WeightEncoding::Block(BlockEncoding::Q5_K)) => 24,
+        (_, _, WeightEncoding::Block(BlockEncoding::Q3_K)) => 26,
+        (_, _, WeightEncoding::Block(BlockEncoding::Q2_K)) => 28,
+    };
+    (k.max(1) as u64)
+        .saturating_mul(m.max(1) as u64)
+        .saturating_mul(per_elem_weight)
+}
+
+/// Cost-aware choice between direct serial execution, independent parallel
+/// projection dispatch, and unified dynamic grouped scheduling.
+pub fn choose_grouped_strategy(
+    encodings_and_rows: &[(WeightEncoding, usize)],
+    m: usize,
+    k: usize,
+    max_workers: usize,
+    simd_tier: SimdTier,
+    int_dot_active: bool,
+    grouped_enabled: bool,
+) -> GroupedScheduleStrategy {
+    if encodings_and_rows.is_empty() || m == 0 || k == 0 {
+        return GroupedScheduleStrategy::DirectSerial;
+    }
+    let total_rows: usize = encodings_and_rows
+        .iter()
+        .fold(0usize, |acc, &(_, n)| acc.saturating_add(n));
+    if max_workers <= 1 || total_rows == 0 {
+        return GroupedScheduleStrategy::DirectSerial;
+    }
+    let total_cost: u64 = encodings_and_rows.iter().fold(0u64, |acc, &(enc, n_p)| {
+        acc.saturating_add((n_p as u64).saturating_mul(estimate_row_compute_cost(
+            enc,
+            k,
+            m,
+            simd_tier,
+            int_dot_active,
+        )))
+    });
+    let min_parallel_cost: u64 = if m == 1 {
+        (MATVEC_MIN_PARALLEL_MACS as u64) * 8
+    } else {
+        (MATMUL_MIN_PARALLEL_MACS as u64) * 8
+    };
+    if total_cost < min_parallel_cost || (m == 1 && total_rows < 16) {
+        return GroupedScheduleStrategy::DirectSerial;
+    }
+    if !grouped_enabled || encodings_and_rows.len() <= 1 {
+        return GroupedScheduleStrategy::IndependentParallel;
+    }
+    // Very wide output heads (e.g. multiple vocabulary projections) exceed
+    // grouped scratch efficiency; execute independently so each projection
+    // streams with dedicated DRAM alignment.
+    let all_vocab_scale = encodings_and_rows
+        .iter()
+        .all(|&(_, n_p)| n_p >= VOCAB_PROJ_MIN_ROWS);
+    if all_vocab_scale && m == 1 {
+        return GroupedScheduleStrategy::IndependentParallel;
+    }
+    GroupedScheduleStrategy::GroupedDynamic
+}
+
+/// Build cost-weighted, projection-boundary-preserving, `NR`-aligned tiles
+/// `(proj_idx, row_start, row_end)` across heterogeneous projections.
+pub(crate) fn build_cost_weighted_tiles(
+    proj_rows_and_cost: &[(usize, u64)],
+    workers: usize,
+    is_smt: bool,
+    is_matmul: bool,
+) -> Vec<(usize, usize, usize)> {
+    let total_cost: u64 = proj_rows_and_cost.iter().fold(0u64, |acc, &(n_p, rc)| {
+        acc.saturating_add((n_p as u64).saturating_mul(rc.max(1)))
+    });
+    if total_cost == 0 {
+        return Vec::new();
+    }
+    let target_tiles: usize = if is_matmul || is_smt {
+        (workers.saturating_mul(6)).clamp(16, 96)
+    } else {
+        (workers.saturating_mul(4)).clamp(8, 64)
+    };
+    let target_tile_cost = (total_cost / (target_tiles as u64)).max(1);
+    let mut tiles = Vec::with_capacity(target_tiles + proj_rows_and_cost.len());
+    for (p_idx, &(n_p, row_cost)) in proj_rows_and_cost.iter().enumerate() {
+        if n_p == 0 {
+            continue;
+        }
+        let align = if is_matmul {
+            if n_p >= 16 {
+                16
+            } else if n_p >= 2 {
+                2
+            } else {
+                1
+            }
+        } else if n_p >= 16 {
+            16
+        } else if n_p >= 4 {
+            4
+        } else {
+            1
+        };
+        let raw_rows = (target_tile_cost / row_cost.max(1)) as usize;
+        let step = raw_rows
+            .max(align)
+            .div_ceil(align)
+            .saturating_mul(align)
+            .min(n_p)
+            .max(1);
+        let mut r0 = 0usize;
+        while r0 < n_p {
+            let r1 = (r0 + step).min(n_p);
+            tiles.push((p_idx, r0, r1));
+            r0 = r1;
+        }
+    }
+    tiles
 }
 
 /// Partition axis chosen for a parallel `matmul`.
@@ -179,18 +350,24 @@ pub(crate) fn plan_matmul_workers(
 /// Explicit execution mode controlling CPU kernel dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CpuExecutionMode {
-    /// Automatically select the highest supported optimized kernel tier via
+    /// Automatically select the highest supported exact FP32 SIMD kernel tier via
     /// runtime CPU feature detection, falling back cleanly to scalar kernels
     /// on unsupported hardware or unspecialized encodings.
+    ///
+    /// Never automatically enables approximate integer dot products (`FastIntDotSimd`).
     #[default]
     Auto,
     /// Force the exact `#![forbid(unsafe_code)]` scalar reference implementation
     /// (`SimdTier::Scalar`) for all dense and quantized operators.
     ScalarReference,
     /// Explicitly request optimized `ExactFp32Simd` execution (with safe
-    /// per-operator fallback to scalar where hardware lacks SIMD or an encoding
-    /// uses the scalar fallback).
+    /// per-operator fallback to scalar where hardware lacks SIMD).
     Optimized,
+    /// Explicitly opt-in native integer SIMD dot product execution using
+    /// temporary quantized `Q8_0`/`Q8_K` activations on quantized weights
+    /// (`--cpu-mode int-dot`), preserving exact FP32 computation for dense
+    /// weights, RMSNorm, RoPE, attention, SwiGLU, KV cache, and MoE routers.
+    FastIntDotSimd,
 }
 
 impl CpuExecutionMode {
@@ -199,6 +376,7 @@ impl CpuExecutionMode {
             Self::Auto => "auto",
             Self::ScalarReference => "scalar",
             Self::Optimized => "optimized",
+            Self::FastIntDotSimd => "int-dot",
         }
     }
 
@@ -206,7 +384,8 @@ impl CpuExecutionMode {
         match s {
             "auto" => Some(Self::Auto),
             "scalar" | "scalar-ref" | "reference" => Some(Self::ScalarReference),
-            "optimized" | "opt" | "simd" | "fp32-simd" => Some(Self::Optimized),
+            "optimized" | "opt" | "simd" | "fp32-simd" | "exact-simd" => Some(Self::Optimized),
+            "int-dot" | "fast-int-dot" | "fast_int_dot" | "intdot" => Some(Self::FastIntDotSimd),
             _ => None,
         }
     }
@@ -240,6 +419,15 @@ pub struct CpuKernelReport {
     pub dense_matmul: [(DType, &'static str); 3],
     pub quant_matvec: [(BlockEncoding, &'static str); 10],
     pub quant_matmul: [(BlockEncoding, &'static str); 10],
+    /// Selected integer SIMD dot-product kernel names (when `int-dot` mode is supported).
+    pub quant_int_dot_matvec: [(BlockEncoding, &'static str); 10],
+    pub quant_int_dot_matmul: [(BlockEncoding, &'static str); 10],
+    /// True when `FastIntDotSimd` is requested AND active on this CPU tier.
+    pub int_dot_active: bool,
+    /// True when unsupported `FastIntDotSimd` requests fail instead of falling back to exact SIMD.
+    pub strict_int_dot_policy: bool,
+    /// Quantized block encodings with native integer SIMD kernels on this backend's active tier.
+    pub supported_int_dot_encodings: &'static [BlockEncoding],
     /// Selected elementwise kernel names (`rms_norm` for F32/F16/BF16, `swiglu`, `rope`, `add`).
     pub rms_norm_kernels: [(DType, &'static str); 3],
     pub swiglu_kernel: &'static str,
@@ -258,6 +446,8 @@ pub struct CpuKernelReport {
     pub transformed_weight_bytes: u64,
     /// Peak per-worker activation packing buffer memory (`A_pack`, bounded `<= 66 KiB`).
     pub peak_temp_buffer_bytes: u64,
+    /// Peak temporary quantized activation packing buffer memory (`Q8_0`/`Q8_K` blocks).
+    pub peak_temp_act_quant_bytes: u64,
     /// Aggregate peak per-worker scratch memory across all workers (`a_pack` +
     /// private output/attention scratch).
     pub peak_worker_scratch_bytes: u64,
@@ -277,6 +467,14 @@ pub struct CpuKernelReport {
     pub parallel_dispatches: u64,
     /// Cumulative number of inline single-threaded executions.
     pub serial_executions: u64,
+    /// Observable operator-level kernel dispatch counters.
+    pub dense_exact_calls: u64,
+    pub quant_scalar_calls: u64,
+    pub quant_exact_simd_calls: u64,
+    pub quant_int_dot_calls: u64,
+    pub int_dot_fallback_to_exact_calls: u64,
+    pub activation_pack_calls: u64,
+    pub activation_pack_reuses: u64,
 }
 
 impl CpuKernelReport {
@@ -307,26 +505,86 @@ impl CpuKernelReport {
             .find(|(e, _)| *e == encoding)
             .map_or("scalar-ref", |(_, name)| *name)
     }
+
+    pub fn quant_int_dot_matvec_kernel(&self, encoding: BlockEncoding) -> &'static str {
+        self.quant_int_dot_matvec
+            .iter()
+            .find(|(e, _)| *e == encoding)
+            .map_or("unsupported", |(_, name)| *name)
+    }
+
+    pub fn quant_int_dot_matmul_kernel(&self, encoding: BlockEncoding) -> &'static str {
+        self.quant_int_dot_matmul
+            .iter()
+            .find(|(e, _)| *e == encoding)
+            .map_or("unsupported", |(_, name)| *name)
+    }
+}
+
+/// Low-overhead per-backend kernel dispatch and activation packing reuse counters.
+#[derive(Debug, Default)]
+pub(crate) struct DispatchCounters {
+    pub dense_exact_calls: AtomicU64,
+    pub quant_scalar_calls: AtomicU64,
+    pub quant_exact_simd_calls: AtomicU64,
+    pub quant_int_dot_calls: AtomicU64,
+    pub int_dot_fallback_to_exact_calls: AtomicU64,
+    pub activation_pack_calls: AtomicU64,
+    pub activation_pack_reuses: AtomicU64,
+    pub peak_temp_act_quant_bytes: AtomicU64,
+}
+
+/// Execution-scoped temporary packed activations shared read-only across workers
+/// and compatible same-input grouped projections (`Q/K/V`, `Gate/Up`, MoE experts)
+/// strictly for the lifetime of a single operator call.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedPackedActivations {
+    pub q8_0: Option<Arc<PackedQ8_0Activations>>,
+    pub q8_k: Option<Arc<PackedQ8KActivations>>,
+    pub pack_ns: u64,
+    pub packed_bytes: u64,
+}
+
+#[inline]
+pub(crate) fn block_encoding_uses_q8_k(enc: BlockEncoding) -> bool {
+    matches!(
+        enc,
+        BlockEncoding::Q2_K
+            | BlockEncoding::Q3_K
+            | BlockEncoding::Q4_K
+            | BlockEncoding::Q5_K
+            | BlockEncoding::Q6_K
+    )
 }
 
 /// Immutable per-backend kernel dispatcher resolved once at backend creation.
 #[derive(Debug, Clone)]
 pub(crate) struct CpuKernelDispatcher {
     mode: CpuExecutionMode,
+    strict_int_dot_policy: bool,
+    max_temp_act_quant_bytes: usize,
     capabilities: CpuCapabilities,
     active_tier: SimdTier,
     avx2_fma_f16c: Option<Avx2FmaF16cToken>,
     avx2_fma: Option<Avx2FmaToken>,
     neon: Option<NeonToken>,
+    counters: Arc<DispatchCounters>,
 }
 
 impl CpuKernelDispatcher {
-    pub(crate) fn new(mode: CpuExecutionMode, tier_override: Option<SimdTier>) -> Self {
+    pub(crate) fn new(
+        mode: CpuExecutionMode,
+        tier_override: Option<SimdTier>,
+        strict_int_dot_policy: bool,
+        max_temp_act_quant_bytes: usize,
+    ) -> Self {
         let mut capabilities = CpuCapabilities::detect().clone();
 
         let (active_tier, avx2_fma_f16c, avx2_fma, neon) = match mode {
             CpuExecutionMode::ScalarReference => (SimdTier::Scalar, None, None, None),
-            CpuExecutionMode::Auto | CpuExecutionMode::Optimized => {
+            CpuExecutionMode::Auto
+            | CpuExecutionMode::Optimized
+            | CpuExecutionMode::FastIntDotSimd => {
                 let target_tier = match tier_override {
                     Some(req) => capabilities
                         .resolve_tier(req, true)
@@ -371,11 +629,177 @@ impl CpuKernelDispatcher {
 
         Self {
             mode,
+            strict_int_dot_policy,
+            max_temp_act_quant_bytes: max_temp_act_quant_bytes.min(MAX_TEMP_ACT_QUANT_BYTES),
             capabilities,
             active_tier,
             avx2_fma_f16c,
             avx2_fma,
             neon,
+            counters: Arc::new(DispatchCounters::default()),
+        }
+    }
+
+    /// Return a shallow dispatcher clone forced onto the exact path
+    /// (`FastIntDotSimd -> Optimized`, preserving `ScalarReference`) while
+    /// sharing the same observable counters. Used by MoE router projections
+    /// (`Backend::linear_exact`).
+    pub(crate) fn exact_clone(&self) -> Self {
+        let mut cloned = self.clone();
+        if cloned.mode == CpuExecutionMode::FastIntDotSimd {
+            cloned.mode = CpuExecutionMode::Optimized;
+        }
+        cloned
+    }
+
+    pub(crate) fn int_dot_active(&self) -> bool {
+        self.mode == CpuExecutionMode::FastIntDotSimd && self.avx2_fma.is_some()
+    }
+
+    pub(crate) fn peak_temp_act_quant_bytes(&self) -> u64 {
+        self.counters
+            .peak_temp_act_quant_bytes
+            .load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn reset_temp_act_quant_peak(&self) {
+        self.counters
+            .peak_temp_act_quant_bytes
+            .store(0, Ordering::Relaxed);
+    }
+
+    /// Pack temporary `Q8_0` and/or `Q8_K` activations once for a set of
+    /// compatible projections sharing the exact same immutable input `x`
+    /// (`[rows, k]`), tracking packing reuse and handling fallback/strict policy.
+    pub(crate) fn try_pack_for_encodings(
+        &self,
+        op: &'static str,
+        x: &[f32],
+        rows: usize,
+        k: usize,
+        encodings: &[WeightEncoding],
+        measure_time: bool,
+    ) -> Result<Option<SharedPackedActivations>> {
+        if self.mode != CpuExecutionMode::FastIntDotSimd || rows == 0 || k == 0 {
+            return Ok(None);
+        }
+        let mut count_q8_0 = 0usize;
+        let mut count_q8_k = 0usize;
+        for &enc in encodings {
+            if let WeightEncoding::Block(b) = enc {
+                if block_encoding_uses_q8_k(b) {
+                    count_q8_k += 1;
+                } else {
+                    count_q8_0 += 1;
+                }
+            }
+        }
+        if count_q8_0 == 0 && count_q8_k == 0 {
+            return Ok(None);
+        }
+
+        #[cfg(target_arch = "x86_64")]
+        let Some(tok) = self.avx2_fma
+        else {
+            if self.strict_int_dot_policy {
+                return Err(BackendError::InvalidArgument {
+                    op,
+                    message: format!(
+                        "strict int-dot policy enabled, but active CPU tier {} lacks AVX2+FMA integer dot kernels",
+                        self.active_tier
+                    ),
+                });
+            }
+            self.counters
+                .int_dot_fallback_to_exact_calls
+                .fetch_add((count_q8_0 + count_q8_k) as u64, Ordering::Relaxed);
+            return Ok(None);
+        };
+
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            if self.strict_int_dot_policy {
+                return Err(BackendError::InvalidArgument {
+                    op,
+                    message: format!(
+                        "strict int-dot policy enabled, but active CPU tier {} lacks native integer dot kernels",
+                        self.active_tier
+                    ),
+                });
+            }
+            self.counters
+                .int_dot_fallback_to_exact_calls
+                .fetch_add((count_q8_0 + count_q8_k) as u64, Ordering::Relaxed);
+            return Ok(None);
+        }
+
+        #[cfg(target_arch = "x86_64")]
+        {
+            let t0 = measure_time.then(Instant::now);
+            let max_b = self.max_temp_act_quant_bytes;
+            let q8_0 = if count_q8_0 > 0 {
+                match engine_cpu_kernels::avx2::pack_q8_0_activations(tok, x, rows, k, max_b) {
+                    Ok(p) => Some(Arc::new(p)),
+                    Err(err) => {
+                        if self.strict_int_dot_policy {
+                            return Err(BackendError::InvalidArgument {
+                                op,
+                                message: format!("strict int-dot activation packing failed: {err}"),
+                            });
+                        }
+                        self.counters
+                            .int_dot_fallback_to_exact_calls
+                            .fetch_add((count_q8_0 + count_q8_k) as u64, Ordering::Relaxed);
+                        return Ok(None);
+                    }
+                }
+            } else {
+                None
+            };
+            let used_b = q8_0.as_ref().map_or(0, |p| p.byte_len());
+            let q8_k = if count_q8_k > 0 {
+                let rem_b = max_b.saturating_sub(used_b);
+                match engine_cpu_kernels::avx2::pack_q8_k_activations(tok, x, rows, k, rem_b) {
+                    Ok(p) => Some(Arc::new(p)),
+                    Err(err) => {
+                        if self.strict_int_dot_policy {
+                            return Err(BackendError::InvalidArgument {
+                                op,
+                                message: format!("strict int-dot activation packing failed: {err}"),
+                            });
+                        }
+                        self.counters
+                            .int_dot_fallback_to_exact_calls
+                            .fetch_add((count_q8_0 + count_q8_k) as u64, Ordering::Relaxed);
+                        return Ok(None);
+                    }
+                }
+            } else {
+                None
+            };
+
+            let packed_bytes = (used_b + q8_k.as_ref().map_or(0, |p| p.byte_len())) as u64;
+            let pack_ns = t0.map_or(0, |t| t.elapsed().as_nanos() as u64);
+            let packs = u64::from(q8_0.is_some()) + u64::from(q8_k.is_some());
+            let reuses = (count_q8_0.saturating_sub(1) + count_q8_k.saturating_sub(1)) as u64;
+            self.counters
+                .activation_pack_calls
+                .fetch_add(packs, Ordering::Relaxed);
+            if reuses > 0 {
+                self.counters
+                    .activation_pack_reuses
+                    .fetch_add(reuses, Ordering::Relaxed);
+            }
+            self.counters
+                .peak_temp_act_quant_bytes
+                .fetch_max(packed_bytes, Ordering::Relaxed);
+
+            Ok(Some(SharedPackedActivations {
+                q8_0,
+                q8_k,
+                pack_ns,
+                packed_bytes,
+            }))
         }
     }
 
@@ -507,10 +931,19 @@ impl CpuKernelDispatcher {
             match (self.avx2_fma_f16c, self.avx2_fma, self.neon, enc) {
                 (Some(_), _, _, BlockEncoding::Q8_0) => "avx2-fma-f16c-fused-q8_0-nr4",
                 (Some(_), _, _, BlockEncoding::Q5_0) => "avx2-fma-f16c-fused-q5_0-nr4",
+                (Some(_), _, _, BlockEncoding::Q4_0) => "avx2-fma-f16c-fused-q4_0-nr4",
+                (Some(_), _, _, BlockEncoding::Q4_1) => "avx2-fma-f16c-fused-q4_1-nr4",
+                (Some(_), _, _, BlockEncoding::Q5_1) => "avx2-fma-f16c-fused-q5_1-nr4",
                 (None, Some(_), _, BlockEncoding::Q8_0) => "avx2-fma-fused-q8_0-nr4",
                 (None, Some(_), _, BlockEncoding::Q5_0) => "avx2-fma-fused-q5_0-nr4",
+                (None, Some(_), _, BlockEncoding::Q4_0) => "avx2-fma-fused-q4_0-nr4",
+                (None, Some(_), _, BlockEncoding::Q4_1) => "avx2-fma-fused-q4_1-nr4",
+                (None, Some(_), _, BlockEncoding::Q5_1) => "avx2-fma-fused-q5_1-nr4",
                 (_, Some(_), _, BlockEncoding::Q4_K) => "avx2-fma-fused-q4_k-nr4",
                 (_, Some(_), _, BlockEncoding::Q6_K) => "avx2-fma-fused-q6_k-nr4",
+                (_, Some(_), _, BlockEncoding::Q5_K) => "avx2-fma-fused-q5_k-nr4",
+                (_, Some(_), _, BlockEncoding::Q2_K) => "avx2-fma-fused-q2_k-nr4",
+                (_, Some(_), _, BlockEncoding::Q3_K) => "avx2-fma-fused-q3_k-nr4",
                 (_, _, Some(_), BlockEncoding::Q8_0) => "neon-fused-q8_0",
                 _ => "scalar-ref",
             }
@@ -523,13 +956,68 @@ impl CpuKernelDispatcher {
             match (self.avx2_fma, self.neon, enc) {
                 (Some(_), _, BlockEncoding::Q8_0) => "avx2-fma-apack-q8_0-mr6nr2",
                 (Some(_), _, BlockEncoding::Q5_0) => "avx2-fma-apack-q5_0-mr6nr2",
+                (Some(_), _, BlockEncoding::Q4_0) => "avx2-fma-apack-q4_0-mr6nr2",
+                (Some(_), _, BlockEncoding::Q4_1) => "avx2-fma-apack-q4_1-mr6nr2",
+                (Some(_), _, BlockEncoding::Q5_1) => "avx2-fma-apack-q5_1-mr6nr2",
                 (Some(_), _, BlockEncoding::Q4_K) => "avx2-fma-apack-q4_k-mr6nr2",
+                (Some(_), _, BlockEncoding::Q5_K) => "avx2-fma-apack-q5_k-mr6nr2",
                 (Some(_), _, BlockEncoding::Q6_K) => "avx2-fma-apack-q6_k-mr6nr2",
-                (Some(_), _, _) => "avx2-fma-apack-scalar-decode-mr6nr2",
+                (Some(_), _, BlockEncoding::Q2_K) => "avx2-fma-apack-q2_k-mr6nr2",
+                (Some(_), _, BlockEncoding::Q3_K) => "avx2-fma-apack-q3_k-mr6nr2",
                 (_, Some(_), _) => "neon-apack-scalar-decode",
                 (None, None, _) => "scalar-apack-blocked",
             }
         };
+
+        let quant_int_mv = |enc: BlockEncoding| -> &'static str {
+            if self.mode == CpuExecutionMode::ScalarReference {
+                return "disabled-scalar-mode";
+            }
+            match (self.avx2_fma_f16c, self.avx2_fma, enc) {
+                (Some(_), _, BlockEncoding::Q8_0) => "avx2-fma-f16c-intdot-q8_0-nr4",
+                (Some(_), _, BlockEncoding::Q4_0) => "avx2-fma-f16c-intdot-q4_0-nr4",
+                (Some(_), _, BlockEncoding::Q4_1) => "avx2-fma-f16c-intdot-q4_1-nr4",
+                (Some(_), _, BlockEncoding::Q5_0) => "avx2-fma-f16c-intdot-q5_0-nr4",
+                (Some(_), _, BlockEncoding::Q5_1) => "avx2-fma-f16c-intdot-q5_1-nr4",
+                (None, Some(_), BlockEncoding::Q8_0) => "avx2-fma-intdot-q8_0-nr4",
+                (None, Some(_), BlockEncoding::Q4_0) => "avx2-fma-intdot-q4_0-nr4",
+                (None, Some(_), BlockEncoding::Q4_1) => "avx2-fma-intdot-q4_1-nr4",
+                (None, Some(_), BlockEncoding::Q5_0) => "avx2-fma-intdot-q5_0-nr4",
+                (None, Some(_), BlockEncoding::Q5_1) => "avx2-fma-intdot-q5_1-nr4",
+                (_, Some(_), BlockEncoding::Q4_K) => "avx2-fma-intdot-q4_k-nr4",
+                (_, Some(_), BlockEncoding::Q5_K) => "avx2-fma-intdot-q5_k-nr4",
+                (_, Some(_), BlockEncoding::Q6_K) => "avx2-fma-intdot-q6_k-nr4",
+                (_, Some(_), BlockEncoding::Q2_K) => "avx2-fma-intdot-q2_k-nr4",
+                (_, Some(_), BlockEncoding::Q3_K) => "avx2-fma-intdot-q3_k-nr4",
+                _ => "exact-fallback",
+            }
+        };
+
+        let quant_int_mm = |enc: BlockEncoding| -> &'static str {
+            if self.mode == CpuExecutionMode::ScalarReference {
+                return "disabled-scalar-mode";
+            }
+            match (self.avx2_fma, enc) {
+                (Some(_), BlockEncoding::Q8_0) => "avx2-fma-intdot-q8_0-mr4",
+                (Some(_), BlockEncoding::Q4_0) => "avx2-fma-intdot-q4_0-mr4",
+                (Some(_), BlockEncoding::Q4_1) => "avx2-fma-intdot-q4_1-mr4",
+                (Some(_), BlockEncoding::Q5_0) => "avx2-fma-intdot-q5_0-mr4",
+                (Some(_), BlockEncoding::Q5_1) => "avx2-fma-intdot-q5_1-mr4",
+                (Some(_), BlockEncoding::Q4_K) => "avx2-fma-intdot-q4_k-mr4",
+                (Some(_), BlockEncoding::Q5_K) => "avx2-fma-intdot-q5_k-mr4",
+                (Some(_), BlockEncoding::Q6_K) => "avx2-fma-intdot-q6_k-mr4",
+                (Some(_), BlockEncoding::Q2_K) => "avx2-fma-intdot-q2_k-mr4",
+                (Some(_), BlockEncoding::Q3_K) => "avx2-fma-intdot-q3_k-mr4",
+                _ => "exact-fallback",
+            }
+        };
+
+        let supported_int_dot: &'static [BlockEncoding] =
+            if self.mode != CpuExecutionMode::ScalarReference && self.avx2_fma.is_some() {
+                &BlockEncoding::ALL
+            } else {
+                &[]
+            };
 
         CpuKernelReport {
             execution_mode: self.mode,
@@ -552,6 +1040,11 @@ impl CpuKernelDispatcher {
             ],
             quant_matvec: BlockEncoding::ALL.map(|enc| (enc, quant_mv(enc))),
             quant_matmul: BlockEncoding::ALL.map(|enc| (enc, quant_mm(enc))),
+            quant_int_dot_matvec: BlockEncoding::ALL.map(|enc| (enc, quant_int_mv(enc))),
+            quant_int_dot_matmul: BlockEncoding::ALL.map(|enc| (enc, quant_int_mm(enc))),
+            int_dot_active: self.int_dot_active(),
+            strict_int_dot_policy: self.strict_int_dot_policy,
+            supported_int_dot_encodings: supported_int_dot,
             rms_norm_kernels: [
                 (DType::F32, self.rms_norm_kernel_name(DType::F32)),
                 (DType::F16, self.rms_norm_kernel_name(DType::F16)),
@@ -566,6 +1059,7 @@ impl CpuKernelDispatcher {
             grouped_projections_enabled,
             transformed_weight_bytes: 0,
             peak_temp_buffer_bytes,
+            peak_temp_act_quant_bytes: self.peak_temp_act_quant_bytes(),
             peak_worker_scratch_bytes: pool_stats.peak_worker_scratch_bytes,
             peak_attention_scratch_bytes: pool_stats.peak_attention_scratch_bytes,
             rope_table_bytes,
@@ -575,6 +1069,16 @@ impl CpuKernelDispatcher {
             buffer_pool_alloc_misses: buf_stats.alloc_misses,
             parallel_dispatches: pool_stats.parallel_dispatches,
             serial_executions: pool_stats.serial_executions,
+            dense_exact_calls: self.counters.dense_exact_calls.load(Ordering::Relaxed),
+            quant_scalar_calls: self.counters.quant_scalar_calls.load(Ordering::Relaxed),
+            quant_exact_simd_calls: self.counters.quant_exact_simd_calls.load(Ordering::Relaxed),
+            quant_int_dot_calls: self.counters.quant_int_dot_calls.load(Ordering::Relaxed),
+            int_dot_fallback_to_exact_calls: self
+                .counters
+                .int_dot_fallback_to_exact_calls
+                .load(Ordering::Relaxed),
+            activation_pack_calls: self.counters.activation_pack_calls.load(Ordering::Relaxed),
+            activation_pack_reuses: self.counters.activation_pack_reuses.load(Ordering::Relaxed),
         }
     }
 
@@ -590,6 +1094,9 @@ impl CpuKernelDispatcher {
         out: &mut [f32],
         k: usize,
     ) -> Result<()> {
+        self.counters
+            .dense_exact_calls
+            .fetch_add(1, Ordering::Relaxed);
         if self.mode == CpuExecutionMode::ScalarReference {
             return dense_matvec_scalar_ref(dtype, w_data, x, out, k);
         }
@@ -669,6 +1176,9 @@ impl CpuKernelDispatcher {
         a_pack: &mut Vec<f32>,
         prepacked: Option<&PackedActivationStrip>,
     ) -> Result<()> {
+        self.counters
+            .dense_exact_calls
+            .fetch_add(1, Ordering::Relaxed);
         if self.mode == CpuExecutionMode::ScalarReference {
             return dense_matmul_scalar_ref(dtype, w_data, x, out, m, n, k);
         }
@@ -730,7 +1240,7 @@ impl CpuKernelDispatcher {
         k: usize,
         time_blocks: bool,
     ) -> Result<QuantKernelMetrics> {
-        let _row_bytes =
+        let row_bytes =
             encoding
                 .checked_row_bytes(k)
                 .ok_or_else(|| BackendError::ShapeMismatch {
@@ -741,14 +1251,43 @@ impl CpuKernelDispatcher {
                         encoding.block_elements()
                     ),
                 })?;
+        let expected_w_bytes =
+            out.len()
+                .checked_mul(row_bytes)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op: "matvec",
+                    message: "quantized weight byte length overflow".to_string(),
+                })?;
+        if w_data.len() != expected_w_bytes {
+            return Err(BackendError::ShapeMismatch {
+                op: "matvec",
+                message: format!(
+                    "quantized {} weight expects {expected_w_bytes} bytes, got {}",
+                    encoding.name(),
+                    w_data.len()
+                ),
+            });
+        }
+        if x.len() != k {
+            return Err(BackendError::ShapeMismatch {
+                op: "matvec",
+                message: format!("matvec input expects {k} floats, got {}", x.len()),
+            });
+        }
         let blocks_decoded = (out.len() as u64) * ((k / encoding.block_elements()) as u64);
 
         if self.mode == CpuExecutionMode::ScalarReference || time_blocks {
+            self.counters
+                .quant_scalar_calls
+                .fetch_add(1, Ordering::Relaxed);
             return quant::matvec_profiled(encoding, w_data, x, out, k, time_blocks);
         }
 
         #[cfg(target_arch = "x86_64")]
-        {
+        if self.avx2_fma.is_some() {
+            self.counters
+                .quant_exact_simd_calls
+                .fetch_add(1, Ordering::Relaxed);
             match encoding {
                 BlockEncoding::Q8_0 => {
                     if let Some(tok) = self.avx2_fma_f16c {
@@ -780,9 +1319,63 @@ impl CpuKernelDispatcher {
                         });
                     }
                 }
+                BlockEncoding::Q4_0 => {
+                    if let Some(tok) = self.avx2_fma_f16c {
+                        engine_cpu_kernels::avx2::matvec_q4_0_f16c(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    } else if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::matvec_q4_0(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    }
+                }
+                BlockEncoding::Q4_1 => {
+                    if let Some(tok) = self.avx2_fma_f16c {
+                        engine_cpu_kernels::avx2::matvec_q4_1_f16c(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    } else if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::matvec_q4_1(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    }
+                }
+                BlockEncoding::Q5_1 => {
+                    if let Some(tok) = self.avx2_fma_f16c {
+                        engine_cpu_kernels::avx2::matvec_q5_1_f16c(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    } else if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::matvec_q5_1(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    }
+                }
                 BlockEncoding::Q4_K => {
                     if let Some(tok) = self.avx2_fma {
                         engine_cpu_kernels::avx2::matvec_q4_k(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    }
+                }
+                BlockEncoding::Q5_K => {
+                    if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::matvec_q5_k(tok, w_data, x, out, k);
                         return Ok(QuantKernelMetrics {
                             blocks_decoded,
                             ..QuantKernelMetrics::default()
@@ -798,13 +1391,33 @@ impl CpuKernelDispatcher {
                         });
                     }
                 }
-                _ => {}
+                BlockEncoding::Q2_K => {
+                    if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::matvec_q2_k(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    }
+                }
+                BlockEncoding::Q3_K => {
+                    if let Some(tok) = self.avx2_fma {
+                        engine_cpu_kernels::avx2::matvec_q3_k(tok, w_data, x, out, k);
+                        return Ok(QuantKernelMetrics {
+                            blocks_decoded,
+                            ..QuantKernelMetrics::default()
+                        });
+                    }
+                }
             }
         }
 
         #[cfg(target_arch = "aarch64")]
         {
             if let (Some(tok), BlockEncoding::Q8_0) = (self.neon, encoding) {
+                self.counters
+                    .quant_exact_simd_calls
+                    .fetch_add(1, Ordering::Relaxed);
                 engine_cpu_kernels::neon::matvec_q8_0(tok, w_data, x, out, k);
                 return Ok(QuantKernelMetrics {
                     blocks_decoded,
@@ -813,7 +1426,240 @@ impl CpuKernelDispatcher {
             }
         }
 
+        self.counters
+            .quant_scalar_calls
+            .fetch_add(1, Ordering::Relaxed);
         quant::matvec_profiled(encoding, w_data, x, out, k, false)
+    }
+
+    /// Execute native integer SIMD `matvec` using already-packed temporary
+    /// `Q8_0`/`Q8_K` activations (`SharedPackedActivations`), or fall back to
+    /// exact SIMD if no compatible packed activation is available.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn quant_matvec_with_packed(
+        &self,
+        encoding: BlockEncoding,
+        w_data: &[u8],
+        x: &[f32],
+        packed: Option<&SharedPackedActivations>,
+        out: &mut [f32],
+        k: usize,
+        time_blocks: bool,
+    ) -> Result<QuantKernelMetrics> {
+        #[cfg(target_arch = "x86_64")]
+        if !time_blocks {
+            if let (Some(tok), Some(shared)) = (self.avx2_fma, packed) {
+                let row_bytes =
+                    encoding
+                        .checked_row_bytes(k)
+                        .ok_or_else(|| BackendError::ShapeMismatch {
+                            op: "matvec",
+                            message: format!(
+                                "weight inner dimension {k} is not a valid multiple of {} block size {}",
+                                encoding.name(),
+                                encoding.block_elements()
+                            ),
+                        })?;
+                if w_data.len() != out.len().saturating_mul(row_bytes) {
+                    return Err(BackendError::ShapeMismatch {
+                        op: "matvec",
+                        message: format!(
+                            "quantized {} weight length mismatch: got {}",
+                            encoding.name(),
+                            w_data.len()
+                        ),
+                    });
+                }
+                let blocks_decoded = (out.len() as u64) * ((k / encoding.block_elements()) as u64);
+                let dispatched = match encoding {
+                    BlockEncoding::Q8_0 => shared.q8_0.as_deref().map(|a| {
+                        if let Some(ftok) = self.avx2_fma_f16c {
+                            engine_cpu_kernels::avx2::matvec_q8_0_intdot_f16c(ftok, w_data, a, out);
+                        } else {
+                            engine_cpu_kernels::avx2::matvec_q8_0_intdot(tok, w_data, a, out);
+                        }
+                    }),
+                    BlockEncoding::Q4_0 => shared.q8_0.as_deref().map(|a| {
+                        if let Some(ftok) = self.avx2_fma_f16c {
+                            engine_cpu_kernels::avx2::matvec_q4_0_intdot_f16c(ftok, w_data, a, out);
+                        } else {
+                            engine_cpu_kernels::avx2::matvec_q4_0_intdot(tok, w_data, a, out);
+                        }
+                    }),
+                    BlockEncoding::Q4_1 => shared.q8_0.as_deref().map(|a| {
+                        if let Some(ftok) = self.avx2_fma_f16c {
+                            engine_cpu_kernels::avx2::matvec_q4_1_intdot_f16c(ftok, w_data, a, out);
+                        } else {
+                            engine_cpu_kernels::avx2::matvec_q4_1_intdot(tok, w_data, a, out);
+                        }
+                    }),
+                    BlockEncoding::Q5_0 => shared.q8_0.as_deref().map(|a| {
+                        if let Some(ftok) = self.avx2_fma_f16c {
+                            engine_cpu_kernels::avx2::matvec_q5_0_intdot_f16c(ftok, w_data, a, out);
+                        } else {
+                            engine_cpu_kernels::avx2::matvec_q5_0_intdot(tok, w_data, a, out);
+                        }
+                    }),
+                    BlockEncoding::Q5_1 => shared.q8_0.as_deref().map(|a| {
+                        if let Some(ftok) = self.avx2_fma_f16c {
+                            engine_cpu_kernels::avx2::matvec_q5_1_intdot_f16c(ftok, w_data, a, out);
+                        } else {
+                            engine_cpu_kernels::avx2::matvec_q5_1_intdot(tok, w_data, a, out);
+                        }
+                    }),
+                    BlockEncoding::Q4_K => shared.q8_k.as_deref().map(|a| {
+                        engine_cpu_kernels::avx2::matvec_q4_k_intdot(tok, w_data, a, out);
+                    }),
+                    BlockEncoding::Q5_K => shared.q8_k.as_deref().map(|a| {
+                        engine_cpu_kernels::avx2::matvec_q5_k_intdot(tok, w_data, a, out);
+                    }),
+                    BlockEncoding::Q6_K => shared.q8_k.as_deref().map(|a| {
+                        engine_cpu_kernels::avx2::matvec_q6_k_intdot(tok, w_data, a, out);
+                    }),
+                    BlockEncoding::Q2_K => shared.q8_k.as_deref().map(|a| {
+                        engine_cpu_kernels::avx2::matvec_q2_k_intdot(tok, w_data, a, out);
+                    }),
+                    BlockEncoding::Q3_K => shared.q8_k.as_deref().map(|a| {
+                        engine_cpu_kernels::avx2::matvec_q3_k_intdot(tok, w_data, a, out);
+                    }),
+                };
+                if dispatched.is_some() {
+                    self.counters
+                        .quant_int_dot_calls
+                        .fetch_add(1, Ordering::Relaxed);
+                    return Ok(QuantKernelMetrics {
+                        blocks_decoded,
+                        used_int_dot: true,
+                        ..QuantKernelMetrics::default()
+                    });
+                }
+            }
+        }
+        let _ = packed;
+        self.quant_matvec(encoding, w_data, x, out, k, time_blocks)
+    }
+
+    /// Execute native integer SIMD `matmul` (`MR = 4`) using already-packed
+    /// temporary `Q8_0`/`Q8_K` activations, or fall back to exact SIMD.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn quant_matmul_with_packed(
+        &self,
+        encoding: BlockEncoding,
+        w_data: &[u8],
+        x: &[f32],
+        packed: Option<&SharedPackedActivations>,
+        out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+        a_pack: &mut Vec<f32>,
+        prepacked: Option<&PackedActivationStrip>,
+        time_scratch_alloc: bool,
+        time_blocks: bool,
+    ) -> Result<QuantKernelMetrics> {
+        #[cfg(target_arch = "x86_64")]
+        if !time_blocks && m > 0 && n > 0 {
+            if let (Some(tok), Some(shared)) = (self.avx2_fma, packed) {
+                let row_bytes =
+                    encoding
+                        .checked_row_bytes(k)
+                        .ok_or_else(|| BackendError::ShapeMismatch {
+                            op: "matmul",
+                            message: format!(
+                                "weight inner dimension {k} is not a valid multiple of {} block size {}",
+                                encoding.name(),
+                                encoding.block_elements()
+                            ),
+                        })?;
+                if w_data.len() != n.saturating_mul(row_bytes) || out.len() != m.saturating_mul(n) {
+                    return Err(BackendError::ShapeMismatch {
+                        op: "matmul",
+                        message: format!(
+                            "quantized {} matmul slice mismatch for [{m}, {k}] x [{n}, {k}]^T",
+                            encoding.name()
+                        ),
+                    });
+                }
+                let blocks_decoded =
+                    (m.div_ceil(4) as u64) * (n as u64) * ((k / encoding.block_elements()) as u64);
+                let dispatched = match encoding {
+                    BlockEncoding::Q8_0 => {
+                        shared.q8_0.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q8_0_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q4_0 => {
+                        shared.q8_0.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q4_0_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q4_1 => {
+                        shared.q8_0.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q4_1_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q5_0 => {
+                        shared.q8_0.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q5_0_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q5_1 => {
+                        shared.q8_0.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q5_1_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q4_K => {
+                        shared.q8_k.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q4_k_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q5_K => {
+                        shared.q8_k.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q5_k_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q6_K => {
+                        shared.q8_k.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q6_k_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q2_K => {
+                        shared.q8_k.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q2_k_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                    BlockEncoding::Q3_K => {
+                        shared.q8_k.as_deref().filter(|a| a.rows() == m).map(|a| {
+                            engine_cpu_kernels::avx2::matmul_q3_k_intdot(tok, w_data, a, out, n);
+                        })
+                    }
+                };
+                if dispatched.is_some() {
+                    self.counters
+                        .quant_int_dot_calls
+                        .fetch_add(1, Ordering::Relaxed);
+                    return Ok(QuantKernelMetrics {
+                        blocks_decoded,
+                        used_int_dot: true,
+                        ..QuantKernelMetrics::default()
+                    });
+                }
+            }
+        }
+        let _ = packed;
+        self.quant_matmul_prepacked(
+            encoding,
+            w_data,
+            x,
+            out,
+            m,
+            n,
+            k,
+            a_pack,
+            prepacked,
+            time_scratch_alloc,
+            time_blocks,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -850,8 +1696,33 @@ impl CpuKernelDispatcher {
                         encoding.block_elements()
                     ),
                 })?;
+        let expected_w_bytes =
+            n.checked_mul(row_bytes)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op: "matmul",
+                    message: "quantized weight byte length overflow".to_string(),
+                })?;
+        if w_data.len() != expected_w_bytes {
+            return Err(BackendError::ShapeMismatch {
+                op: "matmul",
+                message: format!(
+                    "quantized {} weight expects {expected_w_bytes} bytes, got {}",
+                    encoding.name(),
+                    w_data.len()
+                ),
+            });
+        }
+        if x.len() != m.saturating_mul(k) || out.len() != m.saturating_mul(n) {
+            return Err(BackendError::ShapeMismatch {
+                op: "matmul",
+                message: format!("quantized matmul slice mismatch for [{m}, {k}] x [{n}, {k}]^T"),
+            });
+        }
 
         if self.mode == CpuExecutionMode::ScalarReference || time_blocks {
+            self.counters
+                .quant_scalar_calls
+                .fetch_add(1, Ordering::Relaxed);
             return quant::matmul_profiled(
                 encoding,
                 w_data,
@@ -870,6 +1741,9 @@ impl CpuKernelDispatcher {
 
         #[cfg(target_arch = "x86_64")]
         if let Some(tok) = self.avx2_fma {
+            self.counters
+                .quant_exact_simd_calls
+                .fetch_add(1, Ordering::Relaxed);
             match encoding {
                 BlockEncoding::Q8_0 => {
                     engine_cpu_kernels::avx2::matmul_q8_0_prepacked(
@@ -889,8 +1763,44 @@ impl CpuKernelDispatcher {
                         ..QuantKernelMetrics::default()
                     });
                 }
+                BlockEncoding::Q4_0 => {
+                    engine_cpu_kernels::avx2::matmul_q4_0_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
+                    return Ok(QuantKernelMetrics {
+                        blocks_decoded,
+                        ..QuantKernelMetrics::default()
+                    });
+                }
+                BlockEncoding::Q4_1 => {
+                    engine_cpu_kernels::avx2::matmul_q4_1_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
+                    return Ok(QuantKernelMetrics {
+                        blocks_decoded,
+                        ..QuantKernelMetrics::default()
+                    });
+                }
+                BlockEncoding::Q5_1 => {
+                    engine_cpu_kernels::avx2::matmul_q5_1_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
+                    return Ok(QuantKernelMetrics {
+                        blocks_decoded,
+                        ..QuantKernelMetrics::default()
+                    });
+                }
                 BlockEncoding::Q4_K => {
                     engine_cpu_kernels::avx2::matmul_q4_k_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
+                    return Ok(QuantKernelMetrics {
+                        blocks_decoded,
+                        ..QuantKernelMetrics::default()
+                    });
+                }
+                BlockEncoding::Q5_K => {
+                    engine_cpu_kernels::avx2::matmul_q5_k_prepacked(
                         tok, w_data, x, out, m, n, k, a_pack, prepacked,
                     );
                     return Ok(QuantKernelMetrics {
@@ -907,7 +1817,24 @@ impl CpuKernelDispatcher {
                         ..QuantKernelMetrics::default()
                     });
                 }
-                _ => {}
+                BlockEncoding::Q2_K => {
+                    engine_cpu_kernels::avx2::matmul_q2_k_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
+                    return Ok(QuantKernelMetrics {
+                        blocks_decoded,
+                        ..QuantKernelMetrics::default()
+                    });
+                }
+                BlockEncoding::Q3_K => {
+                    engine_cpu_kernels::avx2::matmul_q3_k_prepacked(
+                        tok, w_data, x, out, m, n, k, a_pack, prepacked,
+                    );
+                    return Ok(QuantKernelMetrics {
+                        blocks_decoded,
+                        ..QuantKernelMetrics::default()
+                    });
+                }
             }
         }
 
@@ -936,6 +1863,15 @@ impl CpuKernelDispatcher {
         } else {
             0
         };
+        if self.neon.is_some() {
+            self.counters
+                .quant_exact_simd_calls
+                .fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.counters
+                .quant_scalar_calls
+                .fetch_add(1, Ordering::Relaxed);
+        }
         Ok(QuantKernelMetrics {
             blocks_decoded,
             decode_ns: 0,
@@ -946,6 +1882,7 @@ impl CpuKernelDispatcher {
             } else {
                 0
             },
+            ..QuantKernelMetrics::default()
         })
     }
 
@@ -1464,6 +2401,15 @@ impl CpuKernelDispatcher {
         let w_data = weight.packed_bytes();
         let x_slice = x.as_slice();
 
+        let shared_packed = if !time_blocks && encoding.is_block() {
+            self.try_pack_for_encodings("matvec", x_slice, 1, k, &[encoding], measure_sync)?
+        } else {
+            None
+        };
+        let pack_ns = shared_packed.as_ref().map_or(0, |p| p.pack_ns);
+        let pack_bytes = shared_packed.as_ref().map_or(0, |p| p.packed_bytes);
+        let used_int_dot = shared_packed.is_some();
+
         // ScalarReference mode and per-block timing mode stay strictly single-threaded.
         let (_, planned_workers, row_align) =
             if self.mode == CpuExecutionMode::ScalarReference || time_blocks {
@@ -1473,15 +2419,23 @@ impl CpuKernelDispatcher {
             };
 
         if planned_workers <= 1 {
-            let qm = match encoding {
+            let mut qm = match encoding {
                 WeightEncoding::Dense(dtype) => {
                     self.dense_matvec(dtype, w_data, x_slice, out, k)?;
                     QuantKernelMetrics::default()
                 }
-                WeightEncoding::Block(block_enc) => {
-                    self.quant_matvec(block_enc, w_data, x_slice, out, k, time_blocks)?
-                }
+                WeightEncoding::Block(block_enc) => self.quant_matvec_with_packed(
+                    block_enc,
+                    w_data,
+                    x_slice,
+                    shared_packed.as_ref(),
+                    out,
+                    k,
+                    time_blocks,
+                )?,
             };
+            qm.act_pack_ns = pack_ns;
+            qm.act_pack_bytes = pack_bytes;
             return Ok((qm, 1, 0));
         }
 
@@ -1490,6 +2444,7 @@ impl CpuKernelDispatcher {
         let w_handle = weight.clone();
         let x_arc = x.data_arc();
         let disp = self.clone();
+        let packed_bg = shared_packed.clone();
 
         // Use dynamic cache-line-aligned tile work-stealing on large projections
         // (eliminating OS preemption tail stalls across workers), while keeping
@@ -1514,8 +2469,15 @@ impl CpuKernelDispatcher {
                                 self.dense_matvec(dtype, w_data, x_slice, out, k)
                             }
                             WeightEncoding::Block(block_enc) => {
-                                let _ =
-                                    self.quant_matvec(block_enc, w_data, x_slice, out, k, false)?;
+                                let _ = self.quant_matvec_with_packed(
+                                    block_enc,
+                                    w_data,
+                                    x_slice,
+                                    shared_packed.as_ref(),
+                                    out,
+                                    k,
+                                    false,
+                                )?;
                                 Ok(())
                             }
                         };
@@ -1533,10 +2495,11 @@ impl CpuKernelDispatcher {
                                 self.dense_matvec(dtype, w_sub, x_slice, &mut out[r0..r1], k)?;
                             }
                             WeightEncoding::Block(block_enc) => {
-                                let _ = self.quant_matvec(
+                                let _ = self.quant_matvec_with_packed(
                                     block_enc,
                                     w_sub,
                                     x_slice,
+                                    shared_packed.as_ref(),
                                     &mut out[r0..r1],
                                     k,
                                     false,
@@ -1571,10 +2534,11 @@ impl CpuKernelDispatcher {
                                 k,
                             )?,
                             WeightEncoding::Block(block_enc) => {
-                                let _ = disp.quant_matvec(
+                                let _ = disp.quant_matvec_with_packed(
                                     block_enc,
                                     w_sub,
                                     x_sl,
+                                    packed_bg.as_ref(),
                                     &mut scratch.out_buf[buf_cursor..end_cursor],
                                     k,
                                     false,
@@ -1599,6 +2563,9 @@ impl CpuKernelDispatcher {
                 WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
                 WeightEncoding::Block(block_enc) => QuantKernelMetrics {
                     blocks_decoded: (n as u64) * ((k / block_enc.block_elements()) as u64),
+                    act_pack_ns: pack_ns,
+                    act_pack_bytes: pack_bytes,
+                    used_int_dot,
                     ..QuantKernelMetrics::default()
                 },
             };
@@ -1618,10 +2585,11 @@ impl CpuKernelDispatcher {
                         self.dense_matvec(dtype, w_sub, x_slice, &mut out[r0..r1], k)
                     }
                     WeightEncoding::Block(block_enc) => {
-                        let _ = self.quant_matvec(
+                        let _ = self.quant_matvec_with_packed(
                             block_enc,
                             w_sub,
                             x_slice,
+                            shared_packed.as_ref(),
                             &mut out[r0..r1],
                             k,
                             false,
@@ -1647,10 +2615,11 @@ impl CpuKernelDispatcher {
                         k,
                     ),
                     WeightEncoding::Block(block_enc) => {
-                        let _ = disp.quant_matvec(
+                        let _ = disp.quant_matvec_with_packed(
                             block_enc,
                             w_sub,
                             x_arc.as_slice(),
+                            packed_bg.as_ref(),
                             &mut scratch.out_buf[..chunk_n],
                             k,
                             false,
@@ -1673,6 +2642,9 @@ impl CpuKernelDispatcher {
             WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
             WeightEncoding::Block(block_enc) => QuantKernelMetrics {
                 blocks_decoded: (n as u64) * ((k / block_enc.block_elements()) as u64),
+                act_pack_ns: pack_ns,
+                act_pack_bytes: pack_bytes,
+                used_int_dot,
                 ..QuantKernelMetrics::default()
             },
         };
@@ -1729,34 +2701,80 @@ impl CpuKernelDispatcher {
         // Single-threaded fast path (reuses worker 0's persistent `a_pack` buffer).
         if axis == MatmulPartitionAxis::Serial || planned_workers <= 1 {
             let mut qm = QuantKernelMetrics::default();
-            let (used, sync_ns) = pool.execute_split(
-                1,
-                false,
-                out,
-                |out, _actual_w, scratch| {
-                    qm = self.run_matmul_chunk(
-                        encoding,
-                        w_data,
-                        x_slice,
-                        out,
-                        m,
-                        n,
+            let mut m_start = 0usize;
+            let m_step = if self.int_dot_active() && encoding.is_block() {
+                GEMM_MC
+            } else {
+                m
+            };
+            while m_start < m {
+                let ms = (m - m_start).min(m_step);
+                let x_strip = &x_slice[m_start * k..(m_start + ms) * k];
+                let shared_packed = if !time_blocks && encoding.is_block() {
+                    self.try_pack_for_encodings(
+                        "matmul",
+                        x_strip,
+                        ms,
                         k,
-                        &mut scratch.a_pack,
-                        time_scratch_alloc,
-                        time_blocks,
-                    )?;
-                    Ok(())
-                },
-                |_, _, _| unreachable!(),
-                |_, _, _, _| unreachable!(),
-            )?;
-            return Ok((qm, used, sync_ns));
+                        &[encoding],
+                        measure_sync,
+                    )?
+                } else {
+                    None
+                };
+                let (p_ns, p_bytes, p_used) = shared_packed
+                    .as_ref()
+                    .map_or((0, 0, false), |p| (p.pack_ns, p.packed_bytes, true));
+                let mut strip_qm = QuantKernelMetrics::default();
+                let (_, _) = pool.execute_split(
+                    1,
+                    false,
+                    &mut out[m_start * n..(m_start + ms) * n],
+                    |out_strip, _actual_w, scratch| {
+                        strip_qm = self.run_matmul_chunk_with_packed(
+                            encoding,
+                            w_data,
+                            x_strip,
+                            shared_packed.as_ref(),
+                            out_strip,
+                            ms,
+                            n,
+                            k,
+                            &mut scratch.a_pack,
+                            None,
+                            time_scratch_alloc,
+                            time_blocks,
+                        )?;
+                        Ok(())
+                    },
+                    |_, _, _| unreachable!(),
+                    |_, _, _, _| unreachable!(),
+                )?;
+                qm.blocks_decoded = qm.blocks_decoded.saturating_add(strip_qm.blocks_decoded);
+                qm.decode_ns = qm.decode_ns.saturating_add(strip_qm.decode_ns);
+                qm.scratch_alloc_ns = qm
+                    .scratch_alloc_ns
+                    .saturating_add(strip_qm.scratch_alloc_ns);
+                qm.scratch_alloc_count = qm
+                    .scratch_alloc_count
+                    .saturating_add(strip_qm.scratch_alloc_count);
+                qm.scratch_alloc_bytes = qm
+                    .scratch_alloc_bytes
+                    .saturating_add(strip_qm.scratch_alloc_bytes);
+                qm.act_pack_ns = qm.act_pack_ns.saturating_add(p_ns);
+                qm.act_pack_bytes = qm.act_pack_bytes.max(p_bytes);
+                qm.used_int_dot |= p_used || strip_qm.used_int_dot;
+                m_start += ms;
+            }
+            return Ok((qm, 1, 0));
         }
 
         let row_bytes = weight_row_bytes(encoding, k, "matmul")?;
 
         let mut total_sync_ns = 0u64;
+        let mut total_pack_ns = 0u64;
+        let mut peak_pack_bytes = 0u64;
+        let mut any_int_dot = false;
         let mut last_workers = 1usize;
 
         match axis {
@@ -1778,7 +2796,7 @@ impl CpuKernelDispatcher {
                 // Worst-case per-worker output columns if one worker steals ~half of all tiles.
                 let est_max_worker_n = (n / planned_workers).max(tile_rows) * 2;
                 let max_nc = est_max_worker_n.min(n);
-                let m_strip = if m.saturating_mul(max_nc) <= MAX_RETAINED_WORKER_OUT_FLOATS {
+                let m_strip_base = if m.saturating_mul(max_nc) <= MAX_RETAINED_WORKER_OUT_FLOATS {
                     m
                 } else {
                     let raw = (MAX_RETAINED_WORKER_OUT_FLOATS / max_nc).max(1);
@@ -1788,12 +2806,35 @@ impl CpuKernelDispatcher {
                         raw
                     }
                 };
+                let m_strip = if self.int_dot_active() && encoding.is_block() {
+                    m_strip_base.min(GEMM_MC)
+                } else {
+                    m_strip_base
+                };
 
                 let mut m_start = 0usize;
                 while m_start < m {
                     let ms = (m - m_start).min(m_strip);
                     let x_strip_start = m_start * k;
                     let x_strip_end = (m_start + ms) * k;
+                    let shared_packed = if !time_blocks && encoding.is_block() {
+                        self.try_pack_for_encodings(
+                            "matmul",
+                            &x_slice[x_strip_start..x_strip_end],
+                            ms,
+                            k,
+                            &[encoding],
+                            measure_sync,
+                        )?
+                    } else {
+                        None
+                    };
+                    if let Some(ref sp) = shared_packed {
+                        total_pack_ns = total_pack_ns.saturating_add(sp.pack_ns);
+                        peak_pack_bytes = peak_pack_bytes.max(sp.packed_bytes);
+                        any_int_dot = true;
+                    }
+                    let packed_bg = shared_packed.clone();
                     let w_handle = weight.clone();
                     let x_arc = x.data_arc();
                     let disp = self.clone();
@@ -1806,15 +2847,17 @@ impl CpuKernelDispatcher {
                         out,
                         |out, actual_w, scratch| {
                             if actual_w == 1 {
-                                let _ = self.run_matmul_chunk(
+                                let _ = self.run_matmul_chunk_with_packed(
                                     encoding,
                                     w_data,
                                     &x_slice[x_strip_start..x_strip_end],
+                                    shared_packed.as_ref(),
                                     &mut out[m_start * n..(m_start + ms) * n],
                                     ms,
                                     n,
                                     k,
                                     &mut scratch.a_pack,
+                                    None,
                                     false,
                                     false,
                                 )?;
@@ -1831,15 +2874,17 @@ impl CpuKernelDispatcher {
                                 let chunk_elems = ms * cn;
                                 scratch.ensure_out_len(chunk_elems);
                                 let w_sub = &w_data[r0 * row_bytes..r1 * row_bytes];
-                                let _ = self.run_matmul_chunk(
+                                let _ = self.run_matmul_chunk_with_packed(
                                     encoding,
                                     w_sub,
                                     &x_slice[x_strip_start..x_strip_end],
+                                    shared_packed.as_ref(),
                                     &mut scratch.out_buf[..chunk_elems],
                                     ms,
                                     cn,
                                     k,
                                     &mut scratch.a_pack,
+                                    None,
                                     false,
                                     false,
                                 )?;
@@ -1868,15 +2913,17 @@ impl CpuKernelDispatcher {
                                 let end_cursor = buf_cursor + chunk_elems;
                                 scratch.ensure_out_len(end_cursor);
                                 let w_sub = &w_all[r0 * row_bytes..r1 * row_bytes];
-                                let _ = disp.run_matmul_chunk(
+                                let _ = disp.run_matmul_chunk_with_packed(
                                     encoding,
                                     w_sub,
                                     x_sub,
+                                    packed_bg.as_ref(),
                                     &mut scratch.out_buf[buf_cursor..end_cursor],
                                     ms,
                                     cn,
                                     k,
                                     &mut scratch.a_pack,
+                                    None,
                                     false,
                                     false,
                                 )?;
@@ -1907,6 +2954,8 @@ impl CpuKernelDispatcher {
                 let w_handle = weight.clone();
                 let x_arc = x.data_arc();
                 let disp = self.clone();
+                let used_int_flag = Arc::new(AtomicBool::new(false));
+                let used_int_bg = Arc::clone(&used_int_flag);
                 let (used, sync_ns) = pool.execute_split(
                     planned_workers,
                     measure_sync,
@@ -1917,15 +2966,26 @@ impl CpuKernelDispatcher {
                         if cm == 0 {
                             return Ok(());
                         }
-                        let _ = self.run_matmul_chunk(
+                        let x_sub = &x_slice[m0 * k..m1 * k];
+                        let sp = if encoding.is_block() {
+                            self.try_pack_for_encodings("matmul", x_sub, cm, k, &[encoding], false)?
+                        } else {
+                            None
+                        };
+                        if sp.is_some() {
+                            used_int_flag.store(true, Ordering::Relaxed);
+                        }
+                        let _ = self.run_matmul_chunk_with_packed(
                             encoding,
                             w_data,
-                            &x_slice[m0 * k..m1 * k],
+                            x_sub,
+                            sp.as_ref(),
                             &mut out[m0 * n..m1 * n],
                             cm,
                             n,
                             k,
                             &mut scratch.a_pack,
+                            None,
                             false,
                             false,
                         )?;
@@ -1939,15 +2999,26 @@ impl CpuKernelDispatcher {
                         }
                         let chunk_elems = cm * n;
                         scratch.out_buf.resize(chunk_elems, 0.0f32);
-                        let _ = disp.run_matmul_chunk(
+                        let x_sub = &x_arc.as_slice()[m0 * k..m1 * k];
+                        let sp = if encoding.is_block() {
+                            disp.try_pack_for_encodings("matmul", x_sub, cm, k, &[encoding], false)?
+                        } else {
+                            None
+                        };
+                        if sp.is_some() {
+                            used_int_bg.store(true, Ordering::Relaxed);
+                        }
+                        let _ = disp.run_matmul_chunk_with_packed(
                             encoding,
                             w_handle.packed_bytes(),
-                            &x_arc.as_slice()[m0 * k..m1 * k],
+                            x_sub,
+                            sp.as_ref(),
                             &mut scratch.out_buf[..chunk_elems],
                             cm,
                             n,
                             k,
                             &mut scratch.a_pack,
+                            None,
                             false,
                             false,
                         )?;
@@ -1964,6 +3035,7 @@ impl CpuKernelDispatcher {
                 )?;
                 last_workers = used;
                 total_sync_ns = sync_ns;
+                any_int_dot = used_int_flag.load(Ordering::Relaxed);
             }
             MatmulPartitionAxis::Serial => unreachable!(),
         }
@@ -1971,11 +3043,18 @@ impl CpuKernelDispatcher {
         let qm = match encoding {
             WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
             WeightEncoding::Block(block_enc) => {
-                let m_tiles = m.div_ceil(GEMM_MC) as u64;
+                let m_tiles = if any_int_dot {
+                    m.div_ceil(4) as u64
+                } else {
+                    m.div_ceil(GEMM_MC) as u64
+                };
                 QuantKernelMetrics {
                     blocks_decoded: m_tiles
                         * (n as u64)
                         * ((k / block_enc.block_elements()) as u64),
+                    act_pack_ns: total_pack_ns,
+                    act_pack_bytes: peak_pack_bytes,
+                    used_int_dot: any_int_dot,
                     ..QuantKernelMetrics::default()
                 }
             }
@@ -1984,40 +3063,12 @@ impl CpuKernelDispatcher {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_matmul_chunk(
+    fn run_matmul_chunk_with_packed(
         &self,
         encoding: WeightEncoding,
         w_data: &[u8],
         x: &[f32],
-        out: &mut [f32],
-        m: usize,
-        n: usize,
-        k: usize,
-        a_pack: &mut Vec<f32>,
-        time_scratch_alloc: bool,
-        time_blocks: bool,
-    ) -> Result<QuantKernelMetrics> {
-        self.run_matmul_chunk_prepacked(
-            encoding,
-            w_data,
-            x,
-            out,
-            m,
-            n,
-            k,
-            a_pack,
-            None,
-            time_scratch_alloc,
-            time_blocks,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn run_matmul_chunk_prepacked(
-        &self,
-        encoding: WeightEncoding,
-        w_data: &[u8],
-        x: &[f32],
+        packed: Option<&SharedPackedActivations>,
         out: &mut [f32],
         m: usize,
         n: usize,
@@ -2032,10 +3083,11 @@ impl CpuKernelDispatcher {
                 self.dense_matmul_prepacked(dtype, w_data, x, out, m, n, k, a_pack, prepacked)?;
                 Ok(QuantKernelMetrics::default())
             }
-            WeightEncoding::Block(block_enc) => self.quant_matmul_prepacked(
+            WeightEncoding::Block(block_enc) => self.quant_matmul_with_packed(
                 block_enc,
                 w_data,
                 x,
+                packed,
                 out,
                 m,
                 n,
@@ -2071,30 +3123,51 @@ impl CpuKernelDispatcher {
     ) -> Result<(Vec<QuantKernelMetrics>, usize, u64)> {
         let num_proj = weights.len();
         let mut row_bytes_list = Vec::with_capacity(num_proj);
+        let mut encodings_list = Vec::with_capacity(num_proj);
         let mut total_rows = 0usize;
-        let mut any_quant = false;
+        let mut total_cost = 0u64;
+        let mut row_costs = Vec::with_capacity(num_proj);
+        let int_dot_active = self.int_dot_active();
         for (w, out) in weights.iter().zip(outs.iter()) {
-            row_bytes_list.push(weight_row_bytes(w.encoding(), k, "linear_grouped")?);
-            total_rows = total_rows.saturating_add(out.len());
-            if w.is_quantized() {
-                any_quant = true;
-            }
+            let enc = w.encoding();
+            encodings_list.push(enc);
+            row_bytes_list.push(weight_row_bytes(enc, k, "linear_grouped")?);
+            let n_p = out.len();
+            let rc = estimate_row_compute_cost(enc, k, 1, self.active_tier, int_dot_active);
+            row_costs.push((n_p, rc));
+            total_rows = total_rows.saturating_add(n_p);
+            total_cost = total_cost.saturating_add((n_p as u64).saturating_mul(rc));
         }
 
         let x_slice = x.as_slice();
-        let total_macs = total_rows.saturating_mul(k);
+        // Pack temporary Q8_0 and/or Q8_K activations ONCE for the entire grouped
+        // call (e.g., Q/K/V, Gate/Up, or MoE experts' Gate/Up) and reuse across
+        // every compatible projection and worker!
+        let shared_packed = self.try_pack_for_encodings(
+            "linear_grouped",
+            x_slice,
+            1,
+            k,
+            &encodings_list,
+            measure_sync,
+        )?;
+        let pack_ns = shared_packed.as_ref().map_or(0, |p| p.pack_ns);
+        let pack_bytes = shared_packed.as_ref().map_or(0, |p| p.packed_bytes);
+        let used_int_dot = shared_packed.is_some();
+
         let eff_workers = if self.mode == CpuExecutionMode::ScalarReference {
             1
         } else {
             max_workers.min(pool.worker_count())
         };
-        let min_macs_per_worker = if any_quant { 32_768 } else { 49_152 };
+        let min_parallel_cost = (MATVEC_MIN_PARALLEL_MACS as u64) * 8;
+        let min_cost_per_worker = 393_216u64; // ~49k dense MACs or ~20k Q4_K MACs per worker
         let planned_workers =
-            if eff_workers <= 1 || total_macs < MATVEC_MIN_PARALLEL_MACS || total_rows < 16 {
+            if eff_workers <= 1 || total_cost < min_parallel_cost || total_rows < 16 {
                 1
             } else {
                 eff_workers
-                    .min((total_macs / min_macs_per_worker).max(1))
+                    .min(((total_cost / min_cost_per_worker) as usize).max(1))
                     .min((total_rows / 16).max(1))
             };
 
@@ -2103,10 +3176,14 @@ impl CpuKernelDispatcher {
             weights
                 .iter()
                 .zip(n_list.iter())
-                .map(|(w, &n_p)| match w.encoding() {
+                .enumerate()
+                .map(|(idx, (w, &n_p))| match w.encoding() {
                     WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
                     WeightEncoding::Block(enc) => QuantKernelMetrics {
                         blocks_decoded: (n_p as u64) * ((k / enc.block_elements()) as u64),
+                        act_pack_ns: if idx == 0 { pack_ns } else { 0 },
+                        act_pack_bytes: if idx == 0 { pack_bytes } else { 0 },
+                        used_int_dot,
                         ..QuantKernelMetrics::default()
                     },
                 })
@@ -2120,129 +3197,180 @@ impl CpuKernelDispatcher {
                         self.dense_matvec(dtype, w.packed_bytes(), x_slice, out, k)?;
                     }
                     WeightEncoding::Block(enc) => {
-                        let _ = self.quant_matvec(enc, w.packed_bytes(), x_slice, out, k, false)?;
+                        let _ = self.quant_matvec_with_packed(
+                            enc,
+                            w.packed_bytes(),
+                            x_slice,
+                            shared_packed.as_ref(),
+                            out,
+                            k,
+                            false,
+                        )?;
                     }
                 }
             }
             return Ok((make_metrics(), 1, 0));
         }
 
-        // Partition the virtual concatenated row space `0..total_rows` statically
-        // (16-row aligned) across workers so every worker streams contiguous
-        // projection slices with zero `AtomicUsize` stealing, zero `tiles` Vec
-        // allocation, and full hardware prefetching. Because each output row's
-        // dot product is independent, results remain bit-identical across 1/2/4/8T.
+        // Cost-weighted, projection-boundary-preserving dynamic tile work-stealing:
+        // - Balances mixed dense/quantized encodings by estimated row cost.
+        // - Never splits a single tile across two projection weight buffers (preserving
+        //   NR=4 alignment and hardware prefetch streams).
+        // - Dynamically masks OS preemption and SMT sibling variance.
+        // - Guarantees bit-exact determinism across 1T/2T/4T/8T and vs ungrouped matvec.
+        let is_smt =
+            pool.is_smt_oversubscribed() || planned_workers > self.capabilities.physical_cores;
+        let tiles = build_cost_weighted_tiles(&row_costs, planned_workers, is_smt, false);
+        let num_tiles = tiles.len();
+        let run_workers = planned_workers.min(num_tiles.max(1));
+        if run_workers <= 1 {
+            for (w, out) in weights.iter().zip(outs.iter_mut()) {
+                match w.encoding() {
+                    WeightEncoding::Dense(dtype) => {
+                        self.dense_matvec(dtype, w.packed_bytes(), x_slice, out, k)?;
+                    }
+                    WeightEncoding::Block(enc) => {
+                        let _ = self.quant_matvec_with_packed(
+                            enc,
+                            w.packed_bytes(),
+                            x_slice,
+                            shared_packed.as_ref(),
+                            out,
+                            k,
+                            false,
+                        )?;
+                    }
+                }
+            }
+            return Ok((make_metrics(), 1, 0));
+        }
+
+        let tiles_arc = Arc::new(tiles);
+        let tiles_bg = Arc::clone(&tiles_arc);
+        let row_bytes_arc = Arc::new(row_bytes_list);
+        let row_bytes_bg = Arc::clone(&row_bytes_arc);
         let weights_arc: Arc<Vec<CpuWeight>> = Arc::new(weights.to_vec());
         let x_arc = x.data_arc();
+        let packed_bg = shared_packed.clone();
         let disp = self.clone();
-        let run_workers = planned_workers.min(total_rows.div_ceil(16).max(1));
-        let proj_meta: Arc<Vec<(usize, usize)>> = Arc::new(
-            n_list
-                .iter()
-                .copied()
-                .zip(row_bytes_list.iter().copied())
-                .collect(),
-        );
-        let proj_meta_bg = Arc::clone(&proj_meta);
+        let next_tile = Arc::new(AtomicUsize::new(0));
+        let next_tile_bg = Arc::clone(&next_tile);
+        let abort = Arc::new(AtomicBool::new(false));
+        let abort_bg = Arc::clone(&abort);
 
         let (used_workers, sync_ns) = pool.execute_split(
             run_workers,
             measure_sync,
             outs,
             |outs, actual_w, _scratch| {
-                let (v0, v1) = partition_range(total_rows, 0, actual_w, 16);
-                let mut base = 0usize;
-                for (p_idx, out) in outs.iter_mut().enumerate() {
-                    let (n_p, rb) = proj_meta[p_idx];
-                    let p_end = base + n_p;
-                    if v1 > base && v0 < p_end {
-                        let r0 = v0.saturating_sub(base);
-                        let r1 = v1.min(p_end) - base;
-                        let w = &weights[p_idx];
-                        let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
+                if actual_w == 1 {
+                    for (w, out) in weights.iter().zip(outs.iter_mut()) {
                         match w.encoding() {
                             WeightEncoding::Dense(dtype) => {
-                                self.dense_matvec(dtype, w_sub, x_slice, &mut out[r0..r1], k)?;
+                                self.dense_matvec(dtype, w.packed_bytes(), x_slice, out, k)?;
                             }
                             WeightEncoding::Block(enc) => {
-                                let _ = self.quant_matvec(
+                                let _ = self.quant_matvec_with_packed(
                                     enc,
-                                    w_sub,
+                                    w.packed_bytes(),
                                     x_slice,
-                                    &mut out[r0..r1],
+                                    shared_packed.as_ref(),
+                                    out,
                                     k,
                                     false,
                                 )?;
                             }
                         }
                     }
-                    base = p_end;
+                    return Ok(());
+                }
+                loop {
+                    if abort.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let t_idx = next_tile.fetch_add(1, Ordering::Relaxed);
+                    if t_idx >= num_tiles {
+                        break;
+                    }
+                    let (p_idx, r0, r1) = tiles_arc[t_idx];
+                    let rb = row_bytes_arc[p_idx];
+                    let w = &weights[p_idx];
+                    let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
+                    let res = match w.encoding() {
+                        WeightEncoding::Dense(dtype) => {
+                            self.dense_matvec(dtype, w_sub, x_slice, &mut outs[p_idx][r0..r1], k)
+                        }
+                        WeightEncoding::Block(enc) => self
+                            .quant_matvec_with_packed(
+                                enc,
+                                w_sub,
+                                x_slice,
+                                shared_packed.as_ref(),
+                                &mut outs[p_idx][r0..r1],
+                                k,
+                                false,
+                            )
+                            .map(|_| ()),
+                    };
+                    if let Err(err) = res {
+                        abort.store(true, Ordering::Relaxed);
+                        return Err(err);
+                    }
                 }
                 Ok(())
             },
-            move |wid, actual_w, scratch| {
-                let (v0, v1) = partition_range(total_rows, wid, actual_w, 16);
-                let chunk_total = v1 - v0;
-                if chunk_total == 0 {
-                    return Ok(());
-                }
-                scratch.ensure_out_len(chunk_total);
+            move |_wid, _actual_w, scratch| {
+                scratch.grouped_tile_spans.clear();
+                let mut cursor = 0usize;
                 let x_sl = x_arc.as_slice();
-                let mut base = 0usize;
-                let mut cursor = 0usize;
-                for (p_idx, &(n_p, rb)) in proj_meta_bg.iter().enumerate() {
-                    let p_end = base + n_p;
-                    if v1 > base && v0 < p_end {
-                        let r0 = v0.saturating_sub(base);
-                        let r1 = v1.min(p_end) - base;
-                        let cn = r1 - r0;
-                        let w = &weights_arc[p_idx];
-                        let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
-                        match w.encoding() {
-                            WeightEncoding::Dense(dtype) => {
-                                disp.dense_matvec(
-                                    dtype,
-                                    w_sub,
-                                    x_sl,
-                                    &mut scratch.out_buf[cursor..cursor + cn],
-                                    k,
-                                )?;
-                            }
-                            WeightEncoding::Block(enc) => {
-                                let _ = disp.quant_matvec(
-                                    enc,
-                                    w_sub,
-                                    x_sl,
-                                    &mut scratch.out_buf[cursor..cursor + cn],
-                                    k,
-                                    false,
-                                )?;
-                            }
-                        }
-                        cursor += cn;
+                loop {
+                    if abort_bg.load(Ordering::Relaxed) {
+                        break;
                     }
-                    base = p_end;
+                    let t_idx = next_tile_bg.fetch_add(1, Ordering::Relaxed);
+                    if t_idx >= num_tiles {
+                        break;
+                    }
+                    let (p_idx, r0, r1) = tiles_bg[t_idx];
+                    let cn = r1 - r0;
+                    let rb = row_bytes_bg[p_idx];
+                    let end_cursor = cursor + cn;
+                    scratch.ensure_out_len(end_cursor);
+                    let w = &weights_arc[p_idx];
+                    let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
+                    let res = match w.encoding() {
+                        WeightEncoding::Dense(dtype) => disp.dense_matvec(
+                            dtype,
+                            w_sub,
+                            x_sl,
+                            &mut scratch.out_buf[cursor..end_cursor],
+                            k,
+                        ),
+                        WeightEncoding::Block(enc) => disp
+                            .quant_matvec_with_packed(
+                                enc,
+                                w_sub,
+                                x_sl,
+                                packed_bg.as_ref(),
+                                &mut scratch.out_buf[cursor..end_cursor],
+                                k,
+                                false,
+                            )
+                            .map(|_| ()),
+                    };
+                    if let Err(err) = res {
+                        abort_bg.store(true, Ordering::Relaxed);
+                        return Err(err);
+                    }
+                    scratch.grouped_tile_spans.push((p_idx, r0, r1, cursor));
+                    cursor = end_cursor;
                 }
                 Ok(())
             },
-            |outs, wid, actual_w, scratch| {
-                let (v0, v1) = partition_range(total_rows, wid, actual_w, 16);
-                if v1 <= v0 {
-                    return Ok(());
-                }
-                let mut base = 0usize;
-                let mut cursor = 0usize;
-                for (p_idx, out) in outs.iter_mut().enumerate() {
-                    let (n_p, _) = proj_meta[p_idx];
-                    let p_end = base + n_p;
-                    if v1 > base && v0 < p_end {
-                        let r0 = v0.saturating_sub(base);
-                        let r1 = v1.min(p_end) - base;
-                        let cn = r1 - r0;
-                        out[r0..r1].copy_from_slice(&scratch.out_buf[cursor..cursor + cn]);
-                        cursor += cn;
-                    }
-                    base = p_end;
+            |outs, _wid, _actual_w, scratch| {
+                for &(p_idx, r0, r1, off) in &scratch.grouped_tile_spans {
+                    let cn = r1 - r0;
+                    outs[p_idx][r0..r1].copy_from_slice(&scratch.out_buf[off..off + cn]);
                 }
                 Ok(())
             },
@@ -2288,30 +3416,42 @@ impl CpuKernelDispatcher {
         let num_proj = weights.len();
         let mut n_list = Vec::with_capacity(num_proj);
         let mut row_bytes_list = Vec::with_capacity(num_proj);
+        let mut encodings_list = Vec::with_capacity(num_proj);
         let mut total_rows = 0usize;
         for w in weights {
             let n_p = w.shape()[0];
             n_list.push(n_p);
+            encodings_list.push(w.encoding());
             row_bytes_list.push(weight_row_bytes(w.encoding(), k, "linear_grouped")?);
             total_rows = total_rows.saturating_add(n_p);
         }
 
-        let make_metrics = || -> Vec<QuantKernelMetrics> {
-            let m_tiles = m.div_ceil(GEMM_MC) as u64;
-            weights
-                .iter()
-                .zip(n_list.iter())
-                .map(|(w, &n_p)| match w.encoding() {
-                    WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
-                    WeightEncoding::Block(enc) => QuantKernelMetrics {
-                        blocks_decoded: m_tiles
-                            * (n_p as u64)
-                            * ((k / enc.block_elements()) as u64),
-                        ..QuantKernelMetrics::default()
-                    },
-                })
-                .collect()
-        };
+        let int_dot_active = self.int_dot_active();
+        let make_metrics =
+            |pack_ns: u64, pack_bytes: u64, used_int: bool| -> Vec<QuantKernelMetrics> {
+                let m_tiles = if used_int {
+                    m.div_ceil(4) as u64
+                } else {
+                    m.div_ceil(GEMM_MC) as u64
+                };
+                weights
+                    .iter()
+                    .zip(n_list.iter())
+                    .enumerate()
+                    .map(|(idx, (w, &n_p))| match w.encoding() {
+                        WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
+                        WeightEncoding::Block(enc) => QuantKernelMetrics {
+                            blocks_decoded: m_tiles
+                                * (n_p as u64)
+                                * ((k / enc.block_elements()) as u64),
+                            act_pack_ns: if idx == 0 { pack_ns } else { 0 },
+                            act_pack_bytes: if idx == 0 { pack_bytes } else { 0 },
+                            used_int_dot: used_int,
+                            ..QuantKernelMetrics::default()
+                        },
+                    })
+                    .collect()
+            };
 
         let x_slice = x.as_slice();
         let total_macs = m.saturating_mul(total_rows).saturating_mul(k);
@@ -2326,14 +3466,35 @@ impl CpuKernelDispatcher {
             eff_workers.min((total_macs / MATMUL_MIN_PARALLEL_MACS).max(1))
         };
 
-        // Even on 1T, reuse a shared `PackedActivationStrip` per `GEMM_MC` strip across
-        // all independent projections sharing the same input `x`!
+        // Even on 1T, reuse shared packed activations (both FP32 `PackedActivationStrip`
+        // and temporary `Q8_0`/`Q8_K` blocks) per `GEMM_MC` strip across all grouped
+        // projections sharing the same input `x`!
         if planned_workers <= 1 {
+            let mut total_pack_ns = 0u64;
+            let mut peak_pack_bytes = 0u64;
+            let mut any_int = false;
             let mut m_start = 0usize;
             while m_start < m {
                 let ms = (m - m_start).min(GEMM_MC);
                 let x_strip = &x_slice[m_start * k..(m_start + ms) * k];
-                let prepacked = PackedActivationStrip::try_pack(x_strip, ms, k);
+                let shared_packed = self.try_pack_for_encodings(
+                    "linear_grouped",
+                    x_strip,
+                    ms,
+                    k,
+                    &encodings_list,
+                    measure_sync,
+                )?;
+                if let Some(ref sp) = shared_packed {
+                    total_pack_ns = total_pack_ns.saturating_add(sp.pack_ns);
+                    peak_pack_bytes = peak_pack_bytes.max(sp.packed_bytes);
+                    any_int = true;
+                }
+                let need_fp32_strip =
+                    shared_packed.is_none() || encodings_list.iter().any(|e| !e.is_block());
+                let prepacked = need_fp32_strip
+                    .then(|| PackedActivationStrip::try_pack(x_strip, ms, k))
+                    .flatten();
                 let (_, _) = pool.execute_split(
                     1,
                     false,
@@ -2344,10 +3505,11 @@ impl CpuKernelDispatcher {
                             if n_p == 0 {
                                 continue;
                             }
-                            let _ = self.run_matmul_chunk_prepacked(
+                            let _ = self.run_matmul_chunk_with_packed(
                                 w.encoding(),
                                 w.packed_bytes(),
                                 x_strip,
+                                shared_packed.as_ref(),
                                 &mut out[m_start * n_p..(m_start + ms) * n_p],
                                 ms,
                                 n_p,
@@ -2365,39 +3527,25 @@ impl CpuKernelDispatcher {
                 )?;
                 m_start += ms;
             }
-            return Ok((make_metrics(), 1, 0));
+            return Ok((make_metrics(total_pack_ns, peak_pack_bytes, any_int), 1, 0));
         }
 
-        // Build unified aligned tile queue across all projections (NR=2 aligned -> bit-exact!).
-        // Finer dynamic tiles (6x workers) eliminate coarse-tile barrier stalls on wide layers.
-        let target_tiles = (planned_workers * 6).max(16);
-        let base_tile = total_rows.div_ceil(target_tiles).max(16);
-        let mut tiles: Vec<(usize, usize, usize)> = Vec::new();
-        let mut max_tile_cols = 0usize;
-        for (p_idx, &n_p) in n_list.iter().enumerate() {
-            if n_p == 0 {
-                continue;
-            }
-            let align = if n_p >= 16 {
-                16
-            } else if n_p >= 2 {
-                2
-            } else {
-                1
-            };
-            let step = base_tile
-                .min(n_p)
-                .div_ceil(align)
-                .saturating_mul(align)
-                .max(align);
-            let mut r0 = 0usize;
-            while r0 < n_p {
-                let r1 = (r0 + step).min(n_p);
-                max_tile_cols = max_tile_cols.max(r1 - r0);
-                tiles.push((p_idx, r0, r1));
-                r0 = r1;
-            }
-        }
+        // Build unified cost-weighted, NR=2-aligned dynamic tile queue across
+        // all projections so mixed encodings and unequal widths balance smoothly.
+        let proj_rows_and_cost: Vec<(usize, u64)> = weights
+            .iter()
+            .zip(n_list.iter())
+            .map(|(w, &n_p)| {
+                (
+                    n_p,
+                    estimate_row_compute_cost(w.encoding(), k, m, self.active_tier, int_dot_active),
+                )
+            })
+            .collect();
+        let is_smt =
+            pool.is_smt_oversubscribed() || planned_workers > self.capabilities.physical_cores;
+        let tiles = build_cost_weighted_tiles(&proj_rows_and_cost, planned_workers, is_smt, true);
+        let max_tile_cols = tiles.iter().map(|&(_, r0, r1)| r1 - r0).max().unwrap_or(0);
         let num_tiles = tiles.len();
         let run_workers = planned_workers.min(num_tiles.max(1));
 
@@ -2419,6 +3567,9 @@ impl CpuKernelDispatcher {
         let weights_arc: Arc<Vec<CpuWeight>> = Arc::new(weights.to_vec());
 
         let mut total_sync_ns = 0u64;
+        let mut total_pack_ns = 0u64;
+        let mut peak_pack_bytes = 0u64;
+        let mut any_int = false;
         let mut last_workers = 1usize;
         let mut m_start = 0usize;
         while m_start < m {
@@ -2426,14 +3577,30 @@ impl CpuKernelDispatcher {
             let x_strip_start = m_start * k;
             let x_strip_end = (m_start + ms) * k;
             let x_strip_slice = &x_slice[x_strip_start..x_strip_end];
-            // Pre-pack shared strip only when it fits comfortably in per-core L2 cache;
-            // larger strips keep per-worker L1/L2 `kc=256` panels hotter privately.
-            let prepacked: Option<Arc<PackedActivationStrip>> =
-                if x_strip_slice.len().saturating_mul(4) <= GROUPED_SHARED_PREPACK_MAX_BYTES {
-                    PackedActivationStrip::try_pack(x_strip_slice, ms, k).map(Arc::new)
-                } else {
-                    None
-                };
+            let shared_packed = self.try_pack_for_encodings(
+                "linear_grouped",
+                x_strip_slice,
+                ms,
+                k,
+                &encodings_list,
+                measure_sync,
+            )?;
+            if let Some(ref sp) = shared_packed {
+                total_pack_ns = total_pack_ns.saturating_add(sp.pack_ns);
+                peak_pack_bytes = peak_pack_bytes.max(sp.packed_bytes);
+                any_int = true;
+            }
+            let packed_bg = shared_packed.clone();
+            // Pre-pack shared FP32 strip only when needed and fitting comfortably in L2 cache.
+            let need_fp32_strip =
+                shared_packed.is_none() || encodings_list.iter().any(|e| !e.is_block());
+            let prepacked: Option<Arc<PackedActivationStrip>> = if need_fp32_strip
+                && x_strip_slice.len().saturating_mul(4) <= GROUPED_SHARED_PREPACK_MAX_BYTES
+            {
+                PackedActivationStrip::try_pack(x_strip_slice, ms, k).map(Arc::new)
+            } else {
+                None
+            };
             let prepacked_bg = prepacked.clone();
             let tiles_bg = Arc::clone(&tiles_arc);
             let row_bytes_bg = Arc::clone(&row_bytes_arc);
@@ -2454,10 +3621,11 @@ impl CpuKernelDispatcher {
                             if n_p == 0 {
                                 continue;
                             }
-                            let _ = self.run_matmul_chunk_prepacked(
+                            let _ = self.run_matmul_chunk_with_packed(
                                 w.encoding(),
                                 w.packed_bytes(),
                                 x_strip_slice,
+                                shared_packed.as_ref(),
                                 &mut out[m_start * n_p..(m_start + ms) * n_p],
                                 ms,
                                 n_p,
@@ -2483,10 +3651,11 @@ impl CpuKernelDispatcher {
                         scratch.ensure_out_len(chunk_elems);
                         let w = &weights[p_idx];
                         let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
-                        let _ = self.run_matmul_chunk_prepacked(
+                        let _ = self.run_matmul_chunk_with_packed(
                             w.encoding(),
                             w_sub,
                             x_strip_slice,
+                            shared_packed.as_ref(),
                             &mut scratch.out_buf[..chunk_elems],
                             ms,
                             cn,
@@ -2522,10 +3691,11 @@ impl CpuKernelDispatcher {
                         scratch.ensure_out_len(end_cursor);
                         let w = &weights_bg[p_idx];
                         let w_sub = &w.packed_bytes()[r0 * rb..r1 * rb];
-                        let _ = disp.run_matmul_chunk_prepacked(
+                        let _ = disp.run_matmul_chunk_with_packed(
                             w.encoding(),
                             w_sub,
                             x_sub,
+                            packed_bg.as_ref(),
                             &mut scratch.out_buf[buf_cursor..end_cursor],
                             ms,
                             cn,
@@ -2559,7 +3729,473 @@ impl CpuKernelDispatcher {
             m_start += ms;
         }
 
-        Ok((make_metrics(), last_workers, total_sync_ns))
+        Ok((
+            make_metrics(total_pack_ns, peak_pack_bytes, any_int),
+            last_workers,
+            total_sync_ns,
+        ))
+    }
+
+    /// Execute a batch of independent `(input_i, weight_i)` linear projections
+    /// (with potentially different `m_i`, `n_i`, `k_i`, and encodings) in ONE
+    /// coordinated cost-weighted dynamic tile dispatch.
+    ///
+    /// Used for sparse MoE selected expert `down` projections in decode and
+    /// concurrent budget-bounded expert waves in prefill. Preserves bit-exact
+    /// outputs against sequential independent `linear` execution and across
+    /// `1T`, `2T`, `4T`, and `8T`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn linear_batch_parallel(
+        &self,
+        pool: &CpuThreadPool,
+        max_workers: usize,
+        inputs: &[CpuTensor],
+        weights: &[CpuWeight],
+        outs: &mut [Vec<f32>],
+        measure_sync: bool,
+    ) -> Result<(Vec<QuantKernelMetrics>, usize, u64)> {
+        let num_ops = weights.len();
+        if num_ops == 0 {
+            return Ok((Vec::new(), 1, 0));
+        }
+        let int_dot_active = self.int_dot_active();
+        let mut op_meta: Vec<(usize, usize, usize, usize)> = Vec::with_capacity(num_ops);
+        let mut total_cost = 0u64;
+        let mut op_rows_and_cost = Vec::with_capacity(num_ops);
+        for (inp, w) in inputs.iter().zip(weights.iter()) {
+            let m_i = inp.shape()[0];
+            let k_i = inp.shape()[1];
+            let n_i = w.shape()[0];
+            let rb_i = weight_row_bytes(w.encoding(), k_i, "linear_batch")?;
+            let rc =
+                estimate_row_compute_cost(w.encoding(), k_i, m_i, self.active_tier, int_dot_active);
+            op_meta.push((m_i, n_i, k_i, rb_i));
+            op_rows_and_cost.push((n_i, rc));
+            total_cost = total_cost.saturating_add((n_i as u64).saturating_mul(rc));
+        }
+
+        // In FastIntDotSimd mode, pack temporary activations per unique immutable
+        // `CpuTensor` (`Arc::ptr_eq` + exact shape) within this single call so MoE
+        // expert `[gate, up]` pairs reuse one packed activation buffer cleanly!
+        let mut op_packed: Vec<Option<SharedPackedActivations>> = vec![None; num_ops];
+        let mut total_pack_ns = 0u64;
+        let mut peak_pack_bytes = 0u64;
+        let mut any_int_dot = false;
+        if self.mode == CpuExecutionMode::FastIntDotSimd {
+            // Group op indices sharing the exact same live immutable `Arc<PooledBuffer>` + shape.
+            let mut visited = vec![false; num_ops];
+            for i in 0..num_ops {
+                if visited[i] {
+                    continue;
+                }
+                let mut group_ops = vec![i];
+                let mut group_encs = vec![weights[i].encoding()];
+                visited[i] = true;
+                for j in (i + 1)..num_ops {
+                    if !visited[j] && inputs[i].same_backing_and_shape(&inputs[j]) {
+                        visited[j] = true;
+                        group_ops.push(j);
+                        group_encs.push(weights[j].encoding());
+                    }
+                }
+                let (m_i, _, k_i, _) = op_meta[i];
+                // Pack full tensor directly when `m_i <= GEMM_MC` (covers all decode + most expert batches);
+                // very tall `m_i > GEMM_MC` strips pack per-tile to stay bounded under `max_temp_act_quant_bytes`.
+                if m_i <= GEMM_MC {
+                    let sp = self.try_pack_for_encodings(
+                        "linear_batch",
+                        inputs[i].as_slice(),
+                        m_i,
+                        k_i,
+                        &group_encs,
+                        measure_sync,
+                    )?;
+                    if let Some(sp) = sp {
+                        total_pack_ns = total_pack_ns.saturating_add(sp.pack_ns);
+                        peak_pack_bytes = peak_pack_bytes.max(sp.packed_bytes);
+                        any_int_dot = true;
+                        for &idx in &group_ops {
+                            op_packed[idx] = Some(sp.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        let make_metrics = |meta: &[(usize, usize, usize, usize)]| -> Vec<QuantKernelMetrics> {
+            weights
+                .iter()
+                .zip(meta.iter())
+                .enumerate()
+                .map(|(idx, (w, &(m_i, n_i, k_i, _)))| match w.encoding() {
+                    WeightEncoding::Dense(_) => QuantKernelMetrics::default(),
+                    WeightEncoding::Block(enc) => {
+                        let m_tiles = if m_i <= 1 {
+                            m_i as u64
+                        } else if any_int_dot {
+                            m_i.div_ceil(4) as u64
+                        } else {
+                            m_i.div_ceil(GEMM_MC) as u64
+                        };
+                        QuantKernelMetrics {
+                            blocks_decoded: m_tiles
+                                * (n_i as u64)
+                                * ((k_i / enc.block_elements()) as u64),
+                            act_pack_ns: if idx == 0 { total_pack_ns } else { 0 },
+                            act_pack_bytes: if idx == 0 { peak_pack_bytes } else { 0 },
+                            used_int_dot: any_int_dot,
+                            ..QuantKernelMetrics::default()
+                        }
+                    }
+                })
+                .collect()
+        };
+
+        let eff_workers = if self.mode == CpuExecutionMode::ScalarReference {
+            1
+        } else {
+            max_workers.min(pool.worker_count())
+        };
+        let min_parallel_cost = (MATVEC_MIN_PARALLEL_MACS as u64) * 8;
+        let planned_workers = if eff_workers <= 1 || total_cost < min_parallel_cost {
+            1
+        } else {
+            eff_workers.min(((total_cost / 393_216u64) as usize).max(1))
+        };
+
+        if planned_workers <= 1 {
+            let mut a_pack = Vec::new();
+            for (op_idx, ((inp, w), out)) in inputs
+                .iter()
+                .zip(weights.iter())
+                .zip(outs.iter_mut())
+                .enumerate()
+            {
+                let (m_i, n_i, k_i, _) = op_meta[op_idx];
+                if m_i == 0 || n_i == 0 {
+                    continue;
+                }
+                if m_i == 1 {
+                    match w.encoding() {
+                        WeightEncoding::Dense(dtype) => {
+                            self.dense_matvec(dtype, w.packed_bytes(), inp.as_slice(), out, k_i)?;
+                        }
+                        WeightEncoding::Block(enc) => {
+                            let _ = self.quant_matvec_with_packed(
+                                enc,
+                                w.packed_bytes(),
+                                inp.as_slice(),
+                                op_packed[op_idx].as_ref(),
+                                out,
+                                k_i,
+                                false,
+                            )?;
+                        }
+                    }
+                } else if let Some(ref sp) = op_packed[op_idx] {
+                    let _ = self.run_matmul_chunk_with_packed(
+                        w.encoding(),
+                        w.packed_bytes(),
+                        inp.as_slice(),
+                        Some(sp),
+                        out,
+                        m_i,
+                        n_i,
+                        k_i,
+                        &mut a_pack,
+                        None,
+                        false,
+                        false,
+                    )?;
+                } else {
+                    let mut ms0 = 0usize;
+                    while ms0 < m_i {
+                        let ms = (m_i - ms0).min(GEMM_MC);
+                        let x_sub = &inp.as_slice()[ms0 * k_i..(ms0 + ms) * k_i];
+                        let sp = if w.encoding().is_block() {
+                            self.try_pack_for_encodings(
+                                "linear_batch",
+                                x_sub,
+                                ms,
+                                k_i,
+                                &[w.encoding()],
+                                false,
+                            )?
+                        } else {
+                            None
+                        };
+                        let _ = self.run_matmul_chunk_with_packed(
+                            w.encoding(),
+                            w.packed_bytes(),
+                            x_sub,
+                            sp.as_ref(),
+                            &mut out[ms0 * n_i..(ms0 + ms) * n_i],
+                            ms,
+                            n_i,
+                            k_i,
+                            &mut a_pack,
+                            None,
+                            false,
+                            false,
+                        )?;
+                        ms0 += ms;
+                    }
+                }
+            }
+            return Ok((make_metrics(&op_meta), 1, 0));
+        }
+
+        // Build cost-weighted tiles split along both `m_strip <= GEMM_MC` and
+        // `NR`-aligned output rows so per-worker scratch stays bounded <= 1 MiB
+        // even under severely imbalanced MoE expert token assignments.
+        let any_matmul = op_meta.iter().any(|&(m_i, _, _, _)| m_i > 1);
+        let is_smt =
+            pool.is_smt_oversubscribed() || planned_workers > self.capabilities.physical_cores;
+        let base_tiles =
+            build_cost_weighted_tiles(&op_rows_and_cost, planned_workers, is_smt, any_matmul);
+        // Each batch tile is `(op_idx, m_start, m_end, r0, r1)`.
+        let mut batch_tiles: Vec<(usize, usize, usize, usize, usize)> =
+            Vec::with_capacity(base_tiles.len());
+        let max_tile_elems = (MAX_RETAINED_WORKER_OUT_FLOATS / 4).max(1024);
+        for (op_idx, r0, r1) in base_tiles {
+            let (m_i, _, _, _) = op_meta[op_idx];
+            if m_i == 0 {
+                continue;
+            }
+            let cn = r1 - r0;
+            if m_i == 1 {
+                batch_tiles.push((op_idx, 0, 1, r0, r1));
+            } else {
+                let m_step = (max_tile_elems / cn.max(1)).clamp(1, GEMM_MC);
+                let mut ms0 = 0usize;
+                while ms0 < m_i {
+                    let ms1 = (ms0 + m_step).min(m_i);
+                    batch_tiles.push((op_idx, ms0, ms1, r0, r1));
+                    ms0 = ms1;
+                }
+            }
+        }
+        let num_tiles = batch_tiles.len();
+        let run_workers = planned_workers.min(num_tiles.max(1));
+
+        let batch_tiles_arc = Arc::new(batch_tiles);
+        let batch_tiles_bg = Arc::clone(&batch_tiles_arc);
+        let op_meta_arc = Arc::new(op_meta);
+        let op_meta_bg = Arc::clone(&op_meta_arc);
+        let op_packed_arc = Arc::new(op_packed);
+        let op_packed_bg = Arc::clone(&op_packed_arc);
+        let inputs_arc: Arc<Vec<CpuTensor>> = Arc::new(inputs.to_vec());
+        let weights_arc: Arc<Vec<CpuWeight>> = Arc::new(weights.to_vec());
+        let disp = self.clone();
+        let next_tile = Arc::new(AtomicUsize::new(0));
+        let next_tile_bg = Arc::clone(&next_tile);
+        let abort = Arc::new(AtomicBool::new(false));
+        let abort_bg = Arc::clone(&abort);
+
+        let (used_workers, sync_ns) = pool.execute_split(
+            run_workers,
+            measure_sync,
+            outs,
+            |outs, _actual_w, scratch| {
+                loop {
+                    if abort.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let t_idx = next_tile.fetch_add(1, Ordering::Relaxed);
+                    if t_idx >= num_tiles {
+                        break;
+                    }
+                    let (op_idx, ms0, ms1, r0, r1) = batch_tiles_arc[t_idx];
+                    let (m_i, n_i, k_i, rb_i) = op_meta_arc[op_idx];
+                    let ms = ms1 - ms0;
+                    let cn = r1 - r0;
+                    let w = &weights[op_idx];
+                    let w_sub = &w.packed_bytes()[r0 * rb_i..r1 * rb_i];
+                    let x_sl = inputs[op_idx].as_slice();
+                    let full_packed = op_packed_arc[op_idx].as_ref();
+                    let res = if m_i == 1 {
+                        match w.encoding() {
+                            WeightEncoding::Dense(dtype) => self.dense_matvec(
+                                dtype,
+                                w_sub,
+                                x_sl,
+                                &mut outs[op_idx][r0..r1],
+                                k_i,
+                            ),
+                            WeightEncoding::Block(enc) => self
+                                .quant_matvec_with_packed(
+                                    enc,
+                                    w_sub,
+                                    x_sl,
+                                    full_packed,
+                                    &mut outs[op_idx][r0..r1],
+                                    k_i,
+                                    false,
+                                )
+                                .map(|_| ()),
+                        }
+                    } else {
+                        let chunk_elems = ms * cn;
+                        scratch.ensure_out_len(chunk_elems);
+                        let x_sub = &x_sl[ms0 * k_i..ms1 * k_i];
+                        let sub_packed;
+                        let sp_ref = if ms0 == 0 && ms1 == m_i && full_packed.is_some() {
+                            full_packed
+                        } else if w.encoding().is_block() {
+                            sub_packed = self.try_pack_for_encodings(
+                                "linear_batch",
+                                x_sub,
+                                ms,
+                                k_i,
+                                &[w.encoding()],
+                                false,
+                            )?;
+                            sub_packed.as_ref()
+                        } else {
+                            None
+                        };
+                        let r = self
+                            .run_matmul_chunk_with_packed(
+                                w.encoding(),
+                                w_sub,
+                                x_sub,
+                                sp_ref,
+                                &mut scratch.out_buf[..chunk_elems],
+                                ms,
+                                cn,
+                                k_i,
+                                &mut scratch.a_pack,
+                                None,
+                                false,
+                                false,
+                            )
+                            .map(|_| ());
+                        if r.is_ok() {
+                            let dst_out = &mut outs[op_idx];
+                            for t in 0..ms {
+                                let dst = (ms0 + t) * n_i + r0;
+                                dst_out[dst..dst + cn]
+                                    .copy_from_slice(&scratch.out_buf[t * cn..(t + 1) * cn]);
+                            }
+                        }
+                        r
+                    };
+                    if let Err(err) = res {
+                        abort.store(true, Ordering::Relaxed);
+                        return Err(err);
+                    }
+                }
+                Ok(())
+            },
+            move |_wid, _actual_w, scratch| {
+                // Record `(tile_idx, 0, 0, cursor)` in `grouped_tile_spans` for zero extra Vecs.
+                scratch.grouped_tile_spans.clear();
+                let mut cursor = 0usize;
+                loop {
+                    if abort_bg.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let t_idx = next_tile_bg.fetch_add(1, Ordering::Relaxed);
+                    if t_idx >= num_tiles {
+                        break;
+                    }
+                    let (op_idx, ms0, ms1, r0, r1) = batch_tiles_bg[t_idx];
+                    let (m_i, _n_i, k_i, rb_i) = op_meta_bg[op_idx];
+                    let ms = ms1 - ms0;
+                    let cn = r1 - r0;
+                    let chunk_elems = ms * cn;
+                    let end_cursor = cursor + chunk_elems;
+                    scratch.ensure_out_len(end_cursor);
+                    let w = &weights_arc[op_idx];
+                    let w_sub = &w.packed_bytes()[r0 * rb_i..r1 * rb_i];
+                    let x_sl = inputs_arc[op_idx].as_slice();
+                    let full_packed = op_packed_bg[op_idx].as_ref();
+                    let res = if m_i == 1 {
+                        match w.encoding() {
+                            WeightEncoding::Dense(dtype) => disp.dense_matvec(
+                                dtype,
+                                w_sub,
+                                x_sl,
+                                &mut scratch.out_buf[cursor..end_cursor],
+                                k_i,
+                            ),
+                            WeightEncoding::Block(enc) => disp
+                                .quant_matvec_with_packed(
+                                    enc,
+                                    w_sub,
+                                    x_sl,
+                                    full_packed,
+                                    &mut scratch.out_buf[cursor..end_cursor],
+                                    k_i,
+                                    false,
+                                )
+                                .map(|_| ()),
+                        }
+                    } else {
+                        let x_sub = &x_sl[ms0 * k_i..ms1 * k_i];
+                        let sub_packed;
+                        let sp_ref = if ms0 == 0 && ms1 == m_i && full_packed.is_some() {
+                            full_packed
+                        } else if w.encoding().is_block() {
+                            sub_packed = disp.try_pack_for_encodings(
+                                "linear_batch",
+                                x_sub,
+                                ms,
+                                k_i,
+                                &[w.encoding()],
+                                false,
+                            )?;
+                            sub_packed.as_ref()
+                        } else {
+                            None
+                        };
+                        disp.run_matmul_chunk_with_packed(
+                            w.encoding(),
+                            w_sub,
+                            x_sub,
+                            sp_ref,
+                            &mut scratch.out_buf[cursor..end_cursor],
+                            ms,
+                            cn,
+                            k_i,
+                            &mut scratch.a_pack,
+                            None,
+                            false,
+                            false,
+                        )
+                        .map(|_| ())
+                    };
+                    if let Err(err) = res {
+                        abort_bg.store(true, Ordering::Relaxed);
+                        return Err(err);
+                    }
+                    scratch.grouped_tile_spans.push((t_idx, 0, 0, cursor));
+                    cursor = end_cursor;
+                }
+                Ok(())
+            },
+            |outs, _wid, _actual_w, scratch| {
+                for &(t_idx, _, _, off) in &scratch.grouped_tile_spans {
+                    let (op_idx, ms0, ms1, r0, r1) = batch_tiles_arc[t_idx];
+                    let (_m_i, n_i, _, _) = op_meta_arc[op_idx];
+                    let ms = ms1 - ms0;
+                    let cn = r1 - r0;
+                    let dst_out = &mut outs[op_idx];
+                    if ms == 1 && ms0 == 0 && dst_out.len() == n_i {
+                        dst_out[r0..r1].copy_from_slice(&scratch.out_buf[off..off + cn]);
+                    } else {
+                        for t in 0..ms {
+                            let dst = (ms0 + t) * n_i + r0;
+                            let src = off + t * cn;
+                            dst_out[dst..dst + cn].copy_from_slice(&scratch.out_buf[src..src + cn]);
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )?;
+
+        Ok((make_metrics(&op_meta_arc), used_workers, sync_ns))
     }
 }
 

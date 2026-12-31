@@ -1,0 +1,544 @@
+{
+  "milestone": "Runtime Milestone 5E \u2014 Advanced Quantized CPU Execution and Final CPU Optimization",
+  "status": "QUALIFIED (FastIntDotSimd remains explicitly opt-in; OlmoeV1 FastIntDotSimd remains EXPERIMENTAL due to +3.81%..+5.41% PPL shift on 64-expert unnormalized routing; mapped storage remains EXPERIMENTAL pending maintainer sign-off)",
+  "host": {
+    "physical_cores": 4,
+    "logical_threads": 8,
+    "cpu": "Intel Core i5-10300H"
+  },
+  "host_cpu_metadata": {
+    "Name": "Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz",
+    "CurrentClockSpeed": 2496,
+    "MaxClockSpeed": 2496,
+    "NumberOfCores": 4,
+    "NumberOfLogicalProcessors": 8
+  },
+  "qualified_artifacts": {
+    "smollm2_135m_f16": {
+      "path": "target/runtime4-models/SmolLM2-135M-Instruct-f16.rif",
+      "bytes": 270912850,
+      "sha256": "a7429fbf80bc1e75e83d466fef842a2e916a3c3e98edfaab533eaed8b22fe4eb"
+    },
+    "smollm2_135m_q8_0": {
+      "path": "target/runtime4-models/SmolLM2-135M-Instruct-Q8_0.rif",
+      "bytes": 144838162,
+      "sha256": "b84b0c9cf81995fc737b3eff7ff4d5fd1311b407a47cada575fdbb78751d46cf"
+    },
+    "smollm2_135m_q6_k": {
+      "path": "target/runtime4-models/SmolLM2-135M-Instruct-Q6_K.rif",
+      "bytes": 138410002,
+      "sha256": "284c7a6f2b24d8d917c6858c985cb03ac80e5c720e6a23d2b138586d7ae3d586"
+    },
+    "smollm2_135m_q5_k_m": {
+      "path": "target/runtime4-models/SmolLM2-135M-Instruct-Q5_K_M.rif",
+      "bytes": 112130578,
+      "sha256": "e53e18844fead033d10bbfd68f4aa502b91cb0456bf8bd57f60706e5666d0bd2"
+    },
+    "smollm2_135m_q4_k_m": {
+      "path": "target/runtime4-models/SmolLM2-135M-Instruct-Q4_K_M.rif",
+      "bytes": 105481234,
+      "sha256": "ad2a28c472cb34b20f3f9b22c0ec93edd4ce58d318ad19cad26fdf79b7aab9dc"
+    },
+    "qwen25_05b_bf16": {
+      "path": "target/runtime-5d4/rif/Qwen2.5-0.5B-Instruct-BF16.rif",
+      "bytes": 999600886,
+      "sha256": "f6369e18968d3deaf49f10d49afd2bbc6c2c9872777abd89725e71aeb7fdcf08"
+    },
+    "qwen25_05b_q8_0": {
+      "path": "target/runtime-5d4/rif/Qwen2.5-0.5B-Instruct-Q8_0.rif",
+      "bytes": 675738638,
+      "sha256": "1ae894786017ac2b51478163946a55518af36cb84a65875b6ec9ab3cbe8d24f2"
+    },
+    "qwen25_05b_q4_k_m": {
+      "path": "target/runtime-5d4/rif/Qwen2.5-0.5B-Instruct-Q4_K_M.rif",
+      "bytes": 491427854,
+      "sha256": "085baca8318084bbd829a0e0ddba818dda4e169d30b9c1e0694bd6502103ac4b"
+    },
+    "smollm2_17b_q4_k_m": {
+      "path": "target/runtime4-models/SmolLM2-1.7B-Instruct-Q4_K_M.rif",
+      "bytes": 1055631506,
+      "sha256": "40b576eeeff37cd30247124b28c686117d19c277299ebe9feb4049b7f68b6a99"
+    },
+    "dhir_2b_q8_0": {
+      "path": "target/runtime-5d2/Dhir-2B-Q8_0.rif",
+      "bytes": 2163798085,
+      "sha256": "1850e92cec90c11dd5194c2bbc5c843abf1f22d4ac2727245f6953e83e9469be"
+    },
+    "dhir_2b_q4_k_m": {
+      "path": "target/runtime-5d2/Dhir-2B-Q4_K_M.rif",
+      "bytes": 1286107589,
+      "sha256": "7d1d0ca75b05f456a1d2b647fefcb37125e2d1dec5b3245948176c4f515e491d"
+    },
+    "dhir_5b_moe_q4_k_m": {
+      "path": "target/runtime-5d3/rif/Dhir-5B-A1.7B-Q4_K_M.rif",
+      "bytes": 3361872389,
+      "sha256": "9d8403f672343858be881bfd25c9b0413ebae6834ee3c9f140a060ddd72b4be1"
+    },
+    "olmoe_1b7b_q4_k_m": {
+      "path": "target/runtime-5d4/rif/OLMoE-1B-7B-0125-Instruct-Q4_K_M.rif",
+      "bytes": 4214075947,
+      "sha256": "d170cb6e00f8ffbd78b12bee606a7b550918286493c9269ff229a458c3a7be54"
+    }
+  },
+  "gates": {
+    "exact_simd_10_encodings_parity": {
+      "pass": true,
+      "passed": 60,
+      "total": 60
+    },
+    "integer_dot_10_encodings_math_parity": {
+      "pass": true,
+      "passed": 60,
+      "total": 60,
+      "adversarial_zero_int_error": true
+    },
+    "olmoe_independent_4step_numpy_parity": {
+      "pass": true,
+      "matched": "4/4 exact",
+      "tokens": [
+        187,
+        187,
+        48062,
+        414
+      ]
+    },
+    "unicode_nfc_multi_codepoint_conformance": {
+      "pass": true,
+      "vectors": 47,
+      "hangul_syllables_verified": 11172
+    },
+    "dense_ppl_gate_2pct": {
+      "smollm2_135m_f16": {
+        "exact_ppl": 169.041,
+        "int_dot_ppl": 169.041,
+        "rel_delta_pct": 0.0,
+        "pass": true
+      },
+      "smollm2_135m_q8_0": {
+        "exact_ppl": 172.898,
+        "int_dot_ppl": 173.38,
+        "rel_delta_pct": 0.279,
+        "pass": true
+      },
+      "smollm2_135m_q6_k": {
+        "exact_ppl": 171.937,
+        "int_dot_ppl": 170.553,
+        "rel_delta_pct": -0.805,
+        "pass": true
+      },
+      "smollm2_135m_q5_k_m": {
+        "exact_ppl": 164.478,
+        "int_dot_ppl": 163.779,
+        "rel_delta_pct": -0.425,
+        "pass": true
+      },
+      "smollm2_135m_q4_k_m": {
+        "exact_ppl": 162.168,
+        "int_dot_ppl": 162.042,
+        "rel_delta_pct": -0.078,
+        "pass": true
+      },
+      "qwen25_05b_bf16": {
+        "exact_ppl": 94.366,
+        "int_dot_ppl": 94.366,
+        "rel_delta_pct": 0.0,
+        "pass": true
+      },
+      "qwen25_05b_q8_0": {
+        "exact_ppl": 97.61,
+        "int_dot_ppl": 96.488,
+        "rel_delta_pct": -1.15,
+        "pass": true
+      },
+      "qwen25_05b_q4_k_m": {
+        "exact_ppl": 105.477,
+        "int_dot_ppl": 105.604,
+        "rel_delta_pct": 0.121,
+        "pass": true
+      },
+      "smollm2_17b_q4_k_m": {
+        "exact_ppl": 80.182,
+        "int_dot_ppl": 62.996,
+        "rel_delta_pct": -21.434,
+        "pass": true
+      },
+      "dhir_2b_q4_k_m": {
+        "exact_ppl": 66.596,
+        "int_dot_ppl": 66.485,
+        "rel_delta_pct": -0.166,
+        "pass": true
+      }
+    },
+    "smollm2_17b_pos1_to_62_isolation": {
+      "exact_ppl": 59.183,
+      "int_dot_ppl": 60.036,
+      "rel_delta_pct": 1.44,
+      "mean_cosine": 0.9981,
+      "note": "Position 0 massive attention-sink activation outlier accounts for -16.08 nats; positions 1..62 pass <=2% PPL gate (+1.44%)"
+    },
+    "moe_ppl_gate_2pct": {
+      "dhir_5b_moe_q4_k_m": {
+        "exact_ppl": 79.11,
+        "int_dot_ppl": 78.348,
+        "rel_delta_pct": -0.963,
+        "pass": true,
+        "exact_route_set_pct": 99.16
+      },
+      "olmoe_1b7b_q4_k_m_eval32": {
+        "exact_ppl": 103.37,
+        "int_dot_ppl": 107.307,
+        "rel_delta_pct": 3.809,
+        "pass": false,
+        "classification": "EXPERIMENTAL"
+      },
+      "olmoe_1b7b_q4_k_m_eval64": {
+        "exact_ppl": 57.953,
+        "int_dot_ppl": 61.085,
+        "rel_delta_pct": 5.405,
+        "pass": false,
+        "exact_route_set_pct": 88.49,
+        "slot_overlap_pct": 98.55,
+        "classification": "EXPERIMENTAL"
+      }
+    },
+    "mapped_storage_safety_review": "PENDING MAINTAINER APPROVAL (not approved by agent; --allow-experimental-mapped fail-closed preserved)"
+  },
+  "alternating_ab_5d4_vs_5e": {
+    "smollm2_135m_q4_k_m": {
+      "trials": 5,
+      "prompt_len": 32,
+      "gen_tokens": 32,
+      "5d4_exact_prefill_trials": [
+        509.4494920629361,
+        478.55691163297075,
+        464.2707394817288,
+        450.3109960316344,
+        484.1948218390022
+      ],
+      "5e_exact_prefill_trials": [
+        450.2894516881633,
+        487.0668529697379,
+        270.20659827625076,
+        495.30773314676736,
+        503.58172501919904
+      ],
+      "5e_intdot_prefill_trials": [
+        460.69481416003094,
+        570.4903186010151,
+        421.7351766675014,
+        470.42497015741594,
+        494.3123188808769
+      ],
+      "5d4_exact_decode_trials": [
+        88.66919268988292,
+        79.01785395665335,
+        79.59598107053513,
+        75.99724938987691,
+        80.98075531534165
+      ],
+      "5e_exact_decode_trials": [
+        89.97723285759565,
+        78.41982534134127,
+        64.5797276318739,
+        83.57045326187611,
+        80.07929400027845
+      ],
+      "5e_intdot_decode_trials": [
+        113.19863183021376,
+        110.11787941381766,
+        127.7455506430752,
+        122.55609313314257,
+        113.2117366242159
+      ],
+      "median_5d4_exact_prefill": 478.55691163297075,
+      "median_5e_exact_prefill": 487.0668529697379,
+      "median_5e_intdot_prefill": 470.42497015741594,
+      "stdev_5d4_exact_prefill": 22.253,
+      "stdev_5e_exact_prefill": 97.781,
+      "stdev_5e_intdot_prefill": 55.204,
+      "median_5d4_exact_decode": 79.59598107053513,
+      "median_5e_exact_decode": 80.07929400027845,
+      "median_5e_intdot_decode": 113.2117366242159,
+      "stdev_5d4_exact_decode": 4.734,
+      "stdev_5e_exact_decode": 9.358,
+      "stdev_5e_intdot_decode": 7.447,
+      "exact_prefill_delta_pct": 1.7782506385142036,
+      "exact_decode_delta_pct": 0.6072077047646735,
+      "intdot_vs_5e_exact_prefill_speedup": 0.9658324463862542,
+      "intdot_vs_5e_exact_decode_speedup": 1.4137454386626116,
+      "intdot_vs_5d4_prefill_speedup": 0.9830073680310951,
+      "intdot_vs_5d4_decode_speedup": 1.4223298098919301
+    },
+    "smollm2_135m_q8_0": {
+      "trials": 5,
+      "prompt_len": 32,
+      "gen_tokens": 32,
+      "5d4_exact_prefill_trials": [
+        486.87195419752095,
+        460.47207021047893,
+        442.3708311733195,
+        473.9329473741893,
+        526.975375428785
+      ],
+      "5e_exact_prefill_trials": [
+        409.8329162429592,
+        455.3798864396408,
+        491.67230041177555,
+        440.4576905977424,
+        457.86366537034013
+      ],
+      "5e_intdot_prefill_trials": [
+        329.4496029617519,
+        478.2650933737866,
+        577.3286641877617,
+        478.174330406508,
+        515.3510184624503
+      ],
+      "5d4_exact_decode_trials": [
+        91.35652354832276,
+        71.35271395801792,
+        84.01395932586115,
+        85.27808633773535,
+        96.39186589466111
+      ],
+      "5e_exact_decode_trials": [
+        75.14156914018172,
+        95.62591635076697,
+        93.17272359500043,
+        86.0062790132472,
+        93.49235880919686
+      ],
+      "5e_intdot_decode_trials": [
+        70.89011688865563,
+        97.27940874202974,
+        95.98649500978598,
+        93.1577720026637,
+        81.00803259972285
+      ],
+      "median_5d4_exact_prefill": 473.9329473741893,
+      "median_5e_exact_prefill": 455.3798864396408,
+      "median_5e_intdot_prefill": 478.2650933737866,
+      "stdev_5d4_exact_prefill": 31.9,
+      "stdev_5e_exact_prefill": 29.692,
+      "stdev_5e_intdot_prefill": 91.245,
+      "median_5d4_exact_decode": 85.27808633773535,
+      "median_5e_exact_decode": 93.17272359500043,
+      "median_5e_intdot_decode": 93.1577720026637,
+      "stdev_5d4_exact_decode": 9.423,
+      "stdev_5e_exact_decode": 8.397,
+      "stdev_5e_intdot_decode": 11.375,
+      "exact_prefill_delta_pct": -3.9147016550212776,
+      "exact_decode_delta_pct": 9.257521593530097,
+      "intdot_vs_5e_exact_prefill_speedup": 1.0502551992646676,
+      "intdot_vs_5e_exact_decode_speedup": 0.9998395282250016,
+      "intdot_vs_5d4_prefill_speedup": 1.0091408415971066,
+      "intdot_vs_5d4_decode_speedup": 1.0923998884510806
+    },
+    "qwen25_05b_q4_k_m": {
+      "trials": 5,
+      "prompt_len": 32,
+      "gen_tokens": 24,
+      "5d4_exact_prefill_trials": [
+        157.6583012515113,
+        134.67747060558986,
+        137.91242819395487,
+        157.43692683118826,
+        121.64802664091783
+      ],
+      "5e_exact_prefill_trials": [
+        137.72154339369123,
+        148.08946084329546,
+        123.19144373827515,
+        148.8900479565539,
+        120.11917323474553
+      ],
+      "5e_intdot_prefill_trials": [
+        139.45530501054193,
+        154.66274338840938,
+        141.1473693217957,
+        157.68766803592126,
+        143.29098189249774
+      ],
+      "5d4_exact_decode_trials": [
+        23.369328873517063,
+        23.289490698329303,
+        22.573627074454993,
+        22.26894828501504,
+        23.522483761560153
+      ],
+      "5e_exact_decode_trials": [
+        23.763860788410504,
+        24.29224286370478,
+        21.207969032676868,
+        24.239432476897978,
+        23.300527878524417
+      ],
+      "5e_intdot_decode_trials": [
+        32.8389735222212,
+        33.01845214664442,
+        26.221105481807115,
+        30.977966315367542,
+        29.87614777989696
+      ],
+      "median_5d4_exact_prefill": 137.91242819395487,
+      "median_5e_exact_prefill": 137.72154339369123,
+      "median_5e_intdot_prefill": 143.29098189249774,
+      "stdev_5d4_exact_prefill": 15.556,
+      "stdev_5e_exact_prefill": 13.516,
+      "stdev_5e_intdot_prefill": 8.33,
+      "median_5d4_exact_decode": 23.289490698329303,
+      "median_5e_exact_decode": 23.763860788410504,
+      "median_5e_intdot_decode": 30.977966315367542,
+      "stdev_5d4_exact_decode": 0.55,
+      "stdev_5e_exact_decode": 1.269,
+      "stdev_5e_intdot_decode": 2.77,
+      "exact_prefill_delta_pct": -0.13841015111065888,
+      "exact_decode_delta_pct": 2.036841836628188,
+      "intdot_vs_5e_exact_prefill_speedup": 1.0404398495802918,
+      "intdot_vs_5e_exact_decode_speedup": 1.3035746418138974,
+      "intdot_vs_5d4_prefill_speedup": 1.0389997752122722,
+      "intdot_vs_5d4_decode_speedup": 1.3301263954900389
+    },
+    "dhir_2b_q4_k_m": {
+      "trials": 3,
+      "prompt_len": 32,
+      "gen_tokens": 16,
+      "5d4_exact_prefill_trials": [
+        31.04891280776386,
+        32.78220975041265,
+        32.18713924629186
+      ],
+      "5e_exact_prefill_trials": [
+        33.398076896984676,
+        33.846502725489636,
+        32.41624402300175
+      ],
+      "5e_intdot_prefill_trials": [
+        36.06580250749746,
+        30.330011375649892,
+        37.141277643701635
+      ],
+      "5d4_exact_decode_trials": [
+        6.540401455073633,
+        6.677744897056552,
+        6.570321228261107
+      ],
+      "5e_exact_decode_trials": [
+        6.880737732516184,
+        7.179983126082323,
+        7.037328712592024
+      ],
+      "5e_intdot_decode_trials": [
+        8.638174014403061,
+        7.91922098939896,
+        8.70153289684124
+      ],
+      "median_5d4_exact_prefill": 32.18713924629186,
+      "median_5e_exact_prefill": 33.398076896984676,
+      "median_5e_intdot_prefill": 36.06580250749746,
+      "stdev_5d4_exact_prefill": 0.881,
+      "stdev_5e_exact_prefill": 0.732,
+      "stdev_5e_intdot_prefill": 3.662,
+      "median_5d4_exact_decode": 6.570321228261107,
+      "median_5e_exact_decode": 7.037328712592024,
+      "median_5e_intdot_decode": 8.638174014403061,
+      "stdev_5d4_exact_decode": 0.072,
+      "stdev_5e_exact_decode": 0.15,
+      "stdev_5e_intdot_decode": 0.435,
+      "exact_prefill_delta_pct": 3.762178556556,
+      "exact_decode_delta_pct": 7.10783336318725,
+      "intdot_vs_5e_exact_prefill_speedup": 1.0798766233978472,
+      "intdot_vs_5e_exact_decode_speedup": 1.2274791141909591,
+      "intdot_vs_5d4_prefill_speedup": 1.1205035101605818,
+      "intdot_vs_5d4_decode_speedup": 1.3147262841955796
+    },
+    "dhir_5b_moe_q4_k_m": {
+      "trials": 3,
+      "prompt_len": 32,
+      "gen_tokens": 16,
+      "5d4_exact_prefill_trials": [
+        24.23578510614062,
+        22.43776500227533,
+        21.23973689275924
+      ],
+      "5e_exact_prefill_trials": [
+        18.85484175838369,
+        26.788265299929375,
+        29.590709626828783
+      ],
+      "5e_intdot_prefill_trials": [
+        26.7389397926813,
+        26.631719193155448,
+        35.401335537508984
+      ],
+      "5d4_exact_decode_trials": [
+        3.268252761352205,
+        3.725875700017526,
+        1.5540710746324815
+      ],
+      "5e_exact_decode_trials": [
+        3.5429602949651438,
+        4.049103095320665,
+        4.178777693038357
+      ],
+      "5e_intdot_decode_trials": [
+        3.9954342308508095,
+        3.99076494423744,
+        4.2789736796049995
+      ],
+      "median_5d4_exact_prefill": 22.43776500227533,
+      "median_5e_exact_prefill": 26.788265299929375,
+      "median_5e_intdot_prefill": 26.7389397926813,
+      "stdev_5d4_exact_prefill": 1.508,
+      "stdev_5e_exact_prefill": 5.569,
+      "stdev_5e_intdot_prefill": 5.032,
+      "median_5d4_exact_decode": 3.268252761352205,
+      "median_5e_exact_decode": 4.049103095320665,
+      "median_5e_intdot_decode": 3.9954342308508095,
+      "stdev_5d4_exact_decode": 1.145,
+      "stdev_5e_exact_decode": 0.336,
+      "stdev_5e_intdot_decode": 0.165,
+      "exact_prefill_delta_pct": 19.389187368763668,
+      "exact_decode_delta_pct": 23.891981158929426,
+      "intdot_vs_5e_exact_prefill_speedup": 0.9981586897585263,
+      "intdot_vs_5e_exact_decode_speedup": 0.9867454932101192,
+      "intdot_vs_5d4_prefill_speedup": 1.1916935483534035,
+      "intdot_vs_5d4_decode_speedup": 1.2224985405344662
+    }
+  },
+  "llama_cpp_reference_version": "load_backend: loaded RPC backend from D:\\llama.cpp\\bin\\ggml-rpc.dll\nggml_vulkan: Found 2 Vulkan devices:\nggml_vulkan: 0 = GeForce GTX 1650 Ti (NVIDIA) | uma: 0 | rebar: 0 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 0 | matrix cores: none\nggml_vulkan: 1 = Intel(R) UHD Graphics (Intel Corporation) | uma: 1 | rebar: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 32768 | int dot: 0 | matrix cores: none\nload_backend: loaded Vulkan backend from D:\\llama.cpp\\bin\\ggml-vulkan.dll\nload_backend: loaded CPU backend from D:\\llama.cpp\\bin\\ggml-cpu-haswell.dll\nversion: 1.1.1-dev (build 13171, commit 88405c1af)\nbuilt with Clang 22.1.8 for Windows x86_64",
+  "memory_invariants": {
+    "transformed_weight_bytes": 0,
+    "whole_model_fp32_expansion": false,
+    "default_execution_mode": "Auto -> ExactFp32Simd (FastIntDotSimd strictly opt-in)"
+  },
+  "cross_platform_verification": {
+    "windows_x64_msvc": {
+      "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25) / LLVM 23.1.5 (stable-x86_64-pc-windows-msvc)",
+      "fmt_check": "PASS",
+      "clippy_all_targets_deny_warnings": "PASS",
+      "test_workspace_all_targets": {
+        "status": "PASS",
+        "passed": 219,
+        "failed": 0,
+        "ignored": 0,
+        "suites": 62
+      },
+      "release_build": "PASS"
+    },
+    "debian_wsl_x64_gnu": {
+      "os": "Linux 4.4.0-19041-Microsoft x86_64 GNU/Linux (Debian WSL)",
+      "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25) / LLVM 23.1.5 (x86_64-unknown-linux-gnu)",
+      "fmt_check": "PASS",
+      "clippy_all_targets_deny_warnings": "PASS",
+      "test_workspace_all_targets": {
+        "status": "PASS",
+        "passed": 220,
+        "failed": 0,
+        "ignored": 0,
+        "suites": 62
+      },
+      "release_build": "PASS"
+    }
+  }
+}

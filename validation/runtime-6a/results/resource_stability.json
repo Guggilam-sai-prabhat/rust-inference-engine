@@ -1,0 +1,150 @@
+{
+  "cycles_100": {
+    "completed_cycles": 100,
+    "peak_backing_allocation_bytes": 50331648,
+    "peak_live_allocation_bytes": 8437760,
+    "post_deferred_release_bytes": 0,
+    "post_device_local_bytes": 0,
+    "post_in_flight_bytes": 0,
+    "post_reusable_staging_bytes": 8388608
+  },
+  "device": "GeForce GTX 1650 Ti",
+  "dispatches_1000": {
+    "after_reclaim_stats": {
+      "alignment_overhead_bytes": 0,
+      "allocation_count": 0,
+      "backing_allocation_bytes": 0,
+      "backing_vk_allocation_count": 0,
+      "budget_device_local_bytes": 2147483648,
+      "budget_host_visible_bytes": 536870912,
+      "budget_in_flight_bytes": 268435456,
+      "budget_staging_bytes": 67108864,
+      "deferred_release_bytes": 0,
+      "device_local_bytes": 0,
+      "host_visible_bytes": 0,
+      "in_flight_bytes": 0,
+      "live_allocation_bytes": 0,
+      "logical_buffer_bytes": 0,
+      "peak_allocation_count": 5,
+      "peak_backing_allocation_bytes": 50331648,
+      "peak_deferred_release_bytes": 0,
+      "peak_in_flight_bytes": 4210688,
+      "peak_live_allocation_bytes": 8437760,
+      "per_heap": [
+        {
+          "advisory_driver_budget_bytes": 3531289396,
+          "advisory_driver_usage_bytes": 6234112,
+          "backing_allocation_bytes": 0,
+          "device_local": true,
+          "heap_index": 0,
+          "heap_size_bytes": 4154458112,
+          "live_suballocation_bytes": 0
+        },
+        {
+          "advisory_driver_budget_bytes": 3785750324,
+          "advisory_driver_usage_bytes": 21733376,
+          "backing_allocation_bytes": 0,
+          "device_local": false,
+          "heap_index": 1,
+          "heap_size_bytes": 4206387200,
+          "live_suballocation_bytes": 0
+        },
+        {
+          "advisory_driver_budget_bytes": 255328256,
+          "advisory_driver_usage_bytes": 2621440,
+          "backing_allocation_bytes": 0,
+          "device_local": true,
+          "heap_index": 2,
+          "heap_size_bytes": 257949696,
+          "live_suballocation_bytes": 0
+        }
+      ],
+      "reusable_pool_bytes": 0,
+      "staging_bytes": 0
+    },
+    "avg_us_per_dispatch_sync": 68.6926,
+    "before_reclaim_stats": {
+      "alignment_overhead_bytes": 0,
+      "allocation_count": 2,
+      "backing_allocation_bytes": 50331648,
+      "backing_vk_allocation_count": 3,
+      "budget_device_local_bytes": 2147483648,
+      "budget_host_visible_bytes": 536870912,
+      "budget_in_flight_bytes": 268435456,
+      "budget_staging_bytes": 67108864,
+      "deferred_release_bytes": 0,
+      "device_local_bytes": 0,
+      "host_visible_bytes": 8388608,
+      "in_flight_bytes": 0,
+      "live_allocation_bytes": 8388608,
+      "logical_buffer_bytes": 8388608,
+      "peak_allocation_count": 5,
+      "peak_backing_allocation_bytes": 50331648,
+      "peak_deferred_release_bytes": 0,
+      "peak_in_flight_bytes": 4210688,
+      "peak_live_allocation_bytes": 8437760,
+      "per_heap": [
+        {
+          "advisory_driver_budget_bytes": 3531289396,
+          "advisory_driver_usage_bytes": 23011328,
+          "backing_allocation_bytes": 16777216,
+          "device_local": true,
+          "heap_index": 0,
+          "heap_size_bytes": 4154458112,
+          "live_suballocation_bytes": 0
+        },
+        {
+          "advisory_driver_budget_bytes": 3785750324,
+          "advisory_driver_usage_bytes": 55287808,
+          "backing_allocation_bytes": 33554432,
+          "device_local": false,
+          "heap_index": 1,
+          "heap_size_bytes": 4206387200,
+          "live_suballocation_bytes": 8388608
+        },
+        {
+          "advisory_driver_budget_bytes": 255328256,
+          "advisory_driver_usage_bytes": 2621440,
+          "backing_allocation_bytes": 0,
+          "device_local": true,
+          "heap_index": 2,
+          "heap_size_bytes": 257949696,
+          "live_suballocation_bytes": 0
+        }
+      ],
+      "reusable_pool_bytes": 41943040,
+      "staging_bytes": 8388608
+    },
+    "command_stats": {
+      "active_in_flight_submissions": 0,
+      "command_buffer_reuses": 1399,
+      "command_buffers_allocated": 1,
+      "last_completed_timeline_value": 1400,
+      "timeline_semaphore_active": true,
+      "total_completed_submissions": 1400,
+      "total_submissions": 1400,
+      "total_timeouts": 0
+    },
+    "completed_dispatches": 1000,
+    "descriptor_stats": {
+      "pool_count": 1,
+      "sets_allocated": 1,
+      "sets_cached_free": 1,
+      "sets_currently_in_use": 0,
+      "sets_reused": 1099
+    },
+    "pipeline_stats": {
+      "cached_pipelines": 1,
+      "max_cached_pipelines": 64,
+      "pipeline_cache_hits": 1099,
+      "pipelines_created": 1,
+      "total_creation_ns": 148300
+    },
+    "total_wall_ms": 68.69260000000001
+  },
+  "schema_version": 1,
+  "sequential_context_recreate_cycles": {
+    "attempted": 5,
+    "passed": 5
+  }
+}

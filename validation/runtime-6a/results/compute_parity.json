@@ -1,0 +1,575 @@
+{
+  "compute_benchmarks": [
+    {
+      "buffer_bytes_per_vector": 16384,
+      "device_resident_chained": {
+        "effective_buffer_bandwidth_gb_per_s": 3.114355231143552,
+        "effective_compute_gflops": 0.31143552311435524,
+        "gpu_timestamp": {
+          "max_ms": 0.028032,
+          "mean_ms": 0.02652218181818182,
+          "median_ms": 0.026304,
+          "min_ms": 0.025376,
+          "p95_ms": 0.028032,
+          "trials": 11
+        },
+        "recording": {
+          "max_ms": 0.0443,
+          "mean_ms": 0.011263636363636365,
+          "median_ms": 0.0094,
+          "min_ms": 0.0055,
+          "p95_ms": 0.0443,
+          "trials": 11
+        },
+        "submission": {
+          "max_ms": 0.0344,
+          "mean_ms": 0.02237272727272727,
+          "median_ms": 0.0247,
+          "min_ms": 0.0146,
+          "p95_ms": 0.0344,
+          "trials": 11
+        },
+        "wait": {
+          "max_ms": 1.0581,
+          "mean_ms": 0.2736818181818182,
+          "median_ms": 0.1017,
+          "min_ms": 0.0908,
+          "p95_ms": 1.0581,
+          "trials": 11
+        },
+        "wall": {
+          "max_ms": 1.1068,
+          "mean_ms": 0.31263636363636366,
+          "median_ms": 0.1419,
+          "min_ms": 0.1136,
+          "p95_ms": 1.1068,
+          "trials": 11
+        }
+      },
+      "elements": 4096,
+      "separate_upload_compute_readback_wall": {
+        "max_ms": 0.4544,
+        "mean_ms": 0.4247272727272727,
+        "median_ms": 0.4224,
+        "min_ms": 0.4018,
+        "p95_ms": 0.4544,
+        "trials": 11
+      },
+      "single_batched_gpu_timestamp": {
+        "max_ms": 0.06112,
+        "mean_ms": 0.050557090909090906,
+        "median_ms": 0.049504,
+        "min_ms": 0.049344,
+        "p95_ms": 0.06112,
+        "trials": 11
+      },
+      "single_batched_upload_compute_readback_wall": {
+        "max_ms": 5.0616,
+        "mean_ms": 0.5972909090909091,
+        "median_ms": 0.1477,
+        "min_ms": 0.1428,
+        "p95_ms": 5.0616,
+        "trials": 11
+      },
+      "trials": 11
+    },
+    {
+      "buffer_bytes_per_vector": 262144,
+      "device_resident_chained": {
+        "effective_buffer_bandwidth_gb_per_s": 20.048947626040135,
+        "effective_compute_gflops": 2.0048947626040134,
+        "gpu_timestamp": {
+          "max_ms": 0.074112,
+          "mean_ms": 0.06585890909090909,
+          "median_ms": 0.065376,
+          "min_ms": 0.061344,
+          "p95_ms": 0.074112,
+          "trials": 11
+        },
+        "recording": {
+          "max_ms": 0.0069,
+          "mean_ms": 0.005672727272727274,
+          "median_ms": 0.0056,
+          "min_ms": 0.005,
+          "p95_ms": 0.0069,
+          "trials": 11
+        },
+        "submission": {
+          "max_ms": 0.0166,
+          "mean_ms": 0.014472727272727274,
+          "median_ms": 0.0142,
+          "min_ms": 0.0137,
+          "p95_ms": 0.0166,
+          "trials": 11
+        },
+        "wait": {
+          "max_ms": 0.1452,
+          "mean_ms": 0.13510909090909087,
+          "median_ms": 0.1337,
+          "min_ms": 0.13,
+          "p95_ms": 0.1452,
+          "trials": 11
+        },
+        "wall": {
+          "max_ms": 0.1714,
+          "mean_ms": 0.15792727272727275,
+          "median_ms": 0.1559,
+          "min_ms": 0.1522,
+          "p95_ms": 0.1714,
+          "trials": 11
+        }
+      },
+      "elements": 65536,
+      "separate_upload_compute_readback_wall": {
+        "max_ms": 4.1098,
+        "mean_ms": 1.3540818181818182,
+        "median_ms": 0.7768,
+        "min_ms": 0.7226,
+        "p95_ms": 4.1098,
+        "trials": 11
+      },
+      "single_batched_gpu_timestamp": {
+        "max_ms": 0.334208,
+        "mean_ms": 0.32576581818181816,
+        "median_ms": 0.32624,
+        "min_ms": 0.315776,
+        "p95_ms": 0.334208,
+        "trials": 11
+      },
+      "single_batched_upload_compute_readback_wall": {
+        "max_ms": 5.441,
+        "mean_ms": 1.6361545454545456,
+        "median_ms": 1.5135,
+        "min_ms": 0.5644,
+        "p95_ms": 5.441,
+        "trials": 11
+      },
+      "trials": 11
+    },
+    {
+      "buffer_bytes_per_vector": 1048576,
+      "device_resident_chained": {
+        "effective_buffer_bandwidth_gb_per_s": 8.137883077534395,
+        "effective_compute_gflops": 0.8137883077534396,
+        "gpu_timestamp": {
+          "max_ms": 0.658016,
+          "mean_ms": 0.6452072727272727,
+          "median_ms": 0.644256,
+          "min_ms": 0.635456,
+          "p95_ms": 0.658016,
+          "trials": 11
+        },
+        "recording": {
+          "max_ms": 0.041,
+          "mean_ms": 0.0126,
+          "median_ms": 0.0094,
+          "min_ms": 0.0089,
+          "p95_ms": 0.041,
+          "trials": 11
+        },
+        "submission": {
+          "max_ms": 0.0289,
+          "mean_ms": 0.02471818181818182,
+          "median_ms": 0.0245,
+          "min_ms": 0.0197,
+          "p95_ms": 0.0289,
+          "trials": 11
+        },
+        "wait": {
+          "max_ms": 1.8601,
+          "mean_ms": 1.2506090909090908,
+          "median_ms": 0.8901,
+          "min_ms": 0.7491,
+          "p95_ms": 1.8601,
+          "trials": 11
+        },
+        "wall": {
+          "max_ms": 1.8986,
+          "mean_ms": 1.294218181818182,
+          "median_ms": 0.9357,
+          "min_ms": 0.7878,
+          "p95_ms": 1.8986,
+          "trials": 11
+        }
+      },
+      "elements": 262144,
+      "separate_upload_compute_readback_wall": {
+        "max_ms": 11.197,
+        "mean_ms": 6.433545454545455,
+        "median_ms": 6.9606,
+        "min_ms": 4.4015,
+        "p95_ms": 11.197,
+        "trials": 11
+      },
+      "single_batched_gpu_timestamp": {
+        "max_ms": 1.664,
+        "mean_ms": 1.6218792727272728,
+        "median_ms": 1.61744,
+        "min_ms": 1.615616,
+        "p95_ms": 1.664,
+        "trials": 11
+      },
+      "single_batched_upload_compute_readback_wall": {
+        "max_ms": 7.0275,
+        "mean_ms": 3.3710272727272725,
+        "median_ms": 2.954,
+        "min_ms": 2.8931,
+        "p95_ms": 7.0275,
+        "trials": 11
+      },
+      "trials": 11
+    },
+    {
+      "buffer_bytes_per_vector": 4194304,
+      "device_resident_chained": {
+        "effective_buffer_bandwidth_gb_per_s": 8.494620868438108,
+        "effective_compute_gflops": 0.8494620868438109,
+        "gpu_timestamp": {
+          "max_ms": 2.481152,
+          "mean_ms": 2.4688698181818185,
+          "median_ms": 2.4688,
+          "min_ms": 2.455008,
+          "p95_ms": 2.481152,
+          "trials": 11
+        },
+        "recording": {
+          "max_ms": 0.0275,
+          "mean_ms": 0.015154545454545454,
+          "median_ms": 0.0142,
+          "min_ms": 0.0104,
+          "p95_ms": 0.0275,
+          "trials": 11
+        },
+        "submission": {
+          "max_ms": 0.0538,
+          "mean_ms": 0.03468181818181818,
+          "median_ms": 0.0322,
+          "min_ms": 0.0259,
+          "p95_ms": 0.0538,
+          "trials": 11
+        },
+        "wait": {
+          "max_ms": 2.5674,
+          "mean_ms": 2.5556454545454543,
+          "median_ms": 2.5553,
+          "min_ms": 2.5444,
+          "p95_ms": 2.5674,
+          "trials": 11
+        },
+        "wall": {
+          "max_ms": 2.6518,
+          "mean_ms": 2.6135636363636365,
+          "median_ms": 2.611,
+          "min_ms": 2.5947,
+          "p95_ms": 2.6518,
+          "trials": 11
+        }
+      },
+      "elements": 1048576,
+      "separate_upload_compute_readback_wall": {
+        "max_ms": 16.1964,
+        "mean_ms": 9.699527272727273,
+        "median_ms": 10.8952,
+        "min_ms": 4.5887,
+        "p95_ms": 16.1964,
+        "trials": 11
+      },
+      "single_batched_gpu_timestamp": {
+        "max_ms": 1.881984,
+        "mean_ms": 1.6665134545454547,
+        "median_ms": 1.616032,
+        "min_ms": 1.534784,
+        "p95_ms": 1.881984,
+        "trials": 11
+      },
+      "single_batched_upload_compute_readback_wall": {
+        "max_ms": 7.2574,
+        "mean_ms": 4.496899999999999,
+        "median_ms": 4.2033,
+        "min_ms": 4.031,
+        "p95_ms": 7.2574,
+        "trials": 11
+      },
+      "trials": 11
+    },
+    {
+      "buffer_bytes_per_vector": 16777216,
+      "device_resident_chained": {
+        "effective_buffer_bandwidth_gb_per_s": 168.9181003930666,
+        "effective_compute_gflops": 16.89181003930666,
+        "gpu_timestamp": {
+          "max_ms": 0.497856,
+          "mean_ms": 0.4917061818181818,
+          "median_ms": 0.496608,
+          "min_ms": 0.4816,
+          "p95_ms": 0.497856,
+          "trials": 11
+        },
+        "recording": {
+          "max_ms": 0.0321,
+          "mean_ms": 0.02321818181818182,
+          "median_ms": 0.0245,
+          "min_ms": 0.011,
+          "p95_ms": 0.0321,
+          "trials": 11
+        },
+        "submission": {
+          "max_ms": 0.0799,
+          "mean_ms": 0.05729090909090909,
+          "median_ms": 0.0558,
+          "min_ms": 0.0267,
+          "p95_ms": 0.0799,
+          "trials": 11
+        },
+        "wait": {
+          "max_ms": 0.8351,
+          "mean_ms": 0.7712363636363637,
+          "median_ms": 0.8129,
+          "min_ms": 0.6411,
+          "p95_ms": 0.8351,
+          "trials": 11
+        },
+        "wall": {
+          "max_ms": 0.96,
+          "mean_ms": 0.8678545454545453,
+          "median_ms": 0.9188,
+          "min_ms": 0.6862,
+          "p95_ms": 0.96,
+          "trials": 11
+        }
+      },
+      "elements": 4194304,
+      "separate_upload_compute_readback_wall": {
+        "max_ms": 18.8107,
+        "mean_ms": 14.76410909090909,
+        "median_ms": 14.1435,
+        "min_ms": 13.5983,
+        "p95_ms": 18.8107,
+        "trials": 11
+      },
+      "single_batched_gpu_timestamp": {
+        "max_ms": 5.689568,
+        "mean_ms": 5.378085818181818,
+        "median_ms": 5.338176,
+        "min_ms": 4.984672,
+        "p95_ms": 5.689568,
+        "trials": 11
+      },
+      "single_batched_upload_compute_readback_wall": {
+        "max_ms": 16.6863,
+        "mean_ms": 13.37491818181818,
+        "median_ms": 13.0035,
+        "min_ms": 12.5589,
+        "p95_ms": 16.6863,
+        "trials": 11
+      },
+      "trials": 11
+    }
+  ],
+  "device_kind": "discrete_gpu",
+  "device_name": "GeForce GTX 1650 Ti",
+  "execution_stats": {
+    "allocation_calls": 72,
+    "barrier_count": 605,
+    "command_buffer_reuses": 376,
+    "descriptor_set_reuses": 354,
+    "device_copy_bytes": 0,
+    "device_copy_duration_ns": 0,
+    "device_copy_submissions": 0,
+    "device_creation_ns": 36019200,
+    "device_selection_ns": 787800,
+    "dispatch_count": 356,
+    "download_duration_ns": 117561400,
+    "download_submissions": 63,
+    "downloaded_bytes": 249748516,
+    "gpu_timestamp_period_ns": 1.0,
+    "gpu_timestamp_valid_bits": 64,
+    "gpu_timestamped_submissions": 377,
+    "gpu_timestamps_supported": true,
+    "instance_init_ns": 13971400,
+    "pipeline_reuse_count": 354,
+    "pipelines_created": 7,
+    "staging_allocations": 20,
+    "staging_reuses": 344,
+    "submission_count": 377,
+    "total_allocation_ns": 34886700,
+    "total_command_recording_ns": 20171700,
+    "total_completion_wait_ns": 435059200,
+    "total_gpu_execution_ns": 292908576,
+    "total_pipeline_creation_ns": 9917600,
+    "total_queue_submission_ns": 12606000,
+    "upload_duration_ns": 247639600,
+    "upload_submissions": 136,
+    "uploaded_bytes": 544094280
+  },
+  "parity_checks": [
+    {
+      "compute_gpu_ns": 44064,
+      "downloaded_bytes": 4,
+      "elements": 1,
+      "exact_match_count": 1,
+      "max_abs_error": 0.0,
+      "max_rel_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "uploaded_bytes": 8
+    },
+    {
+      "compute_gpu_ns": 27360,
+      "downloaded_bytes": 28,
+      "elements": 7,
+      "exact_match_count": 7,
+      "max_abs_error": 0.0,
+      "max_rel_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "uploaded_bytes": 56
+    },
+    {
+      "compute_gpu_ns": 28256,
+      "downloaded_bytes": 1020,
+      "elements": 255,
+      "exact_match_count": 255,
+      "max_abs_error": 0.0,
+      "max_rel_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "uploaded_bytes": 2040
+    },
+    {
+      "compute_gpu_ns": 25248,
+      "downloaded_bytes": 1024,
+      "elements": 256,
+      "exact_match_count": 256,
+      "max_abs_error": 0.0,
+      "max_rel_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "uploaded_bytes": 2048
+    },
+    {
+      "compute_gpu_ns": 26304,
+      "downloaded_bytes": 1028,
+      "elements": 257,
+      "exact_match_count": 257,
+      "max_abs_error": 0.0,
+      "max_rel_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "uploaded_bytes": 2056
+    },
+    {
+      "compute_gpu_ns": 28000,
+      "downloaded_bytes": 4100,
+      "elements": 1025,
+      "exact_match_count": 1025,
+      "max_abs_error": 0.0,
+      "max_rel_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "uploaded_bytes": 8200
+    },
+    {
+      "compute_gpu_ns": 63456,
+      "downloaded_bytes": 262144,
+      "elements": 65536,
+      "exact_match_count": 65536,
+      "max_abs_error": 0.0,
+      "max_rel_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "uploaded_bytes": 524288
+    },
+    {
+      "compute_gpu_ns": 2462400,
+      "downloaded_bytes": 4194304,
+      "elements": 1048576,
+      "exact_match_count": 1048576,
+      "max_abs_error": 0.0,
+      "max_rel_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "uploaded_bytes": 8388608
+    }
+  ],
+  "pipeline_stats": {
+    "cached_pipelines": 2,
+    "max_cached_pipelines": 64,
+    "pipeline_cache_hits": 354,
+    "pipelines_created": 7,
+    "total_creation_ns": 9917600
+  },
+  "schema_version": 1,
+  "shaders": [
+    {
+      "entry_point": "main",
+      "name": "vector_add",
+      "push_constant_bytes": 4,
+      "source_file": "backend-vk/shaders/vector_add.comp",
+      "source_sha256": "edf1205ee506b2aff628abf036bcdc79e0538ccf1369da2e7afd048a5aca6632",
+      "spv_bytes": 1360,
+      "spv_file": "backend-vk/shaders/spv/vector_add.comp.spv",
+      "spv_sha256": "c933f211fa3a93d6fc4fd977bb6a93ffac1d1715f62f9a80499c03c64f4f0342",
+      "storage_buffer_count": 3,
+      "target_spv": "spv1.5",
+      "target_vulkan_env": "vulkan1.2",
+      "workgroup_size": [
+        256,
+        1,
+        1
+      ]
+    },
+    {
+      "entry_point": "main",
+      "name": "vector_scale",
+      "push_constant_bytes": 8,
+      "source_file": "backend-vk/shaders/vector_scale.comp",
+      "source_sha256": "6aca753d540e21d70da44736dcb3ce29ee9e4d0dd8e838e02909e5b4df4f8396",
+      "spv_bytes": 1244,
+      "spv_file": "backend-vk/shaders/spv/vector_scale.comp.spv",
+      "spv_sha256": "10cdb5fddf693aa5d07228b828730fad8ed07d049fe7352b34ded02790ee656c",
+      "storage_buffer_count": 2,
+      "target_spv": "spv1.5",
+      "target_vulkan_env": "vulkan1.2",
+      "workgroup_size": [
+        256,
+        1,
+        1
+      ]
+    },
+    {
+      "entry_point": "main",
+      "name": "copy_bytes",
+      "push_constant_bytes": 8,
+      "source_file": "backend-vk/shaders/copy_bytes.comp",
+      "source_sha256": "20c73c413909e1223ea3972c11c262576e5e2496d152badf59c4c961bcbf37d6",
+      "spv_bytes": 1204,
+      "spv_file": "backend-vk/shaders/spv/copy_bytes.comp.spv",
+      "spv_sha256": "ec32fcdf55b157dd8d3e5d9ad46068c345644e7c52637893367f7a26779a20f0",
+      "storage_buffer_count": 2,
+      "target_spv": "spv1.5",
+      "target_vulkan_env": "vulkan1.2",
+      "workgroup_size": [
+        256,
+        1,
+        1
+      ]
+    }
+  ],
+  "uncached_pipeline_creation": {
+    "max_ms": 0.1259,
+    "mean_ms": 0.059699999999999996,
+    "median_ms": 0.043,
+    "min_ms": 0.0389,
+    "p95_ms": 0.1259,
+    "trials": 5
+  }
+}

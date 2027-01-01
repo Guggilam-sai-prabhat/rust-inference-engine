@@ -1,0 +1,13 @@
+{
+  "device": "GeForce GTX 1650 Ti",
+  "early_drop_deferred_peak_bytes": 786432,
+  "early_drop_in_flight_peak_bytes": 4456448,
+  "post_wait_active_submissions": 0,
+  "post_wait_backing_bytes": 0,
+  "post_wait_deferred_release_bytes": 0,
+  "post_wait_in_flight_bytes": 0,
+  "post_wait_live_bytes": 0,
+  "schema_version": 1,
+  "validation_errors": 0,
+  "validation_warnings": 0
+}

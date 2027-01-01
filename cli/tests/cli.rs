@@ -928,3 +928,44 @@ fn cli_generate_executes_quantized_rif_cached_and_uncached_identically() {
     ]);
     assert_eq!(bad_policy.status.code(), Some(2));
 }
+
+#[test]
+fn cli_devices_cpu_json_and_gpu_argument_validation_work_without_gpu() {
+    let cpu_devs = cli(&["devices", "--backend", "cpu", "--json"]);
+    assert!(
+        cpu_devs.status.success(),
+        "devices --backend cpu failed: {}",
+        String::from_utf8_lossy(&cpu_devs.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&cpu_devs.stdout).unwrap();
+    assert_eq!(parsed["cpu"]["full_llm_inference_available"], true);
+    assert!(parsed["cpu"]["physical_cores"].as_u64().unwrap() >= 1);
+
+    assert!(cli(&["gpu", "--help"]).status.success());
+    assert!(cli(&["devices", "--help"]).status.success());
+
+    // Invalid backend & subcommand fail with usage exit code 2.
+    assert_eq!(
+        cli(&["devices", "--backend", "cuda"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(cli(&["gpu", "unknown"]).status.code(), Some(2));
+    assert_eq!(
+        cli(&["gpu", "self-test", "--elements", "0"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        cli(&[
+            "generate",
+            "--model",
+            "x.rif",
+            "--prompt",
+            "hi",
+            "--backend",
+            "cuda"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+}

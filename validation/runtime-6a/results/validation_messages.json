@@ -1,0 +1,296 @@
+{
+  "devices": [
+    {
+      "device_index": 0,
+      "device_kind": "discrete_gpu",
+      "device_name": "GeForce GTX 1650 Ti",
+      "error_count": 0,
+      "messages": [
+        {
+          "message": "Inserted device layer \"VK_LAYER_KHRONOS_validation\" (C:\\VulkanSDK\\1.4.363.0\\Bin\\VkLayer_khronos_validation.dll)",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "Inserted device layer \"VK_LAYER_NV_optimus\" (C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nvacegpu.inf_amd64_efe127e721dd1bb8\\nvoglv64.dll)",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "vkCreateDevice layer callstack setup to:",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   <Application>",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "     ||",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   <Loader>",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "     ||",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   VK_LAYER_NV_optimus",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Type: Implicit",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Enabled By: Implicit Layer",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "               Disable Env Var:  DISABLE_LAYER_NV_OPTIMUS_1",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Manifest: C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nvacegpu.inf_amd64_efe127e721dd1bb8\\nv-vk64.json",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Library:  C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nvacegpu.inf_amd64_efe127e721dd1bb8\\nvoglv64.dll",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "     ||",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   VK_LAYER_KHRONOS_validation",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Type: Explicit",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Enabled By: By the Application",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Manifest: C:\\VulkanSDK\\1.4.363.0\\Bin\\VkLayer_khronos_validation.json",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Library:  C:\\VulkanSDK\\1.4.363.0\\Bin\\VkLayer_khronos_validation.dll",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "     ||",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   <Device>",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "       Using \"GeForce GTX 1650 Ti\" with driver: \"C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nvacegpu.inf_amd64_efe127e721dd1bb8\\nvoglv64.dll\"",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        }
+      ],
+      "self_test_passed": true,
+      "sync_validation_enabled": true,
+      "total_captured_messages": 22,
+      "validation_enabled": true,
+      "warning_count": 0
+    },
+    {
+      "device_index": 1,
+      "device_kind": "integrated_gpu",
+      "device_name": "Intel(R) UHD Graphics",
+      "error_count": 0,
+      "messages": [
+        {
+          "message": "Inserted device layer \"VK_LAYER_KHRONOS_validation\" (C:\\VulkanSDK\\1.4.363.0\\Bin\\VkLayer_khronos_validation.dll)",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "Inserted device layer \"VK_LAYER_NV_optimus\" (C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nvacegpu.inf_amd64_efe127e721dd1bb8\\nvoglv64.dll)",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "vkCreateDevice layer callstack setup to:",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   <Application>",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "     ||",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   <Loader>",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "     ||",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   VK_LAYER_NV_optimus",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Type: Implicit",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Enabled By: Implicit Layer",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "               Disable Env Var:  DISABLE_LAYER_NV_OPTIMUS_1",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Manifest: C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nvacegpu.inf_amd64_efe127e721dd1bb8\\nv-vk64.json",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Library:  C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\nvacegpu.inf_amd64_efe127e721dd1bb8\\nvoglv64.dll",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "     ||",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   VK_LAYER_KHRONOS_validation",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Type: Explicit",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Enabled By: By the Application",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Manifest: C:\\VulkanSDK\\1.4.363.0\\Bin\\VkLayer_khronos_validation.json",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "           Library:  C:\\VulkanSDK\\1.4.363.0\\Bin\\VkLayer_khronos_validation.dll",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "     ||",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "   <Device>",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        },
+        {
+          "message": "       Using \"Intel(R) UHD Graphics\" with driver: \"C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\iigd_dch.inf_amd64_98d08511a5a11871\\igvk64.dll\"",
+          "message_id_name": "Loader Message",
+          "message_id_number": 0,
+          "severity": "driver"
+        }
+      ],
+      "self_test_passed": true,
+      "sync_validation_enabled": true,
+      "total_captured_messages": 22,
+      "validation_enabled": true,
+      "warning_count": 0
+    }
+  ],
+  "khronos_validation_layer_available": true,
+  "schema_version": 1
+}

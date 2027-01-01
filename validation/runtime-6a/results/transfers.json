@@ -1,0 +1,1021 @@
+{
+  "devices": [
+    {
+      "chunked_64mib_4mib_chunks": {
+        "chunk_bytes": 4194304,
+        "d2h_chunks": 16,
+        "d2h_effective_gb_per_s": 1.8731940858429237,
+        "d2h_wall_ms": 35.8259,
+        "h2d_chunks": 16,
+        "h2d_effective_gb_per_s": 2.928331420642228,
+        "h2d_wall_ms": 22.9171,
+        "peak_live_allocation_bytes": 71303168,
+        "size_bytes": 67108864,
+        "staging_stats": {
+          "max_staging_bytes": 16777216,
+          "pooled_bytes": 4194304,
+          "pooled_readback_buffers": 1,
+          "pooled_upload_buffers": 0,
+          "staging_allocations": 2,
+          "staging_chunk_bytes": 4194304,
+          "staging_reuses": 30
+        }
+      },
+      "device_index": 0,
+      "device_kind": "discrete_gpu",
+      "device_name": "GeForce GTX 1650 Ti",
+      "execution_stats": {
+        "allocation_calls": 56,
+        "barrier_count": 162,
+        "command_buffer_reuses": 161,
+        "descriptor_set_reuses": 0,
+        "device_copy_bytes": 1655349248,
+        "device_copy_duration_ns": 78659500,
+        "device_copy_submissions": 50,
+        "device_creation_ns": 25781700,
+        "device_selection_ns": 949100,
+        "dispatch_count": 0,
+        "download_duration_ns": 1200791200,
+        "download_submissions": 56,
+        "downloaded_bytes": 2008788992,
+        "gpu_timestamp_period_ns": 1.0,
+        "gpu_timestamp_valid_bits": 64,
+        "gpu_timestamped_submissions": 162,
+        "gpu_timestamps_supported": true,
+        "instance_init_ns": 13756400,
+        "pipeline_reuse_count": 0,
+        "pipelines_created": 0,
+        "staging_allocations": 44,
+        "staging_reuses": 68,
+        "submission_count": 162,
+        "total_allocation_ns": 97343600,
+        "total_command_recording_ns": 12448500,
+        "total_completion_wait_ns": 1475789700,
+        "total_gpu_execution_ns": 516250496,
+        "total_pipeline_creation_ns": 0,
+        "total_queue_submission_ns": 8439000,
+        "upload_duration_ns": 1679479600,
+        "upload_submissions": 56,
+        "uploaded_bytes": 2008788992
+      },
+      "peak_live_allocation_bytes": 805306368,
+      "single_transfer_benchmarks": [
+        {
+          "cold_d2h_wall_ms": 2.0482,
+          "cold_h2d_wall_ms": 14.2731,
+          "d2d_copy": {
+            "max_ms": 0.2863,
+            "mean_ms": 0.21874444444444444,
+            "median_ms": 0.208,
+            "min_ms": 0.1347,
+            "p95_ms": 0.2863,
+            "trials": 9
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 0.002688,
+            "mean_ms": 0.0025528888888888884,
+            "median_ms": 0.002528,
+            "min_ms": 0.002528,
+            "p95_ms": 0.002688,
+            "trials": 9
+          },
+          "d2d_payload_gb_per_s": 0.019692307692307696,
+          "d2d_rw_effective_gb_per_s": 0.03938461538461539,
+          "reused_d2h": {
+            "max_ms": 0.2898,
+            "mean_ms": 0.2230111111111111,
+            "median_ms": 0.2558,
+            "min_ms": 0.1364,
+            "p95_ms": 0.2898,
+            "trials": 9
+          },
+          "reused_d2h_effective_gb_per_s": 0.01601250977326036,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 0.0032,
+            "mean_ms": 0.003036444444444445,
+            "median_ms": 0.00304,
+            "min_ms": 0.002976,
+            "p95_ms": 0.0032,
+            "trials": 9
+          },
+          "reused_d2h_wait": {
+            "max_ms": 0.2122,
+            "mean_ms": 0.16313333333333332,
+            "median_ms": 0.1901,
+            "min_ms": 0.1117,
+            "p95_ms": 0.2122,
+            "trials": 9
+          },
+          "reused_h2d": {
+            "max_ms": 106.9537,
+            "mean_ms": 12.100644444444445,
+            "median_ms": 0.2841,
+            "min_ms": 0.1403,
+            "p95_ms": 106.9537,
+            "trials": 9
+          },
+          "reused_h2d_effective_gb_per_s": 0.014417458641323478,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 0.003456,
+            "mean_ms": 0.0032071111111111115,
+            "median_ms": 0.003168,
+            "min_ms": 0.003168,
+            "p95_ms": 0.003456,
+            "trials": 9
+          },
+          "reused_h2d_wait": {
+            "max_ms": 105.678,
+            "mean_ms": 11.899644444444444,
+            "median_ms": 0.199,
+            "min_ms": 0.1175,
+            "p95_ms": 105.678,
+            "trials": 9
+          },
+          "size_bytes": 4096,
+          "trials": 9
+        },
+        {
+          "cold_d2h_wall_ms": 1.3986,
+          "cold_h2d_wall_ms": 3.0847,
+          "d2d_copy": {
+            "max_ms": 0.2038,
+            "mean_ms": 0.13055555555555556,
+            "median_ms": 0.131,
+            "min_ms": 0.0846,
+            "p95_ms": 0.2038,
+            "trials": 9
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 0.00432,
+            "mean_ms": 0.004266666666666666,
+            "median_ms": 0.004256,
+            "min_ms": 0.004224,
+            "p95_ms": 0.00432,
+            "trials": 9
+          },
+          "d2d_payload_gb_per_s": 0.5002748091603053,
+          "d2d_rw_effective_gb_per_s": 1.0005496183206106,
+          "reused_d2h": {
+            "max_ms": 0.1609,
+            "mean_ms": 0.13567777777777779,
+            "median_ms": 0.1426,
+            "min_ms": 0.0949,
+            "p95_ms": 0.1609,
+            "trials": 9
+          },
+          "reused_d2h_effective_gb_per_s": 0.45957924263674615,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 0.015424,
+            "mean_ms": 0.009870222222222221,
+            "median_ms": 0.008896,
+            "min_ms": 0.007904,
+            "p95_ms": 0.015424,
+            "trials": 9
+          },
+          "reused_d2h_wait": {
+            "max_ms": 0.1016,
+            "mean_ms": 0.0800888888888889,
+            "median_ms": 0.0939,
+            "min_ms": 0.0392,
+            "p95_ms": 0.1016,
+            "trials": 9
+          },
+          "reused_h2d": {
+            "max_ms": 63.0303,
+            "mean_ms": 7.132033333333333,
+            "median_ms": 0.1467,
+            "min_ms": 0.1108,
+            "p95_ms": 63.0303,
+            "trials": 9
+          },
+          "reused_h2d_effective_gb_per_s": 0.4467348329925018,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 0.011104,
+            "mean_ms": 0.009073777777777778,
+            "median_ms": 0.00848,
+            "min_ms": 0.007872,
+            "p95_ms": 0.011104,
+            "trials": 9
+          },
+          "reused_h2d_wait": {
+            "max_ms": 61.0445,
+            "mean_ms": 6.86431111111111,
+            "median_ms": 0.0951,
+            "min_ms": 0.0546,
+            "p95_ms": 61.0445,
+            "trials": 9
+          },
+          "size_bytes": 65536,
+          "trials": 9
+        },
+        {
+          "cold_d2h_wall_ms": 3.2542,
+          "cold_h2d_wall_ms": 4.431,
+          "d2d_copy": {
+            "max_ms": 0.244,
+            "mean_ms": 0.19174444444444444,
+            "median_ms": 0.1816,
+            "min_ms": 0.17,
+            "p95_ms": 0.244,
+            "trials": 9
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 0.033216,
+            "mean_ms": 0.032928,
+            "median_ms": 0.032864,
+            "min_ms": 0.032768,
+            "p95_ms": 0.033216,
+            "trials": 9
+          },
+          "d2d_payload_gb_per_s": 5.774096916299559,
+          "d2d_rw_effective_gb_per_s": 11.548193832599118,
+          "reused_d2h": {
+            "max_ms": 0.3824,
+            "mean_ms": 0.3356777777777778,
+            "median_ms": 0.3321,
+            "min_ms": 0.3156,
+            "p95_ms": 0.3824,
+            "trials": 9
+          },
+          "reused_d2h_effective_gb_per_s": 3.15741041854863,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 0.109312,
+            "mean_ms": 0.09922844444444444,
+            "median_ms": 0.098496,
+            "min_ms": 0.0968,
+            "p95_ms": 0.109312,
+            "trials": 9
+          },
+          "reused_d2h_wait": {
+            "max_ms": 0.2175,
+            "mean_ms": 0.20538888888888887,
+            "median_ms": 0.205,
+            "min_ms": 0.1986,
+            "p95_ms": 0.2175,
+            "trials": 9
+          },
+          "reused_h2d": {
+            "max_ms": 45.1301,
+            "mean_ms": 5.310588888888889,
+            "median_ms": 0.3149,
+            "min_ms": 0.2915,
+            "p95_ms": 45.1301,
+            "trials": 9
+          },
+          "reused_h2d_effective_gb_per_s": 3.3298697999364877,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 0.138368,
+            "mean_ms": 0.09825777777777778,
+            "median_ms": 0.093344,
+            "min_ms": 0.091488,
+            "p95_ms": 0.138368,
+            "trials": 9
+          },
+          "reused_h2d_wait": {
+            "max_ms": 42.7661,
+            "mean_ms": 4.9371,
+            "median_ms": 0.2028,
+            "min_ms": 0.193,
+            "p95_ms": 42.7661,
+            "trials": 9
+          },
+          "size_bytes": 1048576,
+          "trials": 9
+        },
+        {
+          "cold_d2h_wall_ms": 11.547,
+          "cold_h2d_wall_ms": 6.2382,
+          "d2d_copy": {
+            "max_ms": 1.1048,
+            "mean_ms": 0.8763777777777776,
+            "median_ms": 0.8906,
+            "min_ms": 0.6056,
+            "p95_ms": 1.1048,
+            "trials": 9
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 0.51216,
+            "mean_ms": 0.49717333333333336,
+            "median_ms": 0.494336,
+            "min_ms": 0.494048,
+            "p95_ms": 0.51216,
+            "trials": 9
+          },
+          "d2d_payload_gb_per_s": 18.83810464855154,
+          "d2d_rw_effective_gb_per_s": 37.67620929710308,
+          "reused_d2h": {
+            "max_ms": 6.6179,
+            "mean_ms": 5.013433333333333,
+            "median_ms": 4.6053,
+            "min_ms": 4.278,
+            "p95_ms": 6.6179,
+            "trials": 9
+          },
+          "reused_d2h_effective_gb_per_s": 3.643023472955074,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 2.304288,
+            "mean_ms": 1.848568888888889,
+            "median_ms": 1.7608,
+            "min_ms": 1.620768,
+            "p95_ms": 2.304288,
+            "trials": 9
+          },
+          "reused_d2h_wait": {
+            "max_ms": 2.4873,
+            "mean_ms": 2.0908444444444445,
+            "median_ms": 2.1086,
+            "min_ms": 1.9111,
+            "p95_ms": 2.4873,
+            "trials": 9
+          },
+          "reused_h2d": {
+            "max_ms": 54.0432,
+            "mean_ms": 10.30021111111111,
+            "median_ms": 4.4974,
+            "min_ms": 4.1608,
+            "p95_ms": 54.0432,
+            "trials": 9
+          },
+          "reused_h2d_effective_gb_per_s": 3.730425579223552,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 1.988544,
+            "mean_ms": 1.6876977777777777,
+            "median_ms": 1.632704,
+            "min_ms": 1.531488,
+            "p95_ms": 1.988544,
+            "trials": 9
+          },
+          "reused_h2d_wait": {
+            "max_ms": 45.578,
+            "mean_ms": 6.811333333333334,
+            "median_ms": 1.9667,
+            "min_ms": 1.8162,
+            "p95_ms": 45.578,
+            "trials": 9
+          },
+          "size_bytes": 16777216,
+          "trials": 9
+        },
+        {
+          "cold_d2h_wall_ms": 50.677,
+          "cold_h2d_wall_ms": 27.6642,
+          "d2d_copy": {
+            "max_ms": 2.4251,
+            "mean_ms": 2.2812799999999998,
+            "median_ms": 2.2586,
+            "min_ms": 2.1431,
+            "p95_ms": 2.4251,
+            "trials": 5
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 1.973696,
+            "mean_ms": 1.9732416000000002,
+            "median_ms": 1.973088,
+            "min_ms": 1.972992,
+            "p95_ms": 1.973696,
+            "trials": 5
+          },
+          "d2d_payload_gb_per_s": 29.712593642079167,
+          "d2d_rw_effective_gb_per_s": 59.42518728415833,
+          "reused_d2h": {
+            "max_ms": 32.6345,
+            "mean_ms": 25.749720000000003,
+            "median_ms": 24.4773,
+            "min_ms": 22.9479,
+            "p95_ms": 32.6345,
+            "trials": 5
+          },
+          "reused_d2h_effective_gb_per_s": 2.7416775543054177,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 7.969856,
+            "mean_ms": 7.4151936,
+            "median_ms": 7.491296,
+            "min_ms": 6.9168,
+            "p95_ms": 7.969856,
+            "trials": 5
+          },
+          "reused_d2h_wait": {
+            "max_ms": 9.856,
+            "mean_ms": 8.64218,
+            "median_ms": 8.2739,
+            "min_ms": 8.0466,
+            "p95_ms": 9.856,
+            "trials": 5
+          },
+          "reused_h2d": {
+            "max_ms": 30.6953,
+            "mean_ms": 25.055200000000003,
+            "median_ms": 24.2221,
+            "min_ms": 22.6224,
+            "p95_ms": 30.6953,
+            "trials": 5
+          },
+          "reused_h2d_effective_gb_per_s": 2.770563411099781,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 7.022112,
+            "mean_ms": 6.6664959999999995,
+            "median_ms": 6.60448,
+            "min_ms": 6.472512,
+            "p95_ms": 7.022112,
+            "trials": 5
+          },
+          "reused_h2d_wait": {
+            "max_ms": 7.4834,
+            "mean_ms": 7.006479999999999,
+            "median_ms": 6.9406,
+            "min_ms": 6.7898,
+            "p95_ms": 7.4834,
+            "trials": 5
+          },
+          "size_bytes": 67108864,
+          "trials": 5
+        },
+        {
+          "cold_d2h_wall_ms": 195.6434,
+          "cold_h2d_wall_ms": 168.9189,
+          "d2d_copy": {
+            "max_ms": 24.4404,
+            "mean_ms": 14.227133333333333,
+            "median_ms": 9.8953,
+            "min_ms": 8.3457,
+            "p95_ms": 24.4404,
+            "trials": 3
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 24.270208,
+            "mean_ms": 13.876117333333333,
+            "median_ms": 9.468384,
+            "min_ms": 7.88976,
+            "p95_ms": 24.270208,
+            "trials": 3
+          },
+          "d2d_payload_gb_per_s": 27.127571271209565,
+          "d2d_rw_effective_gb_per_s": 54.25514254241913,
+          "reused_d2h": {
+            "max_ms": 140.6439,
+            "mean_ms": 139.80353333333335,
+            "median_ms": 139.8354,
+            "min_ms": 138.9313,
+            "p95_ms": 140.6439,
+            "trials": 3
+          },
+          "reused_d2h_effective_gb_per_s": 1.919653077832938,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 43.061504,
+            "mean_ms": 35.262026666666664,
+            "median_ms": 33.984608,
+            "min_ms": 28.739968,
+            "p95_ms": 43.061504,
+            "trials": 3
+          },
+          "reused_d2h_wait": {
+            "max_ms": 79.8196,
+            "mean_ms": 76.9153,
+            "median_ms": 78.8878,
+            "min_ms": 72.0385,
+            "p95_ms": 79.8196,
+            "trials": 3
+          },
+          "reused_h2d": {
+            "max_ms": 169.1027,
+            "mean_ms": 152.2918,
+            "median_ms": 146.6778,
+            "min_ms": 141.0949,
+            "p95_ms": 169.1027,
+            "trials": 3
+          },
+          "reused_h2d_effective_gb_per_s": 1.8301028240129047,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 42.153952,
+            "mean_ms": 31.623018666666667,
+            "median_ms": 26.82464,
+            "min_ms": 25.890464,
+            "p95_ms": 42.153952,
+            "trials": 3
+          },
+          "reused_h2d_wait": {
+            "max_ms": 53.305,
+            "mean_ms": 37.19533333333334,
+            "median_ms": 29.7312,
+            "min_ms": 28.5498,
+            "p95_ms": 53.305,
+            "trials": 3
+          },
+          "size_bytes": 268435456,
+          "trials": 3
+        }
+      ],
+      "topology_note": "Discrete GPU with dedicated VRAM heap; H2D/D2H transfers traverse PCIe via bounded host-visible staging.",
+      "unified_memory_architecture": false
+    },
+    {
+      "chunked_64mib_4mib_chunks": {
+        "chunk_bytes": 4194304,
+        "d2h_chunks": 16,
+        "d2h_effective_gb_per_s": 1.0735528786933501,
+        "d2h_wall_ms": 62.511,
+        "h2d_chunks": 16,
+        "h2d_effective_gb_per_s": 1.409592448439046,
+        "h2d_wall_ms": 47.6087,
+        "peak_live_allocation_bytes": 71303168,
+        "size_bytes": 67108864,
+        "staging_stats": {
+          "max_staging_bytes": 16777216,
+          "pooled_bytes": 4194304,
+          "pooled_readback_buffers": 1,
+          "pooled_upload_buffers": 0,
+          "staging_allocations": 2,
+          "staging_chunk_bytes": 4194304,
+          "staging_reuses": 30
+        }
+      },
+      "device_index": 1,
+      "device_kind": "integrated_gpu",
+      "device_name": "Intel(R) UHD Graphics",
+      "execution_stats": {
+        "allocation_calls": 56,
+        "barrier_count": 162,
+        "command_buffer_reuses": 161,
+        "descriptor_set_reuses": 0,
+        "device_copy_bytes": 1655349248,
+        "device_copy_duration_ns": 488657600,
+        "device_copy_submissions": 50,
+        "device_creation_ns": 6077000,
+        "device_selection_ns": 770500,
+        "dispatch_count": 0,
+        "download_duration_ns": 1644704400,
+        "download_submissions": 56,
+        "downloaded_bytes": 2008788992,
+        "gpu_timestamp_period_ns": 83.33300018310547,
+        "gpu_timestamp_valid_bits": 36,
+        "gpu_timestamped_submissions": 162,
+        "gpu_timestamps_supported": true,
+        "instance_init_ns": 13399000,
+        "pipeline_reuse_count": 0,
+        "pipelines_created": 0,
+        "staging_allocations": 44,
+        "staging_reuses": 68,
+        "submission_count": 162,
+        "total_allocation_ns": 169815200,
+        "total_command_recording_ns": 38006900,
+        "total_completion_wait_ns": 3559432500,
+        "total_gpu_execution_ns": 1588329736,
+        "total_pipeline_creation_ns": 0,
+        "total_queue_submission_ns": 6946000,
+        "upload_duration_ns": 3164415800,
+        "upload_submissions": 56,
+        "uploaded_bytes": 2008788992
+      },
+      "peak_live_allocation_bytes": 805306368,
+      "single_transfer_benchmarks": [
+        {
+          "cold_d2h_wall_ms": 1.8591,
+          "cold_h2d_wall_ms": 38.4346,
+          "d2d_copy": {
+            "max_ms": 0.2923,
+            "mean_ms": 0.19416666666666668,
+            "median_ms": 0.1706,
+            "min_ms": 0.1596,
+            "p95_ms": 0.2923,
+            "trials": 9
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 0.01025,
+            "mean_ms": 0.01010188888888889,
+            "median_ms": 0.010083,
+            "min_ms": 0.009917,
+            "p95_ms": 0.01025,
+            "trials": 9
+          },
+          "d2d_payload_gb_per_s": 0.024009378663540446,
+          "d2d_rw_effective_gb_per_s": 0.04801875732708089,
+          "reused_d2h": {
+            "max_ms": 0.1846,
+            "mean_ms": 0.17005555555555554,
+            "median_ms": 0.1697,
+            "min_ms": 0.1607,
+            "p95_ms": 0.1846,
+            "trials": 9
+          },
+          "reused_d2h_effective_gb_per_s": 0.024136711844431353,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 0.010417,
+            "mean_ms": 0.010092555555555556,
+            "median_ms": 0.01,
+            "min_ms": 0.009833,
+            "p95_ms": 0.010417,
+            "trials": 9
+          },
+          "reused_d2h_wait": {
+            "max_ms": 0.1514,
+            "mean_ms": 0.14733333333333334,
+            "median_ms": 0.1472,
+            "min_ms": 0.1431,
+            "p95_ms": 0.1514,
+            "trials": 9
+          },
+          "reused_h2d": {
+            "max_ms": 76.5626,
+            "mean_ms": 8.675511111111112,
+            "median_ms": 0.1731,
+            "min_ms": 0.158,
+            "p95_ms": 76.5626,
+            "trials": 9
+          },
+          "reused_h2d_effective_gb_per_s": 0.02366262276140959,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 0.012417,
+            "mean_ms": 0.010537,
+            "median_ms": 0.01025,
+            "min_ms": 0.010083,
+            "p95_ms": 0.012417,
+            "trials": 9
+          },
+          "reused_h2d_wait": {
+            "max_ms": 76.0701,
+            "mean_ms": 8.601811111111111,
+            "median_ms": 0.1503,
+            "min_ms": 0.1389,
+            "p95_ms": 76.0701,
+            "trials": 9
+          },
+          "size_bytes": 4096,
+          "trials": 9
+        },
+        {
+          "cold_d2h_wall_ms": 0.5943,
+          "cold_h2d_wall_ms": 2.917,
+          "d2d_copy": {
+            "max_ms": 0.4911,
+            "mean_ms": 0.33899999999999997,
+            "median_ms": 0.3227,
+            "min_ms": 0.2088,
+            "p95_ms": 0.4911,
+            "trials": 9
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 0.0345,
+            "mean_ms": 0.030814888888888885,
+            "median_ms": 0.02975,
+            "min_ms": 0.029667,
+            "p95_ms": 0.0345,
+            "trials": 9
+          },
+          "d2d_payload_gb_per_s": 0.20308645801053613,
+          "d2d_rw_effective_gb_per_s": 0.40617291602107225,
+          "reused_d2h": {
+            "max_ms": 0.8447,
+            "mean_ms": 0.3561444444444445,
+            "median_ms": 0.3242,
+            "min_ms": 0.2118,
+            "p95_ms": 0.8447,
+            "trials": 9
+          },
+          "reused_d2h_effective_gb_per_s": 0.20214682294879707,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 0.032833,
+            "mean_ms": 0.030592555555555553,
+            "median_ms": 0.0305,
+            "min_ms": 0.029583,
+            "p95_ms": 0.032833,
+            "trials": 9
+          },
+          "reused_d2h_wait": {
+            "max_ms": 0.7955,
+            "mean_ms": 0.3153111111111111,
+            "median_ms": 0.2805,
+            "min_ms": 0.178,
+            "p95_ms": 0.7955,
+            "trials": 9
+          },
+          "reused_h2d": {
+            "max_ms": 63.9005,
+            "mean_ms": 7.464455555555555,
+            "median_ms": 0.3787,
+            "min_ms": 0.3061,
+            "p95_ms": 63.9005,
+            "trials": 9
+          },
+          "reused_h2d_effective_gb_per_s": 0.1730551888038025,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 0.03875,
+            "mean_ms": 0.033916777777777775,
+            "median_ms": 0.033,
+            "min_ms": 0.030417,
+            "p95_ms": 0.03875,
+            "trials": 9
+          },
+          "reused_h2d_wait": {
+            "max_ms": 61.2378,
+            "mean_ms": 7.110311111111112,
+            "median_ms": 0.3047,
+            "min_ms": 0.2436,
+            "p95_ms": 61.2378,
+            "trials": 9
+          },
+          "size_bytes": 65536,
+          "trials": 9
+        },
+        {
+          "cold_d2h_wall_ms": 2.5124,
+          "cold_h2d_wall_ms": 8.114,
+          "d2d_copy": {
+            "max_ms": 0.729,
+            "mean_ms": 0.5846666666666667,
+            "median_ms": 0.5812,
+            "min_ms": 0.4827,
+            "p95_ms": 0.729,
+            "trials": 9
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 0.317332,
+            "mean_ms": 0.3078874444444445,
+            "median_ms": 0.306915,
+            "min_ms": 0.305249,
+            "p95_ms": 0.317332,
+            "trials": 9
+          },
+          "d2d_payload_gb_per_s": 1.8041569167240192,
+          "d2d_rw_effective_gb_per_s": 3.6083138334480385,
+          "reused_d2h": {
+            "max_ms": 0.7496,
+            "mean_ms": 0.6417222222222222,
+            "median_ms": 0.6545,
+            "min_ms": 0.5463,
+            "p95_ms": 0.7496,
+            "trials": 9
+          },
+          "reused_d2h_effective_gb_per_s": 1.6021023682200155,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 0.305499,
+            "mean_ms": 0.3035727777777778,
+            "median_ms": 0.303249,
+            "min_ms": 0.302915,
+            "p95_ms": 0.305499,
+            "trials": 9
+          },
+          "reused_d2h_wait": {
+            "max_ms": 0.5712,
+            "mean_ms": 0.5323444444444445,
+            "median_ms": 0.5564,
+            "min_ms": 0.4541,
+            "p95_ms": 0.5712,
+            "trials": 9
+          },
+          "reused_h2d": {
+            "max_ms": 54.2591,
+            "mean_ms": 6.802255555555555,
+            "median_ms": 0.884,
+            "min_ms": 0.8128,
+            "p95_ms": 54.2591,
+            "trials": 9
+          },
+          "reused_h2d_effective_gb_per_s": 1.1861719457013575,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 0.333165,
+            "mean_ms": 0.31267455555555557,
+            "median_ms": 0.308165,
+            "min_ms": 0.304999,
+            "p95_ms": 0.333165,
+            "trials": 9
+          },
+          "reused_h2d_wait": {
+            "max_ms": 51.7531,
+            "mean_ms": 6.299177777777778,
+            "median_ms": 0.6237,
+            "min_ms": 0.5892,
+            "p95_ms": 51.7531,
+            "trials": 9
+          },
+          "size_bytes": 1048576,
+          "trials": 9
+        },
+        {
+          "cold_d2h_wall_ms": 16.1061,
+          "cold_h2d_wall_ms": 14.6401,
+          "d2d_copy": {
+            "max_ms": 6.6273,
+            "mean_ms": 5.6417777777777784,
+            "median_ms": 5.5359,
+            "min_ms": 5.3421,
+            "p95_ms": 6.6273,
+            "trials": 9
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 5.032313,
+            "mean_ms": 4.862489777777778,
+            "median_ms": 4.836064,
+            "min_ms": 4.783814,
+            "p95_ms": 5.032313,
+            "trials": 9
+          },
+          "d2d_payload_gb_per_s": 3.0306212178688203,
+          "d2d_rw_effective_gb_per_s": 6.061242435737641,
+          "reused_d2h": {
+            "max_ms": 10.43,
+            "mean_ms": 8.895999999999999,
+            "median_ms": 8.6794,
+            "min_ms": 7.6557,
+            "p95_ms": 10.43,
+            "trials": 9
+          },
+          "reused_d2h_effective_gb_per_s": 1.932992603175335,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 5.207146,
+            "mean_ms": 4.897128555555557,
+            "median_ms": 4.847481,
+            "min_ms": 4.744148,
+            "p95_ms": 5.207146,
+            "trials": 9
+          },
+          "reused_d2h_wait": {
+            "max_ms": 5.7106,
+            "mean_ms": 5.387322222222222,
+            "median_ms": 5.3438,
+            "min_ms": 5.1294,
+            "p95_ms": 5.7106,
+            "trials": 9
+          },
+          "reused_h2d": {
+            "max_ms": 64.1969,
+            "mean_ms": 14.771144444444442,
+            "median_ms": 8.1429,
+            "min_ms": 7.7131,
+            "p95_ms": 64.1969,
+            "trials": 9
+          },
+          "reused_h2d_effective_gb_per_s": 2.060349015706935,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 4.94873,
+            "mean_ms": 4.824397333333333,
+            "median_ms": 4.831064,
+            "min_ms": 4.685815,
+            "p95_ms": 4.94873,
+            "trials": 9
+          },
+          "reused_h2d_wait": {
+            "max_ms": 55.4692,
+            "mean_ms": 10.92361111111111,
+            "median_ms": 5.382,
+            "min_ms": 5.1532,
+            "p95_ms": 55.4692,
+            "trials": 9
+          },
+          "size_bytes": 16777216,
+          "trials": 9
+        },
+        {
+          "cold_d2h_wall_ms": 59.4784,
+          "cold_h2d_wall_ms": 60.5071,
+          "d2d_copy": {
+            "max_ms": 20.1754,
+            "mean_ms": 20.0092,
+            "median_ms": 20.1464,
+            "min_ms": 19.7654,
+            "p95_ms": 20.1754,
+            "trials": 5
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 19.202507,
+            "mean_ms": 19.0209244,
+            "median_ms": 19.039841,
+            "min_ms": 18.865925,
+            "p95_ms": 19.202507,
+            "trials": 5
+          },
+          "d2d_payload_gb_per_s": 3.331059841956876,
+          "d2d_rw_effective_gb_per_s": 6.662119683913752,
+          "reused_d2h": {
+            "max_ms": 39.3093,
+            "mean_ms": 34.55232,
+            "median_ms": 33.4465,
+            "min_ms": 30.7734,
+            "p95_ms": 39.3093,
+            "trials": 5
+          },
+          "reused_d2h_effective_gb_per_s": 2.0064540086406653,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 19.284756,
+            "mean_ms": 19.096556999999997,
+            "median_ms": 19.20759,
+            "min_ms": 18.869425,
+            "p95_ms": 19.284756,
+            "trials": 5
+          },
+          "reused_d2h_wait": {
+            "max_ms": 22.0938,
+            "mean_ms": 21.00916,
+            "median_ms": 20.6612,
+            "min_ms": 20.0638,
+            "p95_ms": 22.0938,
+            "trials": 5
+          },
+          "reused_h2d": {
+            "max_ms": 38.096,
+            "mean_ms": 33.076,
+            "median_ms": 32.4108,
+            "min_ms": 30.5179,
+            "p95_ms": 38.096,
+            "trials": 5
+          },
+          "reused_h2d_effective_gb_per_s": 2.070571044219828,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 19.279173,
+            "mean_ms": 19.117590200000002,
+            "median_ms": 19.226423,
+            "min_ms": 18.893758,
+            "p95_ms": 19.279173,
+            "trials": 5
+          },
+          "reused_h2d_wait": {
+            "max_ms": 19.8386,
+            "mean_ms": 19.65214,
+            "median_ms": 19.6994,
+            "min_ms": 19.4182,
+            "p95_ms": 19.8386,
+            "trials": 5
+          },
+          "size_bytes": 67108864,
+          "trials": 5
+        },
+        {
+          "cold_d2h_wall_ms": 296.3392,
+          "cold_h2d_wall_ms": 582.5801,
+          "d2d_copy": {
+            "max_ms": 76.5987,
+            "mean_ms": 74.81286666666666,
+            "median_ms": 75.221,
+            "min_ms": 72.6189,
+            "p95_ms": 76.5987,
+            "trials": 3
+          },
+          "d2d_copy_gpu_ts": {
+            "max_ms": 75.485448,
+            "mean_ms": 73.84531600000001,
+            "median_ms": 74.162287,
+            "min_ms": 71.888213,
+            "p95_ms": 75.485448,
+            "trials": 3
+          },
+          "d2d_payload_gb_per_s": 3.5686238683346403,
+          "d2d_rw_effective_gb_per_s": 7.137247736669281,
+          "reused_d2h": {
+            "max_ms": 222.9141,
+            "mean_ms": 205.84726666666666,
+            "median_ms": 202.2955,
+            "min_ms": 192.3322,
+            "p95_ms": 222.9141,
+            "trials": 3
+          },
+          "reused_d2h_effective_gb_per_s": 1.3269472430182578,
+          "reused_d2h_gpu_ts": {
+            "max_ms": 74.480452,
+            "mean_ms": 72.41557133333333,
+            "median_ms": 71.64713,
+            "min_ms": 71.119132,
+            "p95_ms": 74.480452,
+            "trials": 3
+          },
+          "reused_d2h_wait": {
+            "max_ms": 147.3653,
+            "mean_ms": 131.77376666666666,
+            "median_ms": 125.1987,
+            "min_ms": 122.7573,
+            "p95_ms": 147.3653,
+            "trials": 3
+          },
+          "reused_h2d": {
+            "max_ms": 673.5554,
+            "mean_ms": 432.0601,
+            "median_ms": 381.2457,
+            "min_ms": 241.3792,
+            "p95_ms": 673.5554,
+            "trials": 3
+          },
+          "reused_h2d_effective_gb_per_s": 0.704100940679462,
+          "reused_h2d_gpu_ts": {
+            "max_ms": 75.840947,
+            "mean_ms": 73.27826266666666,
+            "median_ms": 72.52321,
+            "min_ms": 71.470631,
+            "p95_ms": 75.840947,
+            "trials": 3
+          },
+          "reused_h2d_wait": {
+            "max_ms": 564.5045,
+            "mean_ms": 302.51006666666666,
+            "median_ms": 266.7351,
+            "min_ms": 76.2906,
+            "p95_ms": 564.5045,
+            "trials": 3
+          },
+          "size_bytes": 268435456,
+          "trials": 3
+        }
+      ],
+      "topology_note": "Integrated UMA GPU shares system DDR4 RAM; transfers copy within shared memory rather than across discrete PCIe VRAM.",
+      "unified_memory_architecture": true
+    }
+  ],
+  "schema_version": 1
+}

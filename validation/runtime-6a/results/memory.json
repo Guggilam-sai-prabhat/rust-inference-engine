@@ -1,0 +1,123 @@
+{
+  "budget_exceeded_rejection": "Vulkan device_local memory budget exceeded: requested 8388608 bytes with 4194304 bytes active (budget 8388608 bytes)",
+  "device": "GeForce GTX 1650 Ti",
+  "exposes_physical_non_coherent_host_visible_memory": false,
+  "non_coherent_physical_coverage": "UNSUPPORTED_ON_HOST_GPU (pure range logic unit-tested only)",
+  "non_coherent_pure_range_check": {
+    "aligned_offset": 64,
+    "aligned_size": 36,
+    "input": {
+      "alloc_size": 100,
+      "atom": 64,
+      "offset": 65,
+      "size": 30
+    }
+  },
+  "post_reclaim_stats": {
+    "alignment_overhead_bytes": 0,
+    "allocation_count": 0,
+    "backing_allocation_bytes": 0,
+    "backing_vk_allocation_count": 0,
+    "budget_device_local_bytes": 8388608,
+    "budget_host_visible_bytes": 8388608,
+    "budget_in_flight_bytes": 16777216,
+    "budget_staging_bytes": 4194304,
+    "deferred_release_bytes": 0,
+    "device_local_bytes": 0,
+    "host_visible_bytes": 0,
+    "in_flight_bytes": 0,
+    "live_allocation_bytes": 0,
+    "logical_buffer_bytes": 0,
+    "peak_allocation_count": 16,
+    "peak_backing_allocation_bytes": 4194304,
+    "peak_deferred_release_bytes": 0,
+    "peak_in_flight_bytes": 0,
+    "peak_live_allocation_bytes": 1048576,
+    "per_heap": [
+      {
+        "advisory_driver_budget_bytes": 3531289396,
+        "advisory_driver_usage_bytes": 2670592,
+        "backing_allocation_bytes": 0,
+        "device_local": true,
+        "heap_index": 0,
+        "heap_size_bytes": 4154458112,
+        "live_suballocation_bytes": 0
+      },
+      {
+        "advisory_driver_budget_bytes": 3785750324,
+        "advisory_driver_usage_bytes": 13123584,
+        "backing_allocation_bytes": 0,
+        "device_local": false,
+        "heap_index": 1,
+        "heap_size_bytes": 4206387200,
+        "live_suballocation_bytes": 0
+      },
+      {
+        "advisory_driver_budget_bytes": 255328256,
+        "advisory_driver_usage_bytes": 2621440,
+        "backing_allocation_bytes": 0,
+        "device_local": true,
+        "heap_index": 2,
+        "heap_size_bytes": 257949696,
+        "live_suballocation_bytes": 0
+      }
+    ],
+    "reusable_pool_bytes": 0,
+    "staging_bytes": 0
+  },
+  "rollback_preserved_counts": true,
+  "schema_version": 1,
+  "slab_suballocation_16x64k": {
+    "alignment_overhead_bytes": 0,
+    "allocation_count": 16,
+    "backing_allocation_bytes": 4194304,
+    "backing_vk_allocation_count": 1,
+    "budget_device_local_bytes": 8388608,
+    "budget_host_visible_bytes": 8388608,
+    "budget_in_flight_bytes": 16777216,
+    "budget_staging_bytes": 4194304,
+    "deferred_release_bytes": 0,
+    "device_local_bytes": 1048576,
+    "host_visible_bytes": 0,
+    "in_flight_bytes": 0,
+    "live_allocation_bytes": 1048576,
+    "logical_buffer_bytes": 1048576,
+    "peak_allocation_count": 16,
+    "peak_backing_allocation_bytes": 4194304,
+    "peak_deferred_release_bytes": 0,
+    "peak_in_flight_bytes": 0,
+    "peak_live_allocation_bytes": 1048576,
+    "per_heap": [
+      {
+        "advisory_driver_budget_bytes": 3531289396,
+        "advisory_driver_usage_bytes": 6864896,
+        "backing_allocation_bytes": 4194304,
+        "device_local": true,
+        "heap_index": 0,
+        "heap_size_bytes": 4154458112,
+        "live_suballocation_bytes": 1048576
+      },
+      {
+        "advisory_driver_budget_bytes": 3785750324,
+        "advisory_driver_usage_bytes": 13123584,
+        "backing_allocation_bytes": 0,
+        "device_local": false,
+        "heap_index": 1,
+        "heap_size_bytes": 4206387200,
+        "live_suballocation_bytes": 0
+      },
+      {
+        "advisory_driver_budget_bytes": 255328256,
+        "advisory_driver_usage_bytes": 2621440,
+        "backing_allocation_bytes": 0,
+        "device_local": true,
+        "heap_index": 2,
+        "heap_size_bytes": 257949696,
+        "live_suballocation_bytes": 0
+      }
+    ],
+    "reusable_pool_bytes": 3145728,
+    "staging_bytes": 0
+  },
+  "zero_length_storage_bind_rejection": "bench: invalid buffer range: storage buffer descriptor binding range must be > 0 (zero-length buffers cannot be bound as storage descriptors)"
+}

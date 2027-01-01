@@ -1,0 +1,26 @@
+{
+  "chained_32_step_exact_match": true,
+  "command_stats": {
+    "active_in_flight_submissions": 0,
+    "command_buffer_reuses": 34,
+    "command_buffers_allocated": 1,
+    "last_completed_timeline_value": 35,
+    "timeline_semaphore_active": true,
+    "total_completed_submissions": 35,
+    "total_submissions": 35,
+    "total_timeouts": 0
+  },
+  "descriptor_stats": {
+    "pool_count": 1,
+    "sets_allocated": 2,
+    "sets_cached_free": 2,
+    "sets_currently_in_use": 0,
+    "sets_reused": 61
+  },
+  "device": "GeForce GTX 1650 Ti",
+  "schema_version": 1,
+  "simulated_device_lost_note": "Controlled host-side state injection only; real WDDM driver crash was not induced.",
+  "simulated_device_lost_rejected_subsequent_submit": true,
+  "wait_after_timeout_succeeded": true,
+  "zero_ns_timeout_observed": false
+}

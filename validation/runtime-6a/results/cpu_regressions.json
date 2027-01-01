@@ -1,0 +1,77 @@
+﻿{
+    "schema_version":  1,
+    "milestone":  "runtime-6a",
+    "vulkan_generate_fail_closed":  {
+                                        "exit_code":  1,
+                                        "passed":  true,
+                                        "diagnostic":  "engine: \"Vulkan compute infrastructure (Runtime 6A) is available on device #0 (\\\"GeForce GTX 1650 Ti\\\", discrete_gpu, Vulkan 1.2.133), but full GPU LLM model execution is not yet implemented (scheduled for Runtime 6B+). Preflight failed closed as required (backend rejected tensor role \\\"layers.0.attention.key.weight\\\" (Q5_0, F32): packed block encoding Q5_0 is not supported for linear_projection by this backend). Refusing silent CPU fallback; run with `--backend cpu` (the default) for full model generation, or run `engine gpu self-test --device 0` to verify Vulkan compute infrastructure.\""
+                                    },
+    "cpu_only_build_no_vulkan":  {
+                                     "build_exit_code":  0,
+                                     "run_exit_code":  0,
+                                     "stdout_trimmed":  "In essence, a neural network is a mathematical model that uses layers of",
+                                     "matches_default_simd":  true,
+                                     "vulkan_flag_rejected_fail_closed":  true,
+                                     "vulkan_flag_diagnostic":  "engine: \"requested `--backend vulkan`, but this engine binary was built CPU-only without the `vulkan` feature; refusing silent CPU fallback\""
+                                 },
+    "smollm2_135m_mode_parity":  {
+                                     "scalar_matches_simd":  true,
+                                     "intdot_matches_simd":  true
+                                 },
+    "real_model_checks":  [
+                              {
+                                  "case":  "smollm2_135m_q4km_scalar",
+                                  "model":  "target\\runtime4-models\\SmolLM2-135M-Instruct-Q4_K_M.rif",
+                                  "exit_code":  0,
+                                  "passed":  true,
+                                  "wall_ms":  4316,
+                                  "stdout_trimmed":  "In essence, a neural network is a mathematical model that uses layers of",
+                                  "timing_line":  "[engine] timing: load_s=0.2944 prepare_s=0.1018 (tokenizer_s=0.0307 weights_s=0.0711) tokenize_s=0.000586"
+                              },
+                              {
+                                  "case":  "smollm2_135m_q4km_simd",
+                                  "model":  "target\\runtime4-models\\SmolLM2-135M-Instruct-Q4_K_M.rif",
+                                  "exit_code":  0,
+                                  "passed":  true,
+                                  "wall_ms":  617,
+                                  "stdout_trimmed":  "In essence, a neural network is a mathematical model that uses layers of",
+                                  "timing_line":  "[engine] timing: load_s=0.2929 prepare_s=0.0999 (tokenizer_s=0.0312 weights_s=0.0687) tokenize_s=0.000277"
+                              },
+                              {
+                                  "case":  "smollm2_135m_q4km_intdot",
+                                  "model":  "target\\runtime4-models\\SmolLM2-135M-Instruct-Q4_K_M.rif",
+                                  "exit_code":  0,
+                                  "passed":  true,
+                                  "wall_ms":  543,
+                                  "stdout_trimmed":  "In essence, a neural network is a mathematical model that uses layers of",
+                                  "timing_line":  "[engine] timing: load_s=0.2927 prepare_s=0.0999 (tokenizer_s=0.0318 weights_s=0.0681) tokenize_s=0.000370"
+                              },
+                              {
+                                  "case":  "qwen25_05b_q4km_simd",
+                                  "model":  "target\\runtime-5d4\\rif\\Qwen2.5-0.5B-Instruct-Q4_K_M.rif",
+                                  "exit_code":  0,
+                                  "passed":  true,
+                                  "wall_ms":  8493,
+                                  "stdout_trimmed":  "Neural networks are a type of machine learning algorithm that are used",
+                                  "timing_line":  "[engine] timing: load_s=6.5185 prepare_s=1.0193 (tokenizer_s=0.7029 weights_s=0.3163) tokenize_s=0.092533"
+                              },
+                              {
+                                  "case":  "dhir_2b_q4km_simd",
+                                  "model":  "target\\runtime-5d2\\Dhir-2B-Q4_K_M.rif",
+                                  "exit_code":  0,
+                                  "passed":  true,
+                                  "wall_ms":  27684,
+                                  "stdout_trimmed":  "Explain how neural networks are trained. Explain how",
+                                  "timing_line":  "[engine] timing: load_s=22.8838 prepare_s=2.9362 (tokenizer_s=0.3284 weights_s=2.6078) tokenize_s=0.102262"
+                              },
+                              {
+                                  "case":  "dhir_5b_moe_q4km_hybrid",
+                                  "model":  "target\\runtime-5d3\\rif\\Dhir-5B-A1.7B-Q4_K_M.rif",
+                                  "exit_code":  0,
+                                  "passed":  true,
+                                  "wall_ms":  296421,
+                                  "stdout_trimmed":  "Neural networks are a type of",
+                                  "timing_line":  "[engine] timing: load_s=235.9023 prepare_s=10.2220 (tokenizer_s=1.6445 weights_s=8.5776) tokenize_s=0.240209"
+                              }
+                          ]
+}

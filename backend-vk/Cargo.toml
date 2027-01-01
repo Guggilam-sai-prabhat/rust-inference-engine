@@ -8,3 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+ash.workspace = true
+engine-backend.workspace = true
+engine-kvcache.workspace = true
+engine-tensor.workspace = true
+serde.workspace = true
+thiserror.workspace = true

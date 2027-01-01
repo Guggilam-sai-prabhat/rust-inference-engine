@@ -14,8 +14,10 @@ publish = false
 
 [workspace.dependencies]
 aho-corasick = "1"
+ash = { version = "0.38.0", default-features = false, features = ["loaded", "debug"] }
 engine-backend = { path = "backend" }
 engine-backend-cpu = { path = "backend-cpu" }
+engine-backend-vk = { path = "backend-vk" }
 engine-cpu-kernels = { path = "cpu-kernels" }
 engine-format = { path = "engine-format" }
 engine-kvcache = { path = "kvcache" }

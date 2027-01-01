@@ -1,5 +1,8 @@
-//! Native CLI for RIF 1.1 inspection, validation, conversion, and text generation.
+//! Native CLI for RIF 1.1 inspection, validation, conversion, text generation,
+//! device discovery, and Vulkan GPU compute diagnostics.
 #![forbid(unsafe_code)]
+
+mod gpu;
 
 use engine_backend_cpu::{
     CpuBackend, CpuBackendConfig, CpuExecutionMode, CpuReferenceConfig, ThreadCount,
@@ -14,6 +17,10 @@ use engine_models::{
 };
 use engine_sampler::{SamplingConfig, StopConfig};
 use engine_tokenizer::{ChatMessage, Tokenizer};
+use gpu::{
+    run_devices, run_generate_vulkan_fail_closed, run_gpu_inspect, run_gpu_self_test,
+    DeviceBackendFilter, DevicesOptions, GpuInspectOptions, GpuSelfTestOptions,
+};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -25,7 +32,14 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
                        [--max-file-bytes <N>]
        engine convert --model <DIR|GGUF> --output <FILE> [--snapshot-dir <DIR>]
                       [--max-file-bytes <N>] [--source <ID>] [--source-revision <REV>]
-       engine generate --model <RIF> --prompt <TEXT> [--system <TEXT>] [--chat]
+       engine devices [--backend <all|cpu|vulkan>] [--allow-software-vulkan] [--json]
+       engine gpu inspect [--device <auto|INDEX|UUID>] [--allow-software-vulkan]
+                          [--validation] [--json]
+       engine gpu self-test [--device <auto|INDEX|UUID>] [--elements <N>] [--scale <F>]
+                            [--allow-software-vulkan] [--validation] [--json]
+       engine generate --model <RIF> --prompt <TEXT> [--backend <cpu|vulkan>]
+                       [--device <auto|INDEX|UUID>] [--allow-software-vulkan]
+                       [--system <TEXT>] [--chat]
                        [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]
                        [--weight-residency <resident|streaming|hybrid|mapped>]
                        [--allow-experimental-mapped]
@@ -39,7 +53,16 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
                        [--ignore-eos] [--show-special-tokens] [--no-stream]
                        [--snapshot-dir <DIR>] [--max-file-bytes <N>]";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GenerateBackend {
+    Cpu,
+    Vulkan,
+}
+
 struct GenerateOptions {
+    backend: GenerateBackend,
+    device: String,
+    allow_software_vulkan: bool,
     prompt: String,
     system: Option<String>,
     chat: bool,
@@ -73,6 +96,9 @@ impl Default for GenerateOptions {
     fn default() -> Self {
         let cpu_defaults = CpuReferenceConfig::default();
         Self {
+            backend: GenerateBackend::Cpu,
+            device: "auto".into(),
+            allow_software_vulkan: false,
             prompt: String::new(),
             system: None,
             chat: false,
@@ -104,6 +130,13 @@ impl Default for GenerateOptions {
     }
 }
 
+enum CommandArgs {
+    Model(Box<Arguments>),
+    Devices(DevicesOptions),
+    GpuInspect(GpuInspectOptions),
+    GpuSelfTest(GpuSelfTestOptions),
+}
+
 struct Arguments {
     command: std::ffi::OsString,
     model: PathBuf,
@@ -112,13 +145,146 @@ struct Arguments {
     generate: GenerateOptions,
 }
 
-fn parse() -> Result<Option<Arguments>, String> {
+fn parse_devices_args(
+    mut args: std::iter::Peekable<std::iter::Skip<std::env::ArgsOs>>,
+) -> Result<Option<CommandArgs>, String> {
+    let mut opts = DevicesOptions::default();
+    let mut backend_set = false;
+    while let Some(flag) = args.next() {
+        if flag == "--help" || flag == "-h" {
+            return Ok(None);
+        }
+        match flag.to_str() {
+            Some("--json") => opts.json = true,
+            Some("--allow-software-vulkan") => opts.allow_software_vulkan = true,
+            Some("--backend") if !backend_set => {
+                let value = args
+                    .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                    .filter(|v| !v.is_empty())
+                    .ok_or("--backend requires a value")?;
+                let raw = value.to_str().ok_or("--backend requires UTF-8")?;
+                opts.backend = DeviceBackendFilter::parse_str(raw)
+                    .ok_or("--backend requires one of: all, cpu, vulkan")?;
+                backend_set = true;
+            }
+            Some("--backend") => return Err("duplicate option --backend".into()),
+            _ => return Err(format!("unexpected option {flag:?} for \"devices\"")),
+        }
+    }
+    Ok(Some(CommandArgs::Devices(opts)))
+}
+
+fn parse_gpu_args(
+    mut args: std::iter::Peekable<std::iter::Skip<std::env::ArgsOs>>,
+) -> Result<Option<CommandArgs>, String> {
+    let sub = args
+        .next()
+        .ok_or("expected gpu subcommand: inspect or self-test")?;
+    if sub == "--help" || sub == "-h" {
+        return Ok(None);
+    }
+    if sub == "inspect" {
+        let mut opts = GpuInspectOptions::default();
+        let mut device_set = false;
+        while let Some(flag) = args.next() {
+            if flag == "--help" || flag == "-h" {
+                return Ok(None);
+            }
+            match flag.to_str() {
+                Some("--json") => opts.json = true,
+                Some("--validation") => opts.validation = true,
+                Some("--allow-software-vulkan") => opts.allow_software_vulkan = true,
+                Some("--device") if !device_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--device requires a value")?;
+                    opts.device = value.to_str().ok_or("--device requires UTF-8")?.to_string();
+                    device_set = true;
+                }
+                Some("--device") => return Err("duplicate option --device".into()),
+                _ => return Err(format!("unexpected option {flag:?} for \"gpu inspect\"")),
+            }
+        }
+        return Ok(Some(CommandArgs::GpuInspect(opts)));
+    }
+    if sub == "self-test" {
+        let mut opts = GpuSelfTestOptions::default();
+        let mut device_set = false;
+        let mut elements_set = false;
+        let mut scale_set = false;
+        while let Some(flag) = args.next() {
+            if flag == "--help" || flag == "-h" {
+                return Ok(None);
+            }
+            match flag.to_str() {
+                Some("--json") => opts.json = true,
+                Some("--validation") => opts.validation = true,
+                Some("--allow-software-vulkan") => opts.allow_software_vulkan = true,
+                Some("--device") if !device_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--device requires a value")?;
+                    opts.device = value.to_str().ok_or("--device requires UTF-8")?.to_string();
+                    device_set = true;
+                }
+                Some("--elements") if !elements_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--elements requires a value")?;
+                    let n = value
+                        .to_str()
+                        .ok_or("--elements requires UTF-8")?
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|&v| v > 0)
+                        .ok_or("--elements requires a positive integer (u32)")?;
+                    opts.elements = n;
+                    elements_set = true;
+                }
+                Some("--scale") if !scale_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--scale requires a value")?;
+                    let s = value
+                        .to_str()
+                        .ok_or("--scale requires UTF-8")?
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .ok_or("--scale requires a finite float")?;
+                    opts.scale = s;
+                    scale_set = true;
+                }
+                Some(dup @ ("--device" | "--elements" | "--scale")) => {
+                    return Err(format!("duplicate option {dup}"))
+                }
+                _ => return Err(format!("unexpected option {flag:?} for \"gpu self-test\"")),
+            }
+        }
+        return Ok(Some(CommandArgs::GpuSelfTest(opts)));
+    }
+    Err(format!(
+        "unknown gpu subcommand {sub:?}; expected inspect or self-test"
+    ))
+}
+
+fn parse() -> Result<Option<CommandArgs>, String> {
     let mut args = std::env::args_os().skip(1).peekable();
     let command = args
         .next()
-        .ok_or("expected inspect, validate, convert, or generate")?;
+        .ok_or("expected inspect, validate, convert, generate, devices, or gpu")?;
     if command == "--help" || command == "-h" {
         return Ok(None);
+    }
+    if command == "devices" {
+        return parse_devices_args(args);
+    }
+    if command == "gpu" {
+        return parse_gpu_args(args);
     }
     let convert = command == "convert";
     let generate = command == "generate";
@@ -130,6 +296,8 @@ fn parse() -> Result<Option<Arguments>, String> {
     let mut options = checkpoint::Options::default();
     let mut gen = GenerateOptions::default();
     let mut file_limit_set = false;
+    let mut backend_set = false;
+    let mut device_set = false;
     let mut prompt_set = false;
     let mut max_new_set = false;
     let mut max_ctx_set = false;
@@ -193,6 +361,10 @@ fn parse() -> Result<Option<Arguments>, String> {
                     gen.allow_experimental_mapped = true;
                     continue;
                 }
+                Some("--allow-software-vulkan") => {
+                    gen.allow_software_vulkan = true;
+                    continue;
+                }
                 _ => {}
             }
         }
@@ -202,7 +374,9 @@ fn parse() -> Result<Option<Arguments>, String> {
             Some(name @ ("--output" | "--source" | "--source-revision")) if convert => name,
             Some("--against") if command == "validate" => "--against",
             Some(
-                name @ ("--prompt"
+                name @ ("--backend"
+                | "--device"
+                | "--prompt"
                 | "--system"
                 | "--max-new-tokens"
                 | "--max-context"
@@ -253,6 +427,18 @@ fn parse() -> Result<Option<Arguments>, String> {
                     .filter(|&limit| limit > 0)
                     .ok_or("--max-file-bytes requires a positive byte count (u64)")?;
                 file_limit_set = true;
+            }
+            "--backend" if !backend_set => {
+                gen.backend = match utf8()?.trim().to_ascii_lowercase().as_str() {
+                    "cpu" => GenerateBackend::Cpu,
+                    "vulkan" | "vk" => GenerateBackend::Vulkan,
+                    _ => return Err("--backend requires one of: cpu, vulkan".into()),
+                };
+                backend_set = true;
+            }
+            "--device" if !device_set => {
+                gen.device = utf8()?.to_string();
+                device_set = true;
             }
             "--prompt" if !prompt_set => {
                 gen.prompt = utf8()?.to_string();
@@ -416,13 +602,13 @@ fn parse() -> Result<Option<Arguments>, String> {
             );
         }
     }
-    Ok(Some(Arguments {
+    Ok(Some(CommandArgs::Model(Box::new(Arguments {
         command,
         model,
         other,
         options,
         generate: gen,
-    }))
+    }))))
 }
 
 fn run(args: Arguments) -> Result<(), Box<dyn std::error::Error>> {
@@ -656,6 +842,15 @@ fn run_generate(
     options: checkpoint::Options,
     gen: GenerateOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if gen.backend == GenerateBackend::Vulkan {
+        return run_generate_vulkan_fail_closed(
+            &model_path,
+            &options,
+            &gen.device,
+            gen.allow_software_vulkan,
+        );
+    }
+
     // 1. Model file open + RIF 1.1 container validation (single private snapshot).
     let t_load = Instant::now();
     let mut reader =
@@ -971,7 +1166,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(args) {
+    let result = match args {
+        CommandArgs::Model(m) => run(*m),
+        CommandArgs::Devices(opts) => run_devices(opts),
+        CommandArgs::GpuInspect(opts) => run_gpu_inspect(opts),
+        CommandArgs::GpuSelfTest(opts) => run_gpu_self_test(opts),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("engine: {:?}", error.to_string());

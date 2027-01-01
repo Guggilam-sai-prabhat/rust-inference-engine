@@ -148,6 +148,22 @@ Runtime Milestone 5E completes CPU optimization while keeping RIF 1.1, admission
 4. **Vulkan Milestone 6 readiness**:
    - Preserves the hardware-neutral `Backend`, `ExecutionCapabilities`, `WeightSource`, `SharedWeightBytes`, and `KvCache` traits cleanly without leaking CPU worker pools, head-major CPU layouts, or temporary `Q8_0`/`Q8_K` host buffers into `engine-models` or `engine-format` ([CPU Optimization Handoff](../validation/runtime-5e/cpu-optimization-handoff.md)).
 
+## Runtime 6A native Vulkan backend foundation (RIF 1.1 unchanged)
+
+Runtime Milestone 6A establishes the native headless Vulkan 1.2 compute execution infrastructure inside `backend-vk/` (`engine-backend-vk`) without modifying RIF 1.1, adding external inference runtimes, or breaking CPU-only builds ([Vulkan Backend Architecture](VULKAN_BACKEND_ARCHITECTURE.md), [Vulkan Safety Boundary](VULKAN_SAFETY_BOUNDARY.md)):
+
+1. **Dynamic Vulkan loader & headless device discovery (`engine-backend-vk`, `engine-cli`)**:
+   - Dynamically loads the platform Vulkan loader (`ash::Entry::load()`) only when Vulkan commands or explicit `--backend vulkan` execution are requested; ordinary CPU builds (`cargo build -p engine-cli --no-default-features`) and CPU generation commands require zero Vulkan SDK or loader presence.
+   - Enumerates physical devices (`engine devices`, `engine gpu inspect`), distinguishes discrete, integrated (UMA), virtual, and software (`PHYSICAL_DEVICE_TYPE_CPU`) Vulkan implementations, refuses silent software substitution without `--allow-software-vulkan`, and enforces deterministic selection by index, `deviceUUID`, or `Auto`.
+   - Separates **hardware-supported**, **runtime-enabled**, **engine-implemented**, and **hardware-qualified** capabilities cleanly.
+2. **Bounded GPU memory, staging transfers, synchronization & validated SPIR-V shaders**:
+   - Enforces explicit GPU memory budgets (`VkMemoryBudgetConfig`) with a bounded coalescing slab suballocator + dedicated fallback, non-coherent `nonCoherentAtomSize` isolation/range helpers, RAII `Arc`-shared `VkBuffer` handles, and zero-length sentinel semantics.
+   - Provides chunked host<->device and device<->device transfers (`VkTransferEngine`), including streaming `upload_from_reader` demonstrating the future bounded-chunk `WeightSource` -> staging -> device-local weight path without duplicating models on the host heap.
+   - Implements single-queue command recording (`VkCommandExecutor` / `VkCommandBatch`), explicit `vkCmdPipelineBarrier` memory dependencies, fence (+ optional Vulkan 1.2 timeline semaphore) synchronization, in-flight resource retention, deferred-release accounting, GPU timestamp profiling, and embedded offline-validated (`spirv-val --target-env vulkan1.2`) foundation compute shaders (`vector_add`, `vector_scale`, `copy_bytes`), verified end-to-end via `engine gpu self-test`.
+3. **Fail-closed hardware-neutral `Backend` integration (`VkBackend`)**:
+   - `VkBackend` implements `engine_backend::Backend` advertising empty `supported_dense_dtypes` and `supported_*_block_encodings` slices (`&[]`) so `DecoderPreflight` fails closed cleanly when full LLM GPU inference is requested prematurely (`engine generate --backend vulkan`).
+   - Explicit Vulkan requests never silently fall back to CPU; full transformer GPU operators (`dense linear`, `quantized linear`, `rms_norm`, `rope`, `swiglu`, `attention`, `GPU KV cache`, `MoE`) belong to Runtime Milestone 6B+.
+
 ## Dense and encoded access
 
 | Storage | Access contract |

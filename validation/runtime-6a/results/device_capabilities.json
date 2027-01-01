@@ -1,0 +1,431 @@
+{
+  "enumerated_device_count": 2,
+  "inspected_physical_gpus": [
+    {
+      "api_version": {
+        "major": 1,
+        "minor": 2,
+        "patch": 133
+      },
+      "configured_engine_budgets": {
+        "max_allocation_count": 1024,
+        "max_device_local_bytes": 2147483648,
+        "max_host_visible_bytes": 536870912,
+        "max_in_flight_bytes": 268435456,
+        "max_staging_bytes": 67108864,
+        "slab_size_bytes": 16777216,
+        "staging_chunk_bytes": 4194304
+      },
+      "device_id": "0x1f95",
+      "device_index": 0,
+      "device_kind": "discrete_gpu",
+      "device_name": "GeForce GTX 1650 Ti",
+      "device_uuid": "ba8da594-142b-4ad3-84a7-2b54e6b34808",
+      "driver_info": "451.67",
+      "driver_name": "NVIDIA",
+      "driver_version_raw": 1892728832,
+      "engine_implemented": {
+        "attention_gqa": false,
+        "dense_linear_f16": false,
+        "dense_linear_f32": false,
+        "foundation_copy_words_u32": true,
+        "foundation_vector_add_f32": true,
+        "foundation_vector_scale_f32": true,
+        "full_llm_inference": false,
+        "gpu_kv_cache": false,
+        "moe_routing_and_experts": false,
+        "quantized_linear": false,
+        "rms_norm": false,
+        "rope_split_half": false,
+        "swiglu": false
+      },
+      "full_llm_inference_available": false,
+      "hardware_supported": {
+        "cooperative_matrix_khr": false,
+        "cooperative_matrix_nv": false,
+        "dedicated_compute_queue": true,
+        "dedicated_transfer_queue": true,
+        "memory_budget_ext": true,
+        "pci_bus_info_ext": true,
+        "shader_bfloat16": false,
+        "shader_float16": true,
+        "shader_int16": true,
+        "shader_int8": true,
+        "shader_integer_dot_product": false,
+        "shader_integer_dot_product_accelerated_4x8": false,
+        "storage_buffer_16bit_access": true,
+        "storage_buffer_8bit_access": true,
+        "subgroup_arithmetic": true,
+        "subgroup_ballot": true,
+        "subgroup_basic": true,
+        "subgroup_compute_supported": true,
+        "subgroup_shuffle": true,
+        "subgroup_size": 32,
+        "synchronization2": false,
+        "timeline_semaphore": true,
+        "timestamp_queries": true
+      },
+      "has_non_coherent_host_visible_memory": false,
+      "loader_api_version": {
+        "major": 1,
+        "minor": 4,
+        "patch": 363
+      },
+      "memory_budget_extension_supported": true,
+      "memory_heaps": [
+        {
+          "advisory_budget_bytes": 3531289396,
+          "advisory_usage_bytes": 0,
+          "device_local": true,
+          "index": 0,
+          "size_bytes": 4154458112
+        },
+        {
+          "advisory_budget_bytes": 3785750324,
+          "advisory_usage_bytes": 81920,
+          "device_local": false,
+          "index": 1,
+          "size_bytes": 4206387200
+        },
+        {
+          "advisory_budget_bytes": 255328256,
+          "advisory_usage_bytes": 2621440,
+          "device_local": true,
+          "index": 2,
+          "size_bytes": 257949696
+        }
+      ],
+      "memory_stats": {
+        "alignment_overhead_bytes": 0,
+        "allocation_count": 0,
+        "backing_allocation_bytes": 0,
+        "backing_vk_allocation_count": 0,
+        "budget_device_local_bytes": 2147483648,
+        "budget_host_visible_bytes": 536870912,
+        "budget_in_flight_bytes": 268435456,
+        "budget_staging_bytes": 67108864,
+        "deferred_release_bytes": 0,
+        "device_local_bytes": 0,
+        "host_visible_bytes": 0,
+        "in_flight_bytes": 0,
+        "live_allocation_bytes": 0,
+        "logical_buffer_bytes": 0,
+        "peak_allocation_count": 0,
+        "peak_backing_allocation_bytes": 0,
+        "peak_deferred_release_bytes": 0,
+        "peak_in_flight_bytes": 0,
+        "peak_live_allocation_bytes": 0,
+        "per_heap": [
+          {
+            "advisory_driver_budget_bytes": 3531289396,
+            "advisory_driver_usage_bytes": 1335296,
+            "backing_allocation_bytes": 0,
+            "device_local": true,
+            "heap_index": 0,
+            "heap_size_bytes": 4154458112,
+            "live_suballocation_bytes": 0
+          },
+          {
+            "advisory_driver_budget_bytes": 3785750324,
+            "advisory_driver_usage_bytes": 6086656,
+            "backing_allocation_bytes": 0,
+            "device_local": false,
+            "heap_index": 1,
+            "heap_size_bytes": 4206387200,
+            "live_suballocation_bytes": 0
+          },
+          {
+            "advisory_driver_budget_bytes": 255328256,
+            "advisory_driver_usage_bytes": 2621440,
+            "backing_allocation_bytes": 0,
+            "device_local": true,
+            "heap_index": 2,
+            "heap_size_bytes": 257949696,
+            "live_suballocation_bytes": 0
+          }
+        ],
+        "reusable_pool_bytes": 0,
+        "staging_bytes": 0
+      },
+      "memory_types": [
+        {
+          "device_local": false,
+          "heap_index": 1,
+          "host_cached": false,
+          "host_coherent": false,
+          "host_visible": false,
+          "index": 0
+        },
+        {
+          "device_local": true,
+          "heap_index": 0,
+          "host_cached": false,
+          "host_coherent": false,
+          "host_visible": false,
+          "index": 1
+        },
+        {
+          "device_local": false,
+          "heap_index": 1,
+          "host_cached": false,
+          "host_coherent": true,
+          "host_visible": true,
+          "index": 2
+        },
+        {
+          "device_local": false,
+          "heap_index": 1,
+          "host_cached": true,
+          "host_coherent": true,
+          "host_visible": true,
+          "index": 3
+        },
+        {
+          "device_local": true,
+          "heap_index": 2,
+          "host_cached": false,
+          "host_coherent": true,
+          "host_visible": true,
+          "index": 4
+        }
+      ],
+      "queue_families": [
+        {
+          "compute": true,
+          "graphics": true,
+          "index": 0,
+          "queue_count": 16,
+          "sparse_binding": true,
+          "timestamp_valid_bits": 64,
+          "transfer": true
+        },
+        {
+          "compute": false,
+          "graphics": false,
+          "index": 1,
+          "queue_count": 2,
+          "sparse_binding": true,
+          "timestamp_valid_bits": 64,
+          "transfer": true
+        },
+        {
+          "compute": true,
+          "graphics": false,
+          "index": 2,
+          "queue_count": 8,
+          "sparse_binding": true,
+          "timestamp_valid_bits": 64,
+          "transfer": true
+        }
+      ],
+      "runtime_enabled": {
+        "baseline_vulkan_1_2_compute": true,
+        "cooperative_matrix": false,
+        "gpu_assisted_validation": false,
+        "memory_budget_query": true,
+        "shader_bfloat16": false,
+        "shader_float16": false,
+        "shader_int16": false,
+        "shader_int8": false,
+        "shader_integer_dot_product": false,
+        "storage_buffer_16bit_access": false,
+        "storage_buffer_8bit_access": false,
+        "synchronization2": false,
+        "synchronization_validation": false,
+        "timeline_semaphore": true,
+        "timestamp_queries": true,
+        "validation_layers": false
+      },
+      "selected_compute_queue_family": 2,
+      "synchronization_validation_enabled": false,
+      "timestamp_period_ns": 1.0,
+      "timestamp_queries_enabled": true,
+      "timestamp_valid_bits": 64,
+      "unified_memory_architecture": false,
+      "validation_layers_enabled": false,
+      "vendor_id": "0x10de"
+    },
+    {
+      "api_version": {
+        "major": 1,
+        "minor": 3,
+        "patch": 215
+      },
+      "configured_engine_budgets": {
+        "max_allocation_count": 1024,
+        "max_device_local_bytes": 2147483648,
+        "max_host_visible_bytes": 536870912,
+        "max_in_flight_bytes": 268435456,
+        "max_staging_bytes": 67108864,
+        "slab_size_bytes": 16777216,
+        "staging_chunk_bytes": 4194304
+      },
+      "device_id": "0x9bc4",
+      "device_index": 1,
+      "device_kind": "integrated_gpu",
+      "device_name": "Intel(R) UHD Graphics",
+      "device_uuid": "8680c49b-0500-0000-0000-000000000000",
+      "driver_info": "Intel driver",
+      "driver_name": "Intel Corporation",
+      "driver_version_raw": 1656929,
+      "engine_implemented": {
+        "attention_gqa": false,
+        "dense_linear_f16": false,
+        "dense_linear_f32": false,
+        "foundation_copy_words_u32": true,
+        "foundation_vector_add_f32": true,
+        "foundation_vector_scale_f32": true,
+        "full_llm_inference": false,
+        "gpu_kv_cache": false,
+        "moe_routing_and_experts": false,
+        "quantized_linear": false,
+        "rms_norm": false,
+        "rope_split_half": false,
+        "swiglu": false
+      },
+      "full_llm_inference_available": false,
+      "hardware_supported": {
+        "cooperative_matrix_khr": false,
+        "cooperative_matrix_nv": false,
+        "dedicated_compute_queue": false,
+        "dedicated_transfer_queue": false,
+        "memory_budget_ext": true,
+        "pci_bus_info_ext": false,
+        "shader_bfloat16": false,
+        "shader_float16": true,
+        "shader_int16": true,
+        "shader_int8": true,
+        "shader_integer_dot_product": true,
+        "shader_integer_dot_product_accelerated_4x8": false,
+        "storage_buffer_16bit_access": true,
+        "storage_buffer_8bit_access": true,
+        "subgroup_arithmetic": true,
+        "subgroup_ballot": true,
+        "subgroup_basic": true,
+        "subgroup_compute_supported": true,
+        "subgroup_shuffle": true,
+        "subgroup_size": 32,
+        "synchronization2": true,
+        "timeline_semaphore": true,
+        "timestamp_queries": true
+      },
+      "has_non_coherent_host_visible_memory": false,
+      "loader_api_version": {
+        "major": 1,
+        "minor": 4,
+        "patch": 363
+      },
+      "memory_budget_extension_supported": true,
+      "memory_heaps": [
+        {
+          "advisory_budget_bytes": 3785750324,
+          "advisory_usage_bytes": 0,
+          "device_local": true,
+          "index": 0,
+          "size_bytes": 4206389248
+        }
+      ],
+      "memory_stats": {
+        "alignment_overhead_bytes": 0,
+        "allocation_count": 0,
+        "backing_allocation_bytes": 0,
+        "backing_vk_allocation_count": 0,
+        "budget_device_local_bytes": 2147483648,
+        "budget_host_visible_bytes": 536870912,
+        "budget_in_flight_bytes": 268435456,
+        "budget_staging_bytes": 67108864,
+        "deferred_release_bytes": 0,
+        "device_local_bytes": 0,
+        "host_visible_bytes": 0,
+        "in_flight_bytes": 0,
+        "live_allocation_bytes": 0,
+        "logical_buffer_bytes": 0,
+        "peak_allocation_count": 0,
+        "peak_backing_allocation_bytes": 0,
+        "peak_deferred_release_bytes": 0,
+        "peak_in_flight_bytes": 0,
+        "peak_live_allocation_bytes": 0,
+        "per_heap": [
+          {
+            "advisory_driver_budget_bytes": 3785750324,
+            "advisory_driver_usage_bytes": 8556544,
+            "backing_allocation_bytes": 0,
+            "device_local": true,
+            "heap_index": 0,
+            "heap_size_bytes": 4206389248,
+            "live_suballocation_bytes": 0
+          }
+        ],
+        "reusable_pool_bytes": 0,
+        "staging_bytes": 0
+      },
+      "memory_types": [
+        {
+          "device_local": true,
+          "heap_index": 0,
+          "host_cached": false,
+          "host_coherent": false,
+          "host_visible": false,
+          "index": 0
+        },
+        {
+          "device_local": true,
+          "heap_index": 0,
+          "host_cached": false,
+          "host_coherent": true,
+          "host_visible": true,
+          "index": 1
+        },
+        {
+          "device_local": true,
+          "heap_index": 0,
+          "host_cached": true,
+          "host_coherent": true,
+          "host_visible": true,
+          "index": 2
+        }
+      ],
+      "queue_families": [
+        {
+          "compute": true,
+          "graphics": true,
+          "index": 0,
+          "queue_count": 1,
+          "sparse_binding": true,
+          "timestamp_valid_bits": 36,
+          "transfer": true
+        }
+      ],
+      "runtime_enabled": {
+        "baseline_vulkan_1_2_compute": true,
+        "cooperative_matrix": false,
+        "gpu_assisted_validation": false,
+        "memory_budget_query": true,
+        "shader_bfloat16": false,
+        "shader_float16": false,
+        "shader_int16": false,
+        "shader_int8": false,
+        "shader_integer_dot_product": false,
+        "storage_buffer_16bit_access": false,
+        "storage_buffer_8bit_access": false,
+        "synchronization2": false,
+        "synchronization_validation": false,
+        "timeline_semaphore": true,
+        "timestamp_queries": true,
+        "validation_layers": false
+      },
+      "selected_compute_queue_family": 0,
+      "synchronization_validation_enabled": false,
+      "timestamp_period_ns": 83.33300018310547,
+      "timestamp_queries_enabled": true,
+      "timestamp_valid_bits": 36,
+      "unified_memory_architecture": true,
+      "validation_layers_enabled": false,
+      "vendor_id": "0x8086"
+    }
+  ],
+  "loader_api_version": "1.4.363",
+  "primary_auto_selected_index": 0,
+  "schema_version": 1,
+  "validation_layer_available": true
+}

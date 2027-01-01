@@ -8,12 +8,17 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["vulkan"]
+vulkan = ["dep:engine-backend-vk"]
+
 [[bin]]
 name = "engine"
 path = "src/main.rs"
 
 [dependencies]
 engine-backend-cpu.workspace = true
+engine-backend-vk = { workspace = true, optional = true }
 engine-format.workspace = true
 engine-models.workspace = true
 engine-sampler.workspace = true

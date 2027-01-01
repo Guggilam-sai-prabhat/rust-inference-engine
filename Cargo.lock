@@ -24,6 +24,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e9d4ee0d472d1cd2e28c97dfa124b3d8d992e10eb0a035f33f5d12e3a177ba3b"
 
 [[package]]
+name = "ash"
+version = "0.38.0+1.3.281"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f"
+dependencies = [
+ "libloading",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -102,12 +111,21 @@ dependencies = [
 [[package]]
 name = "engine-backend-vk"
 version = "0.1.0"
+dependencies = [
+ "ash",
+ "engine-backend",
+ "engine-kvcache",
+ "engine-tensor",
+ "serde",
+ "thiserror",
+]
 
 [[package]]
 name = "engine-cli"
 version = "0.1.0"
 dependencies = [
  "engine-backend-cpu",
+ "engine-backend-vk",
  "engine-format",
  "engine-models",
  "engine-sampler",
@@ -122,6 +140,7 @@ version = "0.1.0"
 dependencies = [
  "engine-backend",
  "engine-backend-cpu",
+ "engine-backend-vk",
  "engine-format",
  "engine-kvcache",
  "engine-models",
@@ -334,6 +353,16 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link",
+]
 
 [[package]]
 name = "linux-raw-sys"

@@ -1,0 +1,29 @@
+#version 450
+
+// Native foundation compute shader C: exact 32-bit word copy / XOR verification.
+// Destination[i] = Source[i] ^ xor_mask for i < word_count.
+// Note: Ordinary buffer copies should prefer vkCmdCopyBuffer; this shader tests
+// compute-side exact integer word access and transfer-to-compute interaction.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Source {
+    uint src_words[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer Destination {
+    uint dst_words[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint word_count;
+    uint xor_mask;
+} pc;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.word_count) {
+        return;
+    }
+    dst_words[idx] = src_words[idx] ^ pc.xor_mask;
+}

@@ -4,7 +4,7 @@ use crate::allocator::VkMemoryManager;
 use crate::buffer::{VkBuffer, VkBufferUsage};
 use crate::device::VkDeviceCore;
 use crate::error::{VkBackendError, VkResult};
-use crate::memory::VkMemoryLocation;
+use crate::memory::{VkBufferRole, VkMemoryLocation};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
@@ -134,7 +134,7 @@ impl VkStagingPool {
         if let Some((idx, _)) = free_list
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.len_bytes() >= min_bytes && !b.is_in_flight())
+            .filter(|(_, b)| b.len_bytes() >= min_bytes && !b.is_recorded() && !b.is_in_flight())
             .min_by_key(|(_, b)| b.len_bytes())
         {
             let buffer = free_list.swap_remove(idx);
@@ -160,24 +160,26 @@ impl VkStagingPool {
         // Drop lock while creating buffer so allocator lock ordering stays strictly hierarchical.
         drop(guard);
 
-        let buffer = match VkBuffer::create(
+        let buffer = match VkBuffer::create_with_role(
             Arc::clone(&self.core),
             Arc::clone(&self.memory),
             alloc_bytes,
             usage,
             location,
+            VkBufferRole::Staging,
         ) {
             Ok(b) => b,
             Err(VkBackendError::BudgetExceeded { .. }) => {
                 // Evict idle cached staging buffers and retry once with exact `min_bytes`.
                 self.clear_idle();
                 self.memory.reclaim_empty_slabs();
-                VkBuffer::create(
+                VkBuffer::create_with_role(
                     Arc::clone(&self.core),
                     Arc::clone(&self.memory),
                     min_bytes,
                     usage,
                     location,
+                    VkBufferRole::Staging,
                 )?
             }
             Err(err) => return Err(err),
@@ -215,12 +217,13 @@ impl VkStagingPool {
                 VkMemoryLocation::ReadbackStaging,
             ),
         };
-        let buffer = VkBuffer::create(
+        let buffer = VkBuffer::create_with_role(
             Arc::clone(&self.core),
             Arc::clone(&self.memory),
             bytes,
             usage,
             location,
+            VkBufferRole::Staging,
         )?;
         if let Ok(mut guard) = self.inner.lock() {
             guard.staging_allocations += 1;
@@ -300,7 +303,7 @@ impl VkStagingBuffer {
 impl Drop for VkStagingBuffer {
     fn drop(&mut self) {
         if let Some(buf) = self.buffer.take() {
-            if self.recycle_on_drop && !buf.is_in_flight() {
+            if self.recycle_on_drop && !buf.is_recorded() && !buf.is_in_flight() {
                 self.pool.recycle(self.kind, buf);
             }
         }

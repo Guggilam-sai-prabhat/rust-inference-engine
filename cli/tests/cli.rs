@@ -955,6 +955,27 @@ fn cli_devices_cpu_json_and_gpu_argument_validation_work_without_gpu() {
         Some(2)
     );
     assert_eq!(
+        cli(&["gpu", "self-test", "--suite", "invalid-suite"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert!(cli(&["gpu", "benchmark", "--help"]).status.success());
+    assert_eq!(
+        cli(&["gpu", "benchmark", "--operator", "not-an-op"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        cli(&["gpu", "benchmark", "--dtype", "q8_0"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        cli(&["gpu", "benchmark", "--iters", "0"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(
         cli(&[
             "generate",
             "--model",

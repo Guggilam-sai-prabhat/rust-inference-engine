@@ -1,0 +1,187 @@
+{
+  "devices": [
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "exhaustive_bf16_decode": {
+        "bit_exact_non_nan": 65282,
+        "mismatches": 0,
+        "nan_preserved": 254,
+        "odd_offset_verified": true,
+        "subnormal_ftz_count": 0,
+        "total_patterns": 65536
+      },
+      "exhaustive_f16_decode": {
+        "bit_exact_non_nan": 63490,
+        "mismatches": 0,
+        "nan_preserved": 2046,
+        "odd_offset_verified": true,
+        "total_patterns": 65536
+      },
+      "storage_padding_and_cloning_checks": [
+        {
+          "aligned_allocation_bytes": 65536,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "F32",
+          "logical_byte_len": 65532,
+          "padding_bytes": 0,
+          "physical_storage_byte_len": 65532,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            127,
+            129
+          ]
+        },
+        {
+          "aligned_allocation_bytes": 32768,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "F16",
+          "logical_byte_len": 32766,
+          "padding_bytes": 2,
+          "physical_storage_byte_len": 32768,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            127,
+            129
+          ]
+        },
+        {
+          "aligned_allocation_bytes": 262144,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "F16",
+          "logical_byte_len": 262144,
+          "padding_bytes": 0,
+          "physical_storage_byte_len": 262144,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            256,
+            512
+          ]
+        },
+        {
+          "aligned_allocation_bytes": 32768,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "BF16",
+          "logical_byte_len": 32766,
+          "padding_bytes": 2,
+          "physical_storage_byte_len": 32768,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            127,
+            129
+          ]
+        },
+        {
+          "aligned_allocation_bytes": 262144,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "BF16",
+          "logical_byte_len": 262144,
+          "padding_bytes": 0,
+          "physical_storage_byte_len": 262144,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            256,
+            512
+          ]
+        }
+      ]
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "exhaustive_bf16_decode": {
+        "bit_exact_non_nan": 65282,
+        "mismatches": 0,
+        "nan_preserved": 254,
+        "odd_offset_verified": true,
+        "subnormal_ftz_count": 0,
+        "total_patterns": 65536
+      },
+      "exhaustive_f16_decode": {
+        "bit_exact_non_nan": 63490,
+        "mismatches": 0,
+        "nan_preserved": 2046,
+        "odd_offset_verified": true,
+        "total_patterns": 65536
+      },
+      "storage_padding_and_cloning_checks": [
+        {
+          "aligned_allocation_bytes": 65536,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "F32",
+          "logical_byte_len": 65532,
+          "padding_bytes": 0,
+          "physical_storage_byte_len": 65532,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            127,
+            129
+          ]
+        },
+        {
+          "aligned_allocation_bytes": 32768,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "F16",
+          "logical_byte_len": 32766,
+          "padding_bytes": 2,
+          "physical_storage_byte_len": 32768,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            127,
+            129
+          ]
+        },
+        {
+          "aligned_allocation_bytes": 262144,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "F16",
+          "logical_byte_len": 262144,
+          "padding_bytes": 0,
+          "physical_storage_byte_len": 262144,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            256,
+            512
+          ]
+        },
+        {
+          "aligned_allocation_bytes": 32768,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "BF16",
+          "logical_byte_len": 32766,
+          "padding_bytes": 2,
+          "physical_storage_byte_len": 32768,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            127,
+            129
+          ]
+        },
+        {
+          "aligned_allocation_bytes": 262144,
+          "clone_extra_vram_bytes": 0,
+          "clone_shares_allocation": true,
+          "dtype": "BF16",
+          "logical_byte_len": 262144,
+          "padding_bytes": 0,
+          "physical_storage_byte_len": 262144,
+          "roundtrip_bit_exact": true,
+          "shape": [
+            256,
+            512
+          ]
+        }
+      ]
+    }
+  ],
+  "schema_version": 1
+}

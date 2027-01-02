@@ -59,7 +59,15 @@ Command recording order alone does NOT guarantee memory visibility across stages
 | Compute shader -> Readback/copy transfer | `ComputeToReadback` | `COMPUTE_SHADER` / `SHADER_WRITE` | `TRANSFER` / `TRANSFER_READ` |
 | Device-to-device copy -> Compute shader | `CopyToCompute` | `TRANSFER` / `TRANSFER_WRITE` | `COMPUTE_SHADER` / `SHADER_READ` |
 | Transfer -> Transfer | `TransferToTransfer` | `TRANSFER` / `TRANSFER_WRITE` | `TRANSFER` / `TRANSFER_READ \| TRANSFER_WRITE` |
+| Fill/Copy -> Subsequent Compute or Transfer (batch boundary) | `FillToComputeAndTransfer` | `TRANSFER` / `TRANSFER_WRITE` | `COMPUTE_SHADER \| TRANSFER` / `SHADER_READ \| TRANSFER_READ` |
+| Compute -> Subsequent Compute or Transfer (batch boundary) | `ComputeToComputeAndTransfer` | `COMPUTE_SHADER` / `SHADER_WRITE` | `COMPUTE_SHADER \| TRANSFER` / `SHADER_READ \| SHADER_WRITE \| TRANSFER_READ` |
 | Readback staging transfer -> Host read | `TransferToHost` | `TRANSFER` / `TRANSFER_WRITE` | `HOST` / `HOST_READ` (+ fence wait + non-coherent invalidate) |
+
+### Runtime 6B Execution Scope Batching & Cross-Submission Synchronization
+- `VkExecutionScopeManager` (`backend-vk/src/scope.rs`) tracks per-batch `pending_writes` keyed by `VkBuffer::identity_key()`.
+- Within a single command batch, a dependency barrier is emitted ONLY when an incoming operator reads a buffer currently in `pending_writes`, and the buffer is removed from `pending_writes` once made visible — so sibling projections in `linear_grouped` share a single barrier on their common input activation with zero redundant barriers between siblings.
+- When an explicit scope finishes or auto-flushes at a watermark (`max_batch_dispatches`, descriptor pressure, or transient memory pressure), `flush_locked` emits `ComputeToComputeAndTransfer` / `FillToComputeAndTransfer` and chains split submissions via Vulkan 1.2 timeline semaphore waits (`VkCommandBatch::submit_with_wait`, or safe drain fallback when timeline semaphores are unavailable).
+- `VkRecordedBufferRetention` retains all referenced buffers across recorded-but-unsubmitted batches and promotes atomically to `VkBufferRetention` on submission so early drops of external `VkTensor`/`VkWeight` handles cannot reclaim memory prematurely. See [Vulkan Execution Scopes](VULKAN_EXECUTION_SCOPES.md).
 
 ---
 
@@ -103,4 +111,4 @@ Drop VkBufferInner -> destroy VkBuffer -> release VkAllocation
   - `cached_causal_gqa` records GPU writes strictly into tail slots `[committed_seq_len .. committed_seq_len + q_seq)` and advances only `layer_written_len[layer]`, never mutating committed prefix `[0 .. committed_seq_len)`.
   - On `rollback_kv_cache`: any pending/in-flight command batch touching the uncommitted tail MUST be discarded (if still recording) or synchronized (via barrier/wait) before future writes reuse `[committed_seq_len ..)` to eliminate WAW hazards; all `layer_written_len[L]` reset atomically to `committed_seq_len`.
   - On `commit_kv_cache`: verifies every layer reached `new_seq_len`, checks `core.ensure_usable()`, and advances `committed_seq_len = new_seq_len`.
-- **Status in Runtime 6A**: Documented contract only; GPU KV cache execution and rollback are NOT implemented or claimed qualified in Runtime 6A.
+- **Status in Runtime 6B**: Documented contract only; GPU attention (`causal_gqa`) and GPU KV cache execution/rollback remain unimplemented and fail closed until Runtime 6C.

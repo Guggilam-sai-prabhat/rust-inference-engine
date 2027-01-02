@@ -5,7 +5,7 @@
 use crate::allocator::{VkAllocation, VkMemoryManager};
 use crate::device::{VkDeviceCore, VkDeviceId};
 use crate::error::{VkBackendError, VkResult};
-use crate::memory::VkMemoryLocation;
+use crate::memory::{VkBufferRole, VkMemoryLocation};
 use ash::vk;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -59,12 +59,15 @@ pub(crate) struct VkBufferInner {
     pub(crate) allocation: Option<VkAllocation>,
     pub(crate) logical_size: u64,
     pub(crate) location: VkMemoryLocation,
+    pub(crate) role: VkBufferRole,
     pub(crate) usage: VkBufferUsage,
     /// Number of external application `VkBuffer` handles referencing this buffer.
     external_handles: AtomicUsize,
+    /// Number of recorded-but-unsubmitted command batches referencing this buffer.
+    recorded_uses: AtomicUsize,
     /// Number of active uncompleted GPU submissions referencing this buffer.
     in_flight_uses: AtomicUsize,
-    /// Set to `true` if `external_handles` reached `0` while `in_flight_uses > 0`.
+    /// Set to `true` if `external_handles` reached `0` while `recorded_uses > 0 || in_flight_uses > 0`.
     deferred_marked: AtomicBool,
 }
 
@@ -75,6 +78,17 @@ impl VkBufferInner {
             .as_ref()
             .map_or(0, VkAllocation::aligned_size)
     }
+
+    #[inline]
+    fn clear_deferred_if_idle(&self, bytes: u64) {
+        if bytes > 0
+            && self.recorded_uses.load(Ordering::Acquire) == 0
+            && self.in_flight_uses.load(Ordering::Acquire) == 0
+            && self.deferred_marked.swap(false, Ordering::AcqRel)
+        {
+            self.memory_manager.remove_deferred_release_bytes(bytes);
+        }
+    }
 }
 
 impl Drop for VkBufferInner {
@@ -84,14 +98,101 @@ impl Drop for VkBufferInner {
             // - Ordering: destroy `vk::Buffer` strictly BEFORE dropping `self.allocation`
             //   (which returns the backing `VkDeviceMemory` span / frees dedicated memory)
             //   and strictly BEFORE `Arc<VkDeviceCore>` drops.
-            // - In-flight safety: `VkSubmission` holds `VkBufferRetention(Arc<VkBufferInner>)`,
-            //   so `VkBufferInner::drop` cannot execute while any GPU submission still references it.
+            // - Lifetime safety: `VkCommandBatch` holds `VkRecordedBufferRetention` and
+            //   `VkSubmission` holds `VkBufferRetention(Arc<VkBufferInner>)`, so
+            //   `VkBufferInner::drop` cannot execute while any recorded or submitted GPU
+            //   work still references it.
             #[allow(unsafe_code)]
             unsafe {
                 self.core.device.destroy_buffer(buf, None);
             }
         }
         drop(self.allocation.take());
+    }
+}
+
+/// Internal retention guard held by a recorded-but-unsubmitted [`crate::VkCommandBatch`].
+///
+/// Guarantees a buffer dropped after recording remains alive until either:
+/// - The command batch is safely discarded (releasing recorded retention), or
+/// - The command batch is submitted (atomically promoting to [`VkBufferRetention`]).
+pub(crate) struct VkRecordedBufferRetention {
+    inner: Arc<VkBufferInner>,
+    tracked_bytes: u64,
+    promoted: bool,
+}
+
+impl VkRecordedBufferRetention {
+    pub(crate) fn retain_recorded(buffer: &VkBuffer) -> Self {
+        let bytes = buffer.inner.aligned_allocation_bytes();
+        let prev = buffer.inner.recorded_uses.fetch_add(1, Ordering::AcqRel);
+        if prev == 0 && bytes > 0 {
+            buffer
+                .inner
+                .memory_manager
+                .add_recorded_unsubmitted_bytes(bytes);
+        }
+        Self {
+            inner: Arc::clone(&buffer.inner),
+            tracked_bytes: bytes,
+            promoted: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn role(&self) -> VkBufferRole {
+        self.inner.role
+    }
+
+    #[inline]
+    pub(crate) fn tracked_bytes(&self) -> u64 {
+        self.tracked_bytes
+    }
+
+    #[inline]
+    pub(crate) fn is_already_in_flight(&self) -> bool {
+        self.inner.in_flight_uses.load(Ordering::Acquire) > 0
+    }
+
+    #[inline]
+    pub(crate) fn buffer_ptr_key(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
+    }
+
+    /// Atomically transition this recorded retention to a submitted in-flight retention
+    /// so `recorded_uses + in_flight_uses` never momentarily drops to 0.
+    pub(crate) fn promote_to_in_flight(
+        mut self,
+        allow_isolated_oversized_weight: bool,
+    ) -> VkResult<VkBufferRetention> {
+        let in_flight = VkBufferRetention::retain_inner(
+            Arc::clone(&self.inner),
+            self.tracked_bytes,
+            allow_isolated_oversized_weight,
+        )?;
+        // Only release recorded count AFTER in-flight retention succeeded!
+        self.promoted = true;
+        let prev = self.inner.recorded_uses.fetch_sub(1, Ordering::AcqRel);
+        if prev == 1 && self.tracked_bytes > 0 {
+            self.inner
+                .memory_manager
+                .remove_recorded_unsubmitted_bytes(self.tracked_bytes);
+        }
+        Ok(in_flight)
+    }
+}
+
+impl Drop for VkRecordedBufferRetention {
+    fn drop(&mut self) {
+        if !self.promoted {
+            let prev = self.inner.recorded_uses.fetch_sub(1, Ordering::AcqRel);
+            if prev == 1 && self.tracked_bytes > 0 {
+                self.inner
+                    .memory_manager
+                    .remove_recorded_unsubmitted_bytes(self.tracked_bytes);
+                self.inner.clear_deferred_if_idle(self.tracked_bytes);
+            }
+        }
     }
 }
 
@@ -106,17 +207,24 @@ pub(crate) struct VkBufferRetention {
 }
 
 impl VkBufferRetention {
-    pub(crate) fn retain(buffer: &VkBuffer) -> VkResult<Self> {
-        let bytes = buffer.inner.aligned_allocation_bytes();
-        let prev = buffer.inner.in_flight_uses.fetch_add(1, Ordering::AcqRel);
+    fn retain_inner(
+        inner: Arc<VkBufferInner>,
+        bytes: u64,
+        allow_isolated_oversized_weight: bool,
+    ) -> VkResult<Self> {
+        let prev = inner.in_flight_uses.fetch_add(1, Ordering::AcqRel);
         if prev == 0 && bytes > 0 {
-            if let Err(err) = buffer.inner.memory_manager.add_in_flight_bytes(bytes) {
-                buffer.inner.in_flight_uses.fetch_sub(1, Ordering::AcqRel);
+            if let Err(err) = inner.memory_manager.add_in_flight_bytes(
+                bytes,
+                inner.role,
+                allow_isolated_oversized_weight,
+            ) {
+                inner.in_flight_uses.fetch_sub(1, Ordering::AcqRel);
                 return Err(err);
             }
         }
         Ok(Self {
-            inner: Arc::clone(&buffer.inner),
+            inner,
             tracked_bytes: bytes,
         })
     }
@@ -128,12 +236,8 @@ impl Drop for VkBufferRetention {
         if prev == 1 && self.tracked_bytes > 0 {
             self.inner
                 .memory_manager
-                .remove_in_flight_bytes(self.tracked_bytes);
-            if self.inner.deferred_marked.swap(false, Ordering::AcqRel) {
-                self.inner
-                    .memory_manager
-                    .remove_deferred_release_bytes(self.tracked_bytes);
-            }
+                .remove_in_flight_bytes(self.tracked_bytes, self.inner.role);
+            self.inner.clear_deferred_if_idle(self.tracked_bytes);
         }
     }
 }
@@ -164,19 +268,12 @@ impl Drop for VkBuffer {
         let prev_ext = self.inner.external_handles.fetch_sub(1, Ordering::AcqRel);
         if prev_ext == 1 {
             let bytes = self.inner.aligned_allocation_bytes();
-            if bytes > 0
-                && self.inner.in_flight_uses.load(Ordering::Acquire) > 0
-                && !self.inner.deferred_marked.swap(true, Ordering::AcqRel)
-            {
+            let active_gpu = self.inner.recorded_uses.load(Ordering::Acquire) > 0
+                || self.inner.in_flight_uses.load(Ordering::Acquire) > 0;
+            if bytes > 0 && active_gpu && !self.inner.deferred_marked.swap(true, Ordering::AcqRel) {
                 self.inner.memory_manager.add_deferred_release_bytes(bytes);
-                // Re-check race where the last in-flight retention finished concurrently.
-                if self.inner.in_flight_uses.load(Ordering::Acquire) == 0
-                    && self.inner.deferred_marked.swap(false, Ordering::AcqRel)
-                {
-                    self.inner
-                        .memory_manager
-                        .remove_deferred_release_bytes(bytes);
-                }
+                // Re-check race where the last recorded/in-flight retention finished concurrently.
+                self.inner.clear_deferred_if_idle(bytes);
             }
         }
     }
@@ -190,6 +287,25 @@ impl VkBuffer {
         logical_size: u64,
         usage: VkBufferUsage,
         location: VkMemoryLocation,
+    ) -> VkResult<Self> {
+        Self::create_with_role(
+            core,
+            memory_manager,
+            logical_size,
+            usage,
+            location,
+            VkBufferRole::General,
+        )
+    }
+
+    /// Allocate a validated Vulkan buffer with an explicit semantic memory role.
+    pub(crate) fn create_with_role(
+        core: Arc<VkDeviceCore>,
+        memory_manager: Arc<VkMemoryManager>,
+        logical_size: u64,
+        usage: VkBufferUsage,
+        location: VkMemoryLocation,
+        role: VkBufferRole,
     ) -> VkResult<Self> {
         core.ensure_usable("create_buffer")?;
         if usage.is_empty() {
@@ -209,8 +325,10 @@ impl VkBuffer {
                     allocation: None,
                     logical_size: 0,
                     location,
+                    role,
                     usage,
                     external_handles: AtomicUsize::new(1),
+                    recorded_uses: AtomicUsize::new(0),
                     in_flight_uses: AtomicUsize::new(0),
                     deferred_marked: AtomicBool::new(false),
                 }),
@@ -231,7 +349,7 @@ impl VkBuffer {
         // Allocate & bind backing GPU memory; partial construction cleanup destroys
         // `raw_buffer` immediately on any budget or driver failure.
         let allocation =
-            match memory_manager.allocate_for_buffer(raw_buffer, logical_size, location) {
+            match memory_manager.allocate_for_buffer(raw_buffer, logical_size, location, role) {
                 Ok(alloc) => alloc,
                 Err(err) => {
                     // SAFETY: `raw_buffer` was just created and never bound or submitted.
@@ -251,8 +369,10 @@ impl VkBuffer {
                 allocation: Some(allocation),
                 logical_size,
                 location,
+                role,
                 usage,
                 external_handles: AtomicUsize::new(1),
+                recorded_uses: AtomicUsize::new(0),
                 in_flight_uses: AtomicUsize::new(0),
                 deferred_marked: AtomicBool::new(false),
             }),
@@ -293,6 +413,11 @@ impl VkBuffer {
     }
 
     #[inline]
+    pub fn role(&self) -> VkBufferRole {
+        self.inner.role
+    }
+
+    #[inline]
     pub fn usage(&self) -> VkBufferUsage {
         self.inner.usage
     }
@@ -314,8 +439,28 @@ impl VkBuffer {
     }
 
     #[inline]
+    pub fn is_recorded(&self) -> bool {
+        self.inner.recorded_uses.load(Ordering::Acquire) > 0
+    }
+
+    #[inline]
     pub fn is_in_flight(&self) -> bool {
         self.inner.in_flight_uses.load(Ordering::Acquire) > 0
+    }
+
+    /// True if this buffer has exactly one external handle and zero recorded or in-flight GPU uses.
+    #[inline]
+    pub(crate) fn is_exclusively_idle(&self) -> bool {
+        Arc::strong_count(&self.inner) == 1
+            && self.inner.external_handles.load(Ordering::Acquire) == 1
+            && !self.is_recorded()
+            && !self.is_in_flight()
+    }
+
+    /// Unique pointer identity for intra-scope dependency tracking.
+    #[inline]
+    pub(crate) fn identity_key(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
     }
 
     /// Returns `true` if two `VkBuffer` handles alias the exact same GPU buffer payload.
@@ -373,10 +518,10 @@ impl VkBuffer {
         if src.is_empty() {
             return Ok(());
         }
-        if self.is_in_flight() {
+        if self.is_recorded() || self.is_in_flight() {
             return Err(VkBackendError::InvalidArgument {
                 op: "write_host_bytes",
-                message: "refusing host write into a buffer currently in use by an uncompleted GPU submission".into(),
+                message: "refusing host write into a buffer currently in use by recorded or uncompleted GPU commands".into(),
             });
         }
         let alloc =
@@ -396,10 +541,10 @@ impl VkBuffer {
         if dst.is_empty() {
             return Ok(());
         }
-        if self.is_in_flight() {
+        if self.is_recorded() || self.is_in_flight() {
             return Err(VkBackendError::InvalidArgument {
                 op: "read_host_bytes",
-                message: "refusing host read from a buffer currently in use by an uncompleted GPU submission".into(),
+                message: "refusing host read from a buffer currently in use by recorded or uncompleted GPU commands".into(),
             });
         }
         let alloc =

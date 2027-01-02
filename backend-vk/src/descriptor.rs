@@ -57,6 +57,11 @@ struct DescriptorPoolChunk {
 }
 
 struct DescriptorManagerInner {
+    /// Canonical `VkDescriptorSetLayout` handles keyed by `storage_buffer_count`.
+    /// Owned for the full lifetime of `VkDescriptorManager` so recycled
+    /// `VkDescriptorSet`s remain valid even if compute pipelines are evicted or dropped
+    /// (satisfying Vulkan spec `VUID-VkWriteDescriptorSet-dstSet-00320`).
+    layouts: HashMap<u32, vk::DescriptorSetLayout>,
     pools: Vec<DescriptorPoolChunk>,
     /// Free immutable sets keyed by `storage_buffer_count`, safe to update & rebind
     /// ONLY because they are returned strictly after their submission fence signals.
@@ -79,6 +84,7 @@ impl VkDescriptorManager {
         Self {
             core,
             inner: Mutex::new(DescriptorManagerInner {
+                layouts: HashMap::new(),
                 pools: Vec::new(),
                 free_sets: HashMap::new(),
                 sets_per_pool: sets_per_pool.max(1),
@@ -87,6 +93,59 @@ impl VkDescriptorManager {
                 sets_in_use: 0,
             }),
         }
+    }
+
+    /// Return the canonical `VkDescriptorSetLayout` for `storage_buffer_count` compute
+    /// SSBO bindings (`set = 0, binding = 0..storage_buffer_count`), creating and caching
+    /// it once per device context so recycled descriptor sets never outlive their layout.
+    pub(crate) fn get_or_create_layout(
+        &self,
+        storage_buffer_count: u32,
+    ) -> VkResult<vk::DescriptorSetLayout> {
+        self.core.ensure_usable("descriptor.get_or_create_layout")?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| VkBackendError::InternalState("descriptor mutex poisoned".into()))?;
+        if let Some(&layout) = guard.layouts.get(&storage_buffer_count) {
+            return Ok(layout);
+        }
+        let bindings: Vec<vk::DescriptorSetLayoutBinding<'_>> = (0..storage_buffer_count)
+            .map(|idx| {
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(idx)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE)
+            })
+            .collect();
+        let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
+        // SAFETY:
+        // - `self.core.device` is valid and `bindings` live across this call.
+        // - The returned layout is stored in `guard.layouts` and destroyed in
+        //   `VkDescriptorManager::drop` strictly AFTER all descriptor pools are destroyed.
+        #[allow(unsafe_code)]
+        let layout = unsafe {
+            self.core
+                .device
+                .create_descriptor_set_layout(&dsl_info, None)
+        }
+        .map_err(|e| {
+            if e == vk::Result::ERROR_DEVICE_LOST {
+                self.core.mark_device_lost();
+                VkBackendError::DeviceLost {
+                    op: "create_descriptor_set_layout",
+                    message: "device lost during vkCreateDescriptorSetLayout".into(),
+                }
+            } else {
+                VkBackendError::PipelineCreationFailed {
+                    code: e.as_raw(),
+                    message: format!("vkCreateDescriptorSetLayout failed: {e:?}"),
+                }
+            }
+        })?;
+        guard.layouts.insert(storage_buffer_count, layout);
+        Ok(layout)
     }
 
     pub fn stats(&self) -> VkDescriptorStats {
@@ -233,6 +292,18 @@ impl VkDescriptorManager {
             }
         }
 
+        // Enforce bounded descriptor set capacity (`sets_per_pool` total sets maximum)
+        // so unbounded pending descriptor allocations fail closed instead of growing forever.
+        if guard.sets_allocated >= u64::from(guard.sets_per_pool) {
+            return Err(VkBackendError::DescriptorAllocationFailed {
+                code: vk::Result::ERROR_OUT_OF_POOL_MEMORY.as_raw(),
+                message: format!(
+                    "descriptor set budget exhausted ({} allocated / {} max, {} currently in use)",
+                    guard.sets_allocated, guard.sets_per_pool, guard.sets_in_use
+                ),
+            });
+        }
+
         // Find a pool chunk with room for 1 set and `storage_buffer_count` storage descriptors.
         let needed_desc = storage_buffer_count.max(1);
         let pool_idx = guard
@@ -336,6 +407,17 @@ impl Drop for VkDescriptorManager {
                 #[allow(unsafe_code)]
                 unsafe {
                     self.core.device.destroy_descriptor_pool(chunk.pool, None);
+                }
+            }
+            for (_, layout) in guard.layouts.drain() {
+                // SAFETY:
+                // - All descriptor pools (and therefore all sets allocated from `layout`)
+                //   were destroyed immediately above, and all `VkComputePipeline` handles
+                //   hold `Arc<VkDescriptorManager>`, so no pipeline layout still references
+                //   `layout` when `VkDescriptorManager::drop` runs.
+                #[allow(unsafe_code)]
+                unsafe {
+                    self.core.device.destroy_descriptor_set_layout(layout, None);
                 }
             }
         }

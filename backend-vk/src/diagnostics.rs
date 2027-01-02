@@ -14,13 +14,13 @@ use crate::descriptor::{VkDescriptorManager, VkDescriptorStats, VkStorageBinding
 use crate::device::{VkDeviceCore, VkDeviceId};
 use crate::error::{VkBackendError, VkResult};
 use crate::instance::{VkInstanceContext, VkValidationMessage};
-use crate::memory::{VkMemoryLocation, VkMemoryStats};
+use crate::memory::{VkBufferRole, VkMemoryLocation, VkMemoryStats};
 use crate::pipeline::{
     compute_dispatch_groups_1d, VkComputePipeline, VkPipelineRegistry, VkPipelineStats,
     VkPushConstants,
 };
 use crate::profiler::{VkExecutionStats, VkProfiler};
-use crate::shader::{FoundationShader, ShaderArtifactInfo};
+use crate::shader::{DenseShader, FoundationShader, ShaderArtifactInfo};
 use crate::staging::{VkStagingPool, VkStagingStats};
 use crate::sync::VkBarrierKind;
 use crate::transfer::{VkTransferEngine, VkTransferReceipt};
@@ -60,6 +60,7 @@ impl VkDeviceContext {
         let memory = Arc::new(VkMemoryManager::new(
             Arc::clone(&core),
             config.memory_budget.clone(),
+            config.max_scratch_bytes,
         ));
         let staging = Arc::new(VkStagingPool::new(
             Arc::clone(&core),
@@ -73,11 +74,13 @@ impl VkDeviceContext {
         ));
         let pipelines = Arc::new(VkPipelineRegistry::new(
             Arc::clone(&core),
+            Arc::clone(&descriptors),
             config.max_cached_pipelines,
         ));
         let profiler = Arc::new(VkProfiler::new(Arc::clone(&core)));
         let executor = VkCommandExecutor::new(
             Arc::clone(&core),
+            Arc::clone(&memory),
             Arc::clone(&descriptors),
             Arc::clone(&profiler),
             config.max_in_flight_submissions,
@@ -181,12 +184,44 @@ impl VkDeviceContext {
         )
     }
 
+    /// Allocate a validated buffer tagged with a semantic memory role for budget & telemetry accounting.
+    pub fn create_buffer_with_role(
+        &self,
+        logical_size: u64,
+        usage: VkBufferUsage,
+        location: VkMemoryLocation,
+        role: VkBufferRole,
+    ) -> VkResult<VkBuffer> {
+        VkBuffer::create_with_role(
+            Arc::clone(&self.core),
+            Arc::clone(&self.memory),
+            logical_size,
+            usage,
+            location,
+            role,
+        )
+    }
+
     /// Allocate a device-local compute storage buffer supporting transfers in both directions.
     pub fn create_device_local_buffer(&self, logical_size: u64) -> VkResult<VkBuffer> {
         self.create_buffer(
             logical_size,
             VkBufferUsage::compute_storage(),
             VkMemoryLocation::DeviceLocal,
+        )
+    }
+
+    /// Allocate a device-local compute storage buffer tagged with a semantic role.
+    pub fn create_device_local_buffer_with_role(
+        &self,
+        logical_size: u64,
+        role: VkBufferRole,
+    ) -> VkResult<VkBuffer> {
+        self.create_buffer_with_role(
+            logical_size,
+            VkBufferUsage::compute_storage(),
+            VkMemoryLocation::DeviceLocal,
+            role,
         )
     }
 
@@ -282,6 +317,10 @@ impl VkDeviceContext {
 
     pub fn foundation_pipeline(&self, shader: FoundationShader) -> VkResult<VkComputePipeline> {
         self.pipelines.get_foundation_pipeline(shader)
+    }
+
+    pub fn dense_pipeline(&self, shader: DenseShader) -> VkResult<VkComputePipeline> {
+        self.pipelines.get_dense_pipeline(shader)
     }
 
     pub fn begin_batch(&self) -> VkResult<VkCommandBatch> {

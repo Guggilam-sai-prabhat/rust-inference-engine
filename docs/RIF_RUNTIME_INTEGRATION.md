@@ -164,6 +164,20 @@ Runtime Milestone 6A establishes the native headless Vulkan 1.2 compute executio
    - `VkBackend` implements `engine_backend::Backend` advertising empty `supported_dense_dtypes` and `supported_*_block_encodings` slices (`&[]`) so `DecoderPreflight` fails closed cleanly when full LLM GPU inference is requested prematurely (`engine generate --backend vulkan`).
    - Explicit Vulkan requests never silently fall back to CPU; full transformer GPU operators (`dense linear`, `quantized linear`, `rms_norm`, `rope`, `swiglu`, `attention`, `GPU KV cache`, `MoE`) belong to Runtime Milestone 6B+.
 
+## Runtime 6B native dense Vulkan tensor operators (RIF 1.1 unchanged)
+
+Runtime Milestone 6B implements the native dense GPU tensor operator suite inside `backend-vk/` (`engine-backend-vk`) directly behind the existing hardware-neutral `engine_backend::Backend` contract without modifying RIF 1.1, adding persistent FP32 weight copies, or prematurely enabling full GPU LLM generation ([Vulkan Dense Operators](VULKAN_DENSE_OPERATORS.md), [Vulkan Dense Storage](VULKAN_DENSE_STORAGE.md), [Vulkan Execution Scopes](VULKAN_EXECUTION_SCOPES.md)):
+
+1. **Device-resident dense weights & activations (`VkWeight`, `VkTensor`)**:
+   - `VkWeight` stores original canonical RIF 1.1 `F32`, `F16`, and `BF16` byte payloads verbatim in device-local GPU memory (with bounded 0- or 2-byte tail padding for portable 32-bit word access on odd 16-bit counts), sharing allocations via `Arc` on `clone()` so tied `token_embedding.weight` / `output.weight` never duplicate VRAM.
+   - `VkTensor` keeps FP32 activations device-resident with metadata-only `reshape` (zero GPU allocations/copies/dispatches), aligned-offset zero-copy `slice_last_row` (device-local copy fallback if needed; zero CPU readback), `vkCmdFillBuffer` `zeros`, and explicit synchronized host readback (`tensor_to_f32_vec`).
+2. **Portable Vulkan 1.2 dense compute kernels & execution scopes**:
+   - Embeds 22 new offline-validated (`spirv-val --target-env vulkan1.2`) SPIR-V 1.5 compute shaders implementing `embedding_lookup`, `matvec`, tiled `matmul` (`16x64` & `64x64`), `linear` / `linear_exact` with fused optional `F32`/`F16`/`BF16` bias, `linear_grouped`, `linear_batch`, `rms_norm` (`1D`/`2D`/`3D` per-head & full-proj), quadrant-reduced polynomial `rope_split_half`, overflow-safe `swiglu`, and `add`, plus opt-in capability-gated subgroup-assisted `matvec`.
+   - `VkExecutionScopeManager` batches dependent operators and sibling grouped projections into bounded command buffers with minimal dependency barriers, recorded-vs-submitted resource retention, cross-submission timeline chaining, bounded post-completion `VkActivationPool` recycling, and atomic invalidation on aborted scopes.
+3. **Explicit full-model admission gate (`engine-backend`, `engine-models`)**:
+   - `ExecutionCapabilities::supports_full_model_execution()` (`max_context_len > 0`) is enforced at `DecoderPreflight::check_model`; `VkBackend::capabilities()` remains fail-closed (`max_context_len = 0`) until Runtime Milestone 6C implements and qualifies native GPU `causal_gqa` and GPU `KvCache`.
+   - Extended CLI diagnostics expose `engine gpu self-test --suite dense-ops` and `engine gpu benchmark --operator <OP> --dtype <DTYPE>` while `engine generate --backend vulkan` continues to fail closed without CPU fallback.
+
 ## Dense and encoded access
 
 | Storage | Access contract |

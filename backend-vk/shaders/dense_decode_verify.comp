@@ -1,0 +1,43 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Portable Vulkan 1.2 dense storage decoding verification shader.
+// Independently decodes packed F32 / F16 / BF16 storage words into FP32 output
+// so decoding conformance is verified separately from downstream arithmetic.
+
+#include "dense_decode.glsl"
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer PackedSrc {
+    uint src_words[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer DecodedDst {
+    float dst_vals[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint element_count;
+    uint dtype_code; // 1 = F32, 2 = F16, 3 = BF16
+    uint start_elem_offset;
+    uint grid_x;
+} pc;
+
+void main() {
+    uint wg = gl_WorkGroupID.y * pc.grid_x + gl_WorkGroupID.x;
+    uint idx = wg * 256u + gl_LocalInvocationID.x;
+    if (idx >= pc.element_count) {
+        return;
+    }
+    uint elem = pc.start_elem_offset + idx;
+    float v = 0.0;
+    if (pc.dtype_code == 1u) {
+        v = uintBitsToFloat(src_words[elem]);
+    } else if (pc.dtype_code == 2u) {
+        v = decode_f16_from_word(src_words[elem >> 1u], elem & 1u);
+    } else if (pc.dtype_code == 3u) {
+        v = decode_bf16_from_word(src_words[elem >> 1u], elem & 1u);
+    }
+    dst_vals[idx] = v;
+}

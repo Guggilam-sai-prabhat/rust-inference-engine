@@ -1,0 +1,5 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define WEIGHT_DTYPE 2
+#define TILE_M_ROWS_PER_THREAD 1u
+#include "dense_matmul_common.glsl"

@@ -1,0 +1,31 @@
+{
+  "devices": [
+    {
+      "compute_gpu_ns": 11360,
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "elements": 65536,
+      "exact_match_count": 65536,
+      "max_abs_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "validation_errors": 0,
+      "validation_warnings": 0
+    },
+    {
+      "compute_gpu_ns": 98750,
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "elements": 65536,
+      "exact_match_count": 65536,
+      "max_abs_error": 0.0,
+      "no_intermediate_readback_proven": true,
+      "non_finite_count": 0,
+      "passed": true,
+      "validation_errors": 0,
+      "validation_warnings": 0
+    }
+  ],
+  "schema_version": 1
+}

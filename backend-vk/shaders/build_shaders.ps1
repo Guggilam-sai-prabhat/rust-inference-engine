@@ -23,11 +23,60 @@ $SpirvVal = if ($env:VULKAN_SDK -and (Test-Path "$env:VULKAN_SDK\Bin\spirv-val.e
 $GlslcVersion = (& $Glslc --version) -join "`n"
 $SpirvValVersion = (& $SpirvVal --version | Select-Object -First 1)
 
-$Flags = @("--target-env=vulkan1.2", "--target-spv=spv1.5", "-O", "-fentry-point=main")
-$Shaders = @("vector_add", "vector_scale", "copy_bytes")
+$Flags = @("--target-env=vulkan1.2", "--target-spv=spv1.5", "-O", "-fentry-point=main", "-I", $ShaderDir)
+
+$SharedIncludes = @(
+    "dense_decode.glsl",
+    "dense_matvec_common.glsl",
+    "dense_matmul_common.glsl",
+    "dense_rmsnorm_common.glsl",
+    "opt_matvec_subgroup_common.glsl"
+)
+
+$IncludeEntries = @()
+foreach ($Inc in $SharedIncludes) {
+    $IncPath = Join-Path $ShaderDir $Inc
+    $IncHash = (Get-FileHash -Algorithm SHA256 $IncPath).Hash.ToLowerInvariant()
+    $IncludeEntries += [ordered]@{
+        file = "backend-vk/shaders/$Inc"
+        sha256 = $IncHash
+    }
+}
+
+$ShaderSpecs = @(
+    # Runtime 6A foundation shaders (preserved verbatim)
+    @{ name = "vector_add";                 wg = @(256, 1, 1); category = "foundation"; capability = "vulkan_1_2_baseline" },
+    @{ name = "vector_scale";               wg = @(256, 1, 1); category = "foundation"; capability = "vulkan_1_2_baseline" },
+    @{ name = "copy_bytes";                 wg = @(256, 1, 1); category = "foundation"; capability = "vulkan_1_2_baseline" },
+    # Runtime 6B portable Vulkan 1.2 dense operator shaders
+    @{ name = "dense_decode_verify";        wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_embedding_f32";        wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_embedding_f16";        wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_embedding_bf16";       wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matvec_f32";           wg = @(64, 4, 1);  category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matvec_f16";           wg = @(64, 4, 1);  category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matvec_bf16";          wg = @(64, 4, 1);  category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matmul_16x64_f32";     wg = @(16, 16, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matmul_16x64_f16";     wg = @(16, 16, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matmul_16x64_bf16";    wg = @(16, 16, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matmul_64x64_f32";     wg = @(16, 16, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matmul_64x64_f16";     wg = @(16, 16, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_matmul_64x64_bf16";    wg = @(16, 16, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_rmsnorm_f32";          wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_rmsnorm_f16";          wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_rmsnorm_bf16";         wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_rope_split_half";      wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_swiglu";               wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "dense_add";                  wg = @(256, 1, 1); category = "dense_baseline"; capability = "vulkan_1_2_baseline" },
+    # Runtime 6B optional hardware-specific subgroup-assisted matvec shaders
+    @{ name = "opt_matvec_subgroup_f32";    wg = @(64, 4, 1);  category = "optional_subgroup"; capability = "subgroup_arithmetic_compute" },
+    @{ name = "opt_matvec_subgroup_f16";    wg = @(64, 4, 1);  category = "optional_subgroup"; capability = "subgroup_arithmetic_compute" },
+    @{ name = "opt_matvec_subgroup_bf16";   wg = @(64, 4, 1);  category = "optional_subgroup"; capability = "subgroup_arithmetic_compute" }
+)
 
 $Entries = @()
-foreach ($Name in $Shaders) {
+foreach ($Spec in $ShaderSpecs) {
+    $Name = $Spec.name
     $SrcPath = Join-Path $ShaderDir "$Name.comp"
     $OutPath = Join-Path $SpvDir "$Name.comp.spv"
 
@@ -47,8 +96,10 @@ foreach ($Name in $Shaders) {
 
     $Entries += [ordered]@{
         name = $Name
+        category = $Spec.category
+        required_capability = $Spec.capability
         entry_point = "main"
-        workgroup_size = @(256, 1, 1)
+        workgroup_size = $Spec.wg
         source_file = "backend-vk/shaders/$Name.comp"
         source_sha256 = $SrcHash
         spv_file = "backend-vk/shaders/spv/$Name.comp.spv"
@@ -60,15 +111,16 @@ foreach ($Name in $Shaders) {
 }
 
 $Manifest = [ordered]@{
-    schema_version = 1
+    schema_version = 2
     target_vulkan_env = "vulkan1.2"
     target_spv = "spv1.5"
-    compiler_flags = $Flags
+    compiler_flags = @("--target-env=vulkan1.2", "--target-spv=spv1.5", "-O", "-fentry-point=main")
     glslc_version = $GlslcVersion
     spirv_val_version = $SpirvValVersion
+    shared_includes = $IncludeEntries
     shaders = $Entries
 }
 
 $ManifestPath = Join-Path $ShaderDir "manifest.json"
 $Manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 $ManifestPath
-Write-Host "Wrote $ManifestPath"
+Write-Host "Wrote $ManifestPath ($($Entries.Count) shaders validated)"

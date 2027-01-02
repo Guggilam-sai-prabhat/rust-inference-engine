@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "milestone": "Runtime Milestone 6B",
+  "host_cpu": {
+    "arch": "x86_64",
+    "best_hardware_tier": "x86_64-avx2-fma-f16c",
+    "physical_cores": 4,
+    "logical_threads": 8
+  },
+  "workspace_cpu_test_regression": {
+    "windows_x64_msvc_ordinary_tests_passed": 252,
+    "windows_x64_msvc_ordinary_tests_failed": 0,
+    "debian_x64_wsl_ordinary_tests_passed": 253,
+    "debian_x64_wsl_ordinary_tests_failed": 0,
+    "cpu_only_build_no_default_features_windows": "PASS",
+    "cpu_only_build_no_default_features_wsl": "PASS"
+  },
+  "pinned_real_rif_1_1_model_checks": [
+    {
+      "model_file": "target/runtime4-models/SmolLM2-135M-Instruct-f16.rif",
+      "rif_validation": "PASS (Valid RIF 1.1, 273 tensors, 270912850 bytes)",
+      "profile": "LlamaV2",
+      "encodings": "F16:211,F32:61",
+      "tied_embeddings": true,
+      "prompt": "The capital of France is",
+      "max_new_tokens": 8,
+      "scalar_1t_output": " Paris. Paris is the largest city in",
+      "scalar_1t_decode_tok_per_s": 5.17,
+      "exact_simd_4t_output": " Paris. Paris is the largest city in",
+      "exact_simd_4t_decode_tok_per_s": 50.14,
+      "scalar_vs_simd_bit_exact_tokens": true,
+      "vulkan_generate_fail_closed_exit_code": 1,
+      "vulkan_generate_silent_cpu_fallback": false
+    },
+    {
+      "model_file": "target/runtime4-models/SmolLM2-135M-Instruct-Q4_K_M.rif",
+      "rif_validation": "PASS (Valid RIF 1.1, 273 tensors, 105481234 bytes)",
+      "profile": "LlamaV2",
+      "encodings": "F32:61,Q4_K:16,Q5_0:166,Q6_K:14,Q8_0:15",
+      "tied_embeddings": true,
+      "prompt": "The capital of France is",
+      "max_new_tokens": 8,
+      "exact_simd_4t_output": " Paris. Paris is a city known for",
+      "exact_simd_4t_decode_tok_per_s": 99.70,
+      "int_dot_4t_output": " Paris. Paris is a city that is",
+      "int_dot_4t_decode_tok_per_s": 137.20,
+      "int_dot_active": true,
+      "act_pack_calls": 968,
+      "peak_temp_act_quant_bytes": 8760
+    }
+  ]
+}

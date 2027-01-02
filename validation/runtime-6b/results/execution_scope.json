@@ -1,0 +1,173 @@
+{
+  "devices": [
+    {
+      "activation_pool_stats": {
+        "max_pool_bytes": 33554432,
+        "peak_pooled_bytes": 36864,
+        "pool_hits": 451,
+        "pool_misses": 7,
+        "pooled_buffers": 5,
+        "pooled_bytes": 32768
+      },
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "execution_a_per_op_sync": {
+        "barriers_total": 150,
+        "gpu_ts": {
+          "max_ms": 1.682368,
+          "mean_ms": 1.6105817599999996,
+          "median_ms": 1.664448,
+          "min_ms": 1.37696,
+          "p95_ms": 1.670048,
+          "trials": 25
+        },
+        "host_readbacks": 0,
+        "submissions_total": 150,
+        "wall": {
+          "max_ms": 9.5884,
+          "mean_ms": 7.668343999999999,
+          "median_ms": 8.7709,
+          "min_ms": 2.3854,
+          "p95_ms": 9.3956,
+          "trials": 25
+        }
+      },
+      "execution_b_bounded_batch": {
+        "barriers_total": 150,
+        "gpu_ts": {
+          "max_ms": 1.39696,
+          "mean_ms": 1.38212864,
+          "median_ms": 1.382336,
+          "min_ms": 1.373952,
+          "p95_ms": 1.3896,
+          "trials": 25
+        },
+        "host_readbacks": 0,
+        "submissions_total": 25,
+        "wall": {
+          "max_ms": 2.8639,
+          "mean_ms": 2.604875999999999,
+          "median_ms": 2.618,
+          "min_ms": 2.385,
+          "p95_ms": 2.7761,
+          "trials": 25
+        },
+        "wall_speedup_vs_a": 3.3502291825821238
+      },
+      "execution_c_grouped_batch": {
+        "barriers_total": 150,
+        "gpu_ts": {
+          "max_ms": 1.389248,
+          "mean_ms": 0.8820211199999999,
+          "median_ms": 1.275936,
+          "min_ms": 0.100832,
+          "p95_ms": 1.3872,
+          "trials": 25
+        },
+        "host_readbacks": 0,
+        "redundant_barriers_avoided": 75,
+        "submissions_total": 25,
+        "wall": {
+          "max_ms": 2.9082,
+          "mean_ms": 1.5485319999999998,
+          "median_ms": 1.7466,
+          "min_ms": 0.2516,
+          "p95_ms": 2.8993,
+          "trials": 25
+        },
+        "wall_speedup_vs_a": 5.021699301500057
+      },
+      "iterations": 25,
+      "scope_ownership_checks": {
+        "cancelled_tensor_invalidated_and_rejected": true,
+        "overlapping_scope_rejected": true
+      },
+      "workload": "FFN block (rms_norm + gate + up + swiglu + down + residual add), [1, 1024] -> 2048 -> 1024, F16 weights"
+    },
+    {
+      "activation_pool_stats": {
+        "max_pool_bytes": 33554432,
+        "peak_pooled_bytes": 36864,
+        "pool_hits": 451,
+        "pool_misses": 7,
+        "pooled_buffers": 5,
+        "pooled_bytes": 32768
+      },
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "execution_a_per_op_sync": {
+        "barriers_total": 150,
+        "gpu_ts": {
+          "max_ms": 2.314824,
+          "mean_ms": 1.6266004800000002,
+          "median_ms": 1.557493,
+          "min_ms": 1.474328,
+          "p95_ms": 2.192491,
+          "trials": 25
+        },
+        "host_readbacks": 0,
+        "submissions_total": 150,
+        "wall": {
+          "max_ms": 5.5987,
+          "mean_ms": 4.668451999999999,
+          "median_ms": 4.6614,
+          "min_ms": 4.1996,
+          "p95_ms": 5.043,
+          "trials": 25
+        }
+      },
+      "execution_b_bounded_batch": {
+        "barriers_total": 150,
+        "gpu_ts": {
+          "max_ms": 2.160491,
+          "mean_ms": 1.60930028,
+          "median_ms": 1.540661,
+          "min_ms": 1.472494,
+          "p95_ms": 2.111325,
+          "trials": 25
+        },
+        "host_readbacks": 0,
+        "submissions_total": 25,
+        "wall": {
+          "max_ms": 2.8215,
+          "mean_ms": 2.148484,
+          "median_ms": 2.0763,
+          "min_ms": 2.004,
+          "p95_ms": 2.6442,
+          "trials": 25
+        },
+        "wall_speedup_vs_a": 2.245051293165728
+      },
+      "execution_c_grouped_batch": {
+        "barriers_total": 150,
+        "gpu_ts": {
+          "max_ms": 2.278824,
+          "mean_ms": 1.5891970400000002,
+          "median_ms": 1.538911,
+          "min_ms": 1.472744,
+          "p95_ms": 1.797493,
+          "trials": 25
+        },
+        "host_readbacks": 0,
+        "redundant_barriers_avoided": 75,
+        "submissions_total": 25,
+        "wall": {
+          "max_ms": 2.825,
+          "mean_ms": 2.122736,
+          "median_ms": 2.0827,
+          "min_ms": 1.9684,
+          "p95_ms": 2.3129,
+          "trials": 25
+        },
+        "wall_speedup_vs_a": 2.2381523983290923
+      },
+      "iterations": 25,
+      "scope_ownership_checks": {
+        "cancelled_tensor_invalidated_and_rejected": true,
+        "overlapping_scope_rejected": true
+      },
+      "workload": "FFN block (rms_norm + gate + up + swiglu + down + residual add), [1, 1024] -> 2048 -> 1024, F16 weights"
+    }
+  ],
+  "schema_version": 1
+}

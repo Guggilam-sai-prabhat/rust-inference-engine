@@ -1,0 +1,123 @@
+{
+  "cases": [
+    {
+      "batch_item0_metrics": {
+        "cosine_similarity": 0.9999999999999529,
+        "exact_match_count": 72,
+        "max_abs_error": 1.2516975402832031e-6,
+        "max_rel_error": 0.000032554202334722504,
+        "mean_abs_error": 1.5978002920746803e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 2.280624586177123e-7
+      },
+      "batch_item1_metrics": {
+        "cosine_similarity": 0.999999999999984,
+        "exact_match_count": 420,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.00009790169133339077,
+        "mean_abs_error": 8.077508690514306e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 1.085485217910308e-7
+      },
+      "device": "GeForce GTX 1650 Ti",
+      "grouped_k_metrics": {
+        "cosine_similarity": 0.999999999999984,
+        "exact_match_count": 420,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.00009790169133339077,
+        "mean_abs_error": 8.077508690514306e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 1.085485217910308e-7
+      },
+      "grouped_q_bit_exact_with_single_linear": true,
+      "grouped_q_metrics": {
+        "cosine_similarity": 0.9999999999999802,
+        "exact_match_count": 2173,
+        "max_abs_error": 8.344650268554688e-7,
+        "max_rel_error": 0.0015491866506636143,
+        "mean_abs_error": 8.260143230847248e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 1.155581140651063e-7
+      },
+      "grouped_v_metrics": {
+        "cosine_similarity": 0.9999999999999852,
+        "exact_match_count": 418,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.00011259850725764409,
+        "mean_abs_error": 8.107450599809773e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 1.0974757625035621e-7
+      }
+    },
+    {
+      "batch_item0_metrics": {
+        "cosine_similarity": 0.9999999999999533,
+        "exact_match_count": 72,
+        "max_abs_error": 1.2516975402832031e-6,
+        "max_rel_error": 0.000032554202334722504,
+        "mean_abs_error": 1.5976547729223967e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 2.2608023347241354e-7
+      },
+      "batch_item1_metrics": {
+        "cosine_similarity": 0.999999999999984,
+        "exact_match_count": 420,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.00009790169133339077,
+        "mean_abs_error": 8.077508690514306e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 1.085485217910308e-7
+      },
+      "device": "Intel(R) UHD Graphics",
+      "grouped_k_metrics": {
+        "cosine_similarity": 0.999999999999984,
+        "exact_match_count": 420,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.00009790169133339077,
+        "mean_abs_error": 8.077508690514306e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 1.085485217910308e-7
+      },
+      "grouped_q_bit_exact_with_single_linear": true,
+      "grouped_q_metrics": {
+        "cosine_similarity": 0.9999999999999802,
+        "exact_match_count": 2173,
+        "max_abs_error": 8.344650268554688e-7,
+        "max_rel_error": 0.0015491866506636143,
+        "mean_abs_error": 8.260143230847248e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 1.155581140651063e-7
+      },
+      "grouped_v_metrics": {
+        "cosine_similarity": 0.9999999999999852,
+        "exact_match_count": 418,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.00011259850725764409,
+        "mean_abs_error": 8.107450599809773e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max_abs <= 1e-4",
+        "passed": true,
+        "rmse": 1.0974757625035621e-7
+      }
+    }
+  ],
+  "schema_version": 1
+}

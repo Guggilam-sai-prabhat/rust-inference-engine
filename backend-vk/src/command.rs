@@ -1,10 +1,12 @@
 //! Vulkan command pool, command buffer lifecycle management, submission
 //! execution, completion polling/waiting, and in-flight resource retention.
 
-use crate::buffer::{VkBuffer, VkBufferRetention, VkBufferUsage};
+use crate::allocator::VkMemoryManager;
+use crate::buffer::{VkBuffer, VkBufferRetention, VkBufferUsage, VkRecordedBufferRetention};
 use crate::descriptor::{VkDescriptorManager, VkDescriptorSetLease, VkStorageBinding};
 use crate::device::VkDeviceCore;
 use crate::error::{VkBackendError, VkResult};
+use crate::memory::VkBufferRole;
 use crate::pipeline::{
     validate_dispatch_groups, validate_push_constants, VkComputePipeline, VkPushConstants,
 };
@@ -13,7 +15,7 @@ use crate::staging::VkStagingBuffer;
 use crate::sync::{VkBarrierKind, VkCommandState, VkSubmissionState, VkTimelineSemaphore};
 use ash::vk;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -82,6 +84,7 @@ struct ExecutorInner {
 /// only after verified GPU completion.
 pub struct VkCommandExecutor {
     pub(crate) core: Arc<VkDeviceCore>,
+    memory: Arc<VkMemoryManager>,
     descriptors: Arc<VkDescriptorManager>,
     profiler: Arc<VkProfiler>,
     timeline: Option<VkTimelineSemaphore>,
@@ -92,6 +95,7 @@ pub struct VkCommandExecutor {
 impl VkCommandExecutor {
     pub(crate) fn new(
         core: Arc<VkDeviceCore>,
+        memory: Arc<VkMemoryManager>,
         descriptors: Arc<VkDescriptorManager>,
         profiler: Arc<VkProfiler>,
         max_in_flight: usize,
@@ -122,6 +126,7 @@ impl VkCommandExecutor {
 
         Ok(Arc::new(Self {
             core,
+            memory,
             descriptors,
             profiler,
             timeline,
@@ -635,7 +640,7 @@ impl Drop for VkCommandExecutor {
 pub struct VkCommandBatch {
     executor: Arc<VkCommandExecutor>,
     slot: Option<CommandSlot>,
-    retained_buffers: Vec<VkBufferRetention>,
+    retained_buffers: Vec<VkRecordedBufferRetention>,
     retained_pipelines: Vec<VkComputePipeline>,
     retained_descriptors: Vec<VkDescriptorSetLease>,
     retained_staging: Vec<VkStagingBuffer>,
@@ -647,6 +652,26 @@ pub struct VkCommandBatch {
 }
 
 impl VkCommandBatch {
+    #[inline]
+    pub fn dispatch_count(&self) -> u64 {
+        self.dispatches
+    }
+
+    #[inline]
+    pub fn barrier_count(&self) -> u64 {
+        self.barriers
+    }
+
+    #[inline]
+    pub fn descriptor_count(&self) -> usize {
+        self.retained_descriptors.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.dispatches == 0 && self.barriers == 0 && self.retained_buffers.is_empty()
+    }
+
     fn command_buffer(&self) -> VkResult<vk::CommandBuffer> {
         let slot = self.slot.as_ref().ok_or_else(|| {
             VkBackendError::InternalState("command batch already consumed".into())
@@ -660,12 +685,60 @@ impl VkCommandBatch {
         Ok(slot.command_buffer)
     }
 
-    /// Retain a [`VkStagingBuffer`] alive for the duration of this submission.
+    /// Retain a [`VkStagingBuffer`] alive for the duration of recording and submission.
     pub fn retain_staging(&mut self, staging: VkStagingBuffer) -> VkResult<()> {
-        let ret = VkBufferRetention::retain(staging.buffer())?;
+        let ret = VkRecordedBufferRetention::retain_recorded(staging.buffer());
         self.retained_buffers.push(ret);
         self.retained_staging.push(staging);
         Ok(())
+    }
+
+    /// Record a validated device-local buffer fill (`vkCmdFillBuffer`) with a 32-bit word `value`.
+    ///
+    /// Both `offset` and `size` must be multiples of 4 bytes (Vulkan 1.2 spec).
+    /// Zero-length fills (`size == 0`) are validated and treated as safe no-ops.
+    pub fn fill_buffer(
+        &mut self,
+        dst: &VkBuffer,
+        offset: u64,
+        size: u64,
+        value: u32,
+    ) -> VkResult<&mut Self> {
+        let cb = self.command_buffer()?;
+        dst.validate_device("cmd_fill_buffer.dst", self.executor.core.device_id)?;
+        dst.validate_usage("cmd_fill_buffer.dst", VkBufferUsage::TRANSFER_DST)?;
+        dst.validate_range("cmd_fill_buffer.dst", offset, size)?;
+        if offset % 4 != 0 || size % 4 != 0 {
+            return Err(VkBackendError::InvalidBufferRange {
+                op: "cmd_fill_buffer",
+                message: format!(
+                    "offset ({offset}) and size ({size}) must both be multiples of 4 bytes"
+                ),
+            });
+        }
+        if size == 0 {
+            return Ok(self);
+        }
+        let dst_raw = dst
+            .raw_handle()
+            .ok_or_else(|| VkBackendError::InvalidBufferRange {
+                op: "cmd_fill_buffer",
+                message: "destination buffer is empty".into(),
+            })?;
+
+        self.retained_buffers
+            .push(VkRecordedBufferRetention::retain_recorded(dst));
+
+        // SAFETY: `cb` is in `Recording` state; `dst_raw` is valid, 4-byte aligned,
+        // range-checked, usage-checked (`TRANSFER_DST`), and retained in `self.retained_buffers`.
+        #[allow(unsafe_code)]
+        unsafe {
+            self.executor
+                .core
+                .device
+                .cmd_fill_buffer(cb, dst_raw, offset, size, value);
+        }
+        Ok(self)
     }
 
     /// Record a validated buffer-to-buffer copy (`vkCmdCopyBuffer`).
@@ -705,8 +778,10 @@ impl VkCommandBatch {
                 message: "destination buffer is empty".into(),
             })?;
 
-        self.retained_buffers.push(VkBufferRetention::retain(src)?);
-        self.retained_buffers.push(VkBufferRetention::retain(dst)?);
+        self.retained_buffers
+            .push(VkRecordedBufferRetention::retain_recorded(src));
+        self.retained_buffers
+            .push(VkRecordedBufferRetention::retain_recorded(dst));
 
         let region = vk::BufferCopy::default()
             .src_offset(src_offset)
@@ -769,7 +844,7 @@ impl VkCommandBatch {
                 message: "empty buffer has no Vulkan handle".into(),
             })?;
         self.retained_buffers
-            .push(VkBufferRetention::retain(buffer)?);
+            .push(VkRecordedBufferRetention::retain_recorded(buffer));
 
         let (src_stage, dst_stage, src_access, dst_access) = kind.stages_and_access();
         let barrier = vk::BufferMemoryBarrier::default()
@@ -830,7 +905,7 @@ impl VkCommandBatch {
 
         for b in bindings {
             self.retained_buffers
-                .push(VkBufferRetention::retain(&b.buffer)?);
+                .push(VkRecordedBufferRetention::retain_recorded(&b.buffer));
         }
 
         let raw_set = desc_lease.raw();
@@ -883,8 +958,91 @@ impl VkCommandBatch {
 
     /// Finish recording, submit to the compute queue with fence (+ optional timeline
     /// semaphore), and return an explicit [`VkSubmission`] completion handle.
-    pub fn submit(mut self) -> VkResult<VkSubmission> {
+    pub fn submit(self) -> VkResult<VkSubmission> {
+        self.submit_with_wait(None)
+    }
+
+    /// Finish recording and submit with an optional explicit cross-submission
+    /// dependency on a prior timeline semaphore value (`wait_timeline`).
+    ///
+    /// When `wait_timeline` is `Some(val)` and timeline semaphores are unavailable,
+    /// drains prior active submissions first to guarantee cross-submission memory visibility.
+    pub fn submit_with_wait(mut self, wait_timeline: Option<u64>) -> VkResult<VkSubmission> {
         self.executor.core.ensure_usable("submit")?;
+
+        // Reclaim completed submissions before checking in-flight budget pressure.
+        let _ = self.executor.reclaim_completed()?;
+
+        // Compute deduplicated new transient & resident-weight bytes introduced by this batch.
+        let mut seen_keys: HashSet<usize> = HashSet::new();
+        let mut new_transient_bytes = 0u64;
+        let mut new_weight_bytes = 0u64;
+        let mut has_resident_weight = false;
+        for ret in &self.retained_buffers {
+            let key = ret.buffer_ptr_key();
+            if seen_keys.insert(key) && !ret.is_already_in_flight() {
+                let b = ret.tracked_bytes();
+                if ret.role() == VkBufferRole::ResidentWeight {
+                    has_resident_weight = true;
+                    new_weight_bytes = new_weight_bytes.saturating_add(b);
+                } else {
+                    new_transient_bytes = new_transient_bytes.saturating_add(b);
+                }
+            }
+        }
+
+        let in_flight_budget = self.executor.memory.config().max_in_flight_bytes;
+        if new_transient_bytes > in_flight_budget {
+            let cur = self.executor.memory.stats().in_flight_bytes;
+            return Err(VkBackendError::BudgetExceeded {
+                category: "in_flight",
+                requested_bytes: new_transient_bytes,
+                current_bytes: cur,
+                budget_bytes: in_flight_budget,
+            });
+        }
+
+        let mut allow_isolated_oversized_weight = false;
+        let cur_in_flight = self.executor.memory.stats().in_flight_bytes;
+        let projected = cur_in_flight
+            .saturating_add(new_transient_bytes)
+            .saturating_add(new_weight_bytes);
+        if projected > in_flight_budget && has_resident_weight {
+            // Drain all prior in-flight submissions so this batch runs in isolation.
+            self.executor.wait_all_idle()?;
+            let after_drain = self.executor.memory.stats().in_flight_bytes;
+            if after_drain
+                .saturating_add(new_transient_bytes)
+                .saturating_add(new_weight_bytes)
+                > in_flight_budget
+                && after_drain.saturating_add(new_transient_bytes) <= in_flight_budget
+            {
+                // Documented isolated-weight admission policy: an immutable resident weight
+                // already admitted under `max_device_local_bytes` exceeds `max_in_flight_bytes`
+                // on its own while transient resources remain strictly within `max_in_flight_bytes`.
+                allow_isolated_oversized_weight = true;
+            }
+        }
+
+        // If caller requested a cross-submission dependency and timeline semaphores
+        // are unavailable, drain prior work cleanly before submitting.
+        if wait_timeline.is_some() && self.executor.timeline.is_none() {
+            self.executor.wait_all_idle()?;
+        }
+
+        // Atomically promote recorded buffer retentions -> in-flight buffer retentions
+        // before calling `vkQueueSubmit` (rolling back cleanly on any budget error).
+        let recorded_list = std::mem::take(&mut self.retained_buffers);
+        let mut promoted_buffers = Vec::with_capacity(recorded_list.len());
+        for rec in recorded_list {
+            match rec.promote_to_in_flight(allow_isolated_oversized_weight) {
+                Ok(in_flight) => promoted_buffers.push(in_flight),
+                Err(err) => {
+                    drop(promoted_buffers);
+                    return Err(err);
+                }
+            }
+        }
 
         let mut slot = self.slot.take().ok_or_else(|| {
             VkBackendError::InternalState("command batch already consumed".into())
@@ -914,6 +1072,7 @@ impl VkCommandBatch {
                 .end_command_buffer(slot.command_buffer)
         } {
             let _ = self.executor.return_failed_slot(slot);
+            drop(promoted_buffers);
             return Err(self.executor.map_recording_err("end_command_buffer", e));
         }
         slot.state = slot.state.transition(VkCommandState::Executable)?;
@@ -926,23 +1085,42 @@ impl VkCommandBatch {
         let submit_start = Instant::now();
         let cbs = [slot.command_buffer];
         let mut tl_signal_value = None;
-        let mut tl_sem_handles = Vec::new();
-        let mut tl_values = Vec::new();
+        let mut tl_sig_handles = Vec::new();
+        let mut tl_sig_values = Vec::new();
+        let mut tl_wait_handles = Vec::new();
+        let mut tl_wait_values = Vec::new();
+        let mut tl_wait_stages = Vec::new();
 
         if let Some(tl) = &self.executor.timeline {
             let val = tl.next_signal_value();
             tl_signal_value = Some(val);
-            tl_sem_handles.push(tl.raw());
-            tl_values.push(val);
+            tl_sig_handles.push(tl.raw());
+            tl_sig_values.push(val);
+            if let Some(prev_val) = wait_timeline {
+                if prev_val > 0 {
+                    tl_wait_handles.push(tl.raw());
+                    tl_wait_values.push(prev_val);
+                    tl_wait_stages.push(
+                        vk::PipelineStageFlags::COMPUTE_SHADER | vk::PipelineStageFlags::TRANSFER,
+                    );
+                }
+            }
         }
 
-        let mut tl_info =
-            vk::TimelineSemaphoreSubmitInfo::default().signal_semaphore_values(&tl_values);
+        let mut tl_info = vk::TimelineSemaphoreSubmitInfo::default()
+            .wait_semaphore_values(&tl_wait_values)
+            .signal_semaphore_values(&tl_sig_values);
         let mut submit_info = vk::SubmitInfo::default().command_buffers(&cbs);
-        if !tl_sem_handles.is_empty() {
+        if !tl_sig_handles.is_empty() {
+            submit_info = submit_info.signal_semaphores(&tl_sig_handles);
+        }
+        if !tl_wait_handles.is_empty() {
             submit_info = submit_info
-                .signal_semaphores(&tl_sem_handles)
-                .push_next(&mut tl_info);
+                .wait_semaphores(&tl_wait_handles)
+                .wait_dst_stage_mask(&tl_wait_stages);
+        }
+        if !tl_sig_handles.is_empty() || !tl_wait_handles.is_empty() {
+            submit_info = submit_info.push_next(&mut tl_info);
         }
 
         let submit_result =
@@ -967,6 +1145,7 @@ impl VkCommandBatch {
 
         if let Err(e) = submit_result {
             let _ = self.executor.return_failed_slot(slot);
+            drop(promoted_buffers);
             return Err(self.executor.core.map_vk_result(
                 "queue_submit",
                 e,
@@ -982,7 +1161,7 @@ impl VkCommandBatch {
             .fetch_add(1, Ordering::Relaxed);
 
         let retained = RetainedResources {
-            _buffers: std::mem::take(&mut self.retained_buffers),
+            _buffers: promoted_buffers,
             _pipelines: std::mem::take(&mut self.retained_pipelines),
             _descriptors: std::mem::take(&mut self.retained_descriptors),
             _staging: std::mem::take(&mut self.retained_staging),
@@ -1045,6 +1224,7 @@ impl Drop for VkCommandBatch {
 /// Dropping `VkSubmission` before GPU completion is SAFE: [`VkCommandExecutor`]
 /// continues holding the `InFlightSubmission` entry and all referenced GPU
 /// resources until completion is polled or waited on (or during context teardown).
+#[derive(Clone)]
 pub struct VkSubmission {
     executor: Arc<VkCommandExecutor>,
     entry: Arc<Mutex<InFlightSubmission>>,

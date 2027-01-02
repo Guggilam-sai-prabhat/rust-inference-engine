@@ -1,5 +1,5 @@
 ﻿{
-    "schema_version":  1,
+    "schema_version":  2,
     "target_vulkan_env":  "vulkan1.2",
     "target_spv":  "spv1.5",
     "compiler_flags":  [
@@ -10,9 +10,33 @@
                        ],
     "glslc_version":  "shaderc v2026.4 v2026.4\nspirv-tools v2026.4 v2022.4-1347-gef96ed76\nglslang 11.1.0-1566-ge1b562a8\n\nTarget: SPIR-V 1.0",
     "spirv_val_version":  "SPIRV-Tools v2026.4 v2026.4.rc2-0-gef96ed76",
+    "shared_includes":  [
+                            {
+                                "file":  "backend-vk/shaders/dense_decode.glsl",
+                                "sha256":  "aeb735d46d1a093d037c2107abb5e832e125f7b7376e519c3cc24e7d1660f622"
+                            },
+                            {
+                                "file":  "backend-vk/shaders/dense_matvec_common.glsl",
+                                "sha256":  "c425117e4276ea188a127c43735f44f8a72e6491f56211f0abe39b639676c2fb"
+                            },
+                            {
+                                "file":  "backend-vk/shaders/dense_matmul_common.glsl",
+                                "sha256":  "b2d9cdd128e20a0532b6930a34f2ea517ff455bd97fc63ae9506ab7b0c91b5af"
+                            },
+                            {
+                                "file":  "backend-vk/shaders/dense_rmsnorm_common.glsl",
+                                "sha256":  "4dfe35eb0dc88f3e2911bf0ac4cc81e2f8508db75c5d036fb94806382a790e28"
+                            },
+                            {
+                                "file":  "backend-vk/shaders/opt_matvec_subgroup_common.glsl",
+                                "sha256":  "28e3147198e9429c329b6bdc2cdbfd33308acae14fe32924ba5ec3da63bb5daf"
+                            }
+                        ],
     "shaders":  [
                     {
                         "name":  "vector_add",
+                        "category":  "foundation",
+                        "required_capability":  "vulkan_1_2_baseline",
                         "entry_point":  "main",
                         "workgroup_size":  [
                                                256,
@@ -28,6 +52,8 @@
                     },
                     {
                         "name":  "vector_scale",
+                        "category":  "foundation",
+                        "required_capability":  "vulkan_1_2_baseline",
                         "entry_point":  "main",
                         "workgroup_size":  [
                                                256,
@@ -43,6 +69,8 @@
                     },
                     {
                         "name":  "copy_bytes",
+                        "category":  "foundation",
+                        "required_capability":  "vulkan_1_2_baseline",
                         "entry_point":  "main",
                         "workgroup_size":  [
                                                256,
@@ -54,6 +82,380 @@
                         "spv_file":  "backend-vk/shaders/spv/copy_bytes.comp.spv",
                         "spv_bytes":  1204,
                         "spv_sha256":  "ec32fcdf55b157dd8d3e5d9ad46068c345644e7c52637893367f7a26779a20f0",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_decode_verify",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_decode_verify.comp",
+                        "source_sha256":  "d49a251f58b754db271bbf98a74ee35e54958b4610d9bc12553c584a6c42b46e",
+                        "spv_file":  "backend-vk/shaders/spv/dense_decode_verify.comp.spv",
+                        "spv_bytes":  2528,
+                        "spv_sha256":  "326b78b160af1e683f8ca2543b7755484440d7ac0f29972ce9d15a10aad47426",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_embedding_f32",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_embedding_f32.comp",
+                        "source_sha256":  "dd4cef8bfab9f2b6c38085ef86589a2bc4f71184ecf26bff8e138850bfd21326",
+                        "spv_file":  "backend-vk/shaders/spv/dense_embedding_f32.comp.spv",
+                        "spv_bytes":  2004,
+                        "spv_sha256":  "bec57a503991c34969f05b5867d831c387cd3b97022d5b301283eab18797bc3b",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_embedding_f16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_embedding_f16.comp",
+                        "source_sha256":  "01352cfea4c1261758caa50183aee72cfade8512179f909dff4a8fa0bb1eb184",
+                        "spv_file":  "backend-vk/shaders/spv/dense_embedding_f16.comp.spv",
+                        "spv_bytes":  2240,
+                        "spv_sha256":  "d4edcfdb5705e852671caa3510e85e94590c60c7736c524be66e05888f0803b3",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_embedding_bf16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_embedding_bf16.comp",
+                        "source_sha256":  "1e326523acef61267532dd32c1f368511fb15c53dfe7e5da368276aa4875fa7d",
+                        "spv_file":  "backend-vk/shaders/spv/dense_embedding_bf16.comp.spv",
+                        "spv_bytes":  2248,
+                        "spv_sha256":  "642ceac7cbac4f61d8199782c4d11906c1e771fd81f05bed641ffa04dfdf4b76",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matvec_f32",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               4,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matvec_f32.comp",
+                        "source_sha256":  "a00cc761c4e732b5193260385a48a297b459e3d6b3158bcedf4d3f4eb17b7538",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matvec_f32.comp.spv",
+                        "spv_bytes":  4244,
+                        "spv_sha256":  "ee9935c9c8168816b5b2bf405e52dd35dd94b4697af0d0bf3c4391a43ebdda93",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matvec_f16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               4,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matvec_f16.comp",
+                        "source_sha256":  "d0498d7d3abeae56189c667db8eaa00c8067d793f288d9405e37c952f35d74bf",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matvec_f16.comp.spv",
+                        "spv_bytes":  5800,
+                        "spv_sha256":  "6e3f93483a35ec1088c828f0e3b6885346c2c46e197693f74571a390c842e3bb",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matvec_bf16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               4,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matvec_bf16.comp",
+                        "source_sha256":  "43e2ea565240d1d12168cbbded5d3dd42d67216817a7c5a5c554e75a12e7d170",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matvec_bf16.comp.spv",
+                        "spv_bytes":  5792,
+                        "spv_sha256":  "ca677d50eef23474725783dfe2333ae3d25d98f4934aec5d40e09f46a805639d",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matmul_16x64_f32",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               16,
+                                               16,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matmul_16x64_f32.comp",
+                        "source_sha256":  "4107448610557e2f294605535a9994bce2859828613a011d20e48efa11010ef3",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matmul_16x64_f32.comp.spv",
+                        "spv_bytes":  6656,
+                        "spv_sha256":  "4a420841620b15e260fdb2834fc132c4e62a6759a2f911c2edb6bf834f5915bf",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matmul_16x64_f16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               16,
+                                               16,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matmul_16x64_f16.comp",
+                        "source_sha256":  "7004bf9322a8ffa012cf7033ed3e594a51bfffb866b05160037e711dbcb121b6",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matmul_16x64_f16.comp.spv",
+                        "spv_bytes":  6876,
+                        "spv_sha256":  "b0caffb481aaef5a81be819a94d4a7fee842c1a3df87fff821767b39347714cd",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matmul_16x64_bf16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               16,
+                                               16,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matmul_16x64_bf16.comp",
+                        "source_sha256":  "521cf517c0ab4e6c76bb6f01e68876bfffcf7a649934631780520a32d5d11d30",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matmul_16x64_bf16.comp.spv",
+                        "spv_bytes":  6868,
+                        "spv_sha256":  "f1848b58f04f6d3680087ef653281d50313dceb897e0f96bc288a7d94c9f738f",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matmul_64x64_f32",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               16,
+                                               16,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matmul_64x64_f32.comp",
+                        "source_sha256":  "bc619f17b5ec71d8a81f6b8ffcb37461c511dd7288ce1fc359e81f95b4d45006",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matmul_64x64_f32.comp.spv",
+                        "spv_bytes":  6624,
+                        "spv_sha256":  "8fcfefa1840818838c08a785a75669177f71c7cff358922ab6d044276c14ebbb",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matmul_64x64_f16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               16,
+                                               16,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matmul_64x64_f16.comp",
+                        "source_sha256":  "f866325abf0af3cad84e397f5b0753d05ad7f8264f6c1c99993a358ae27b1b46",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matmul_64x64_f16.comp.spv",
+                        "spv_bytes":  6844,
+                        "spv_sha256":  "4074517eee1380cb4fbc68f251c6418d3bbd1d56c19d9cc1f90ac28a2ac05365",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_matmul_64x64_bf16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               16,
+                                               16,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_matmul_64x64_bf16.comp",
+                        "source_sha256":  "10beb2e134464761ff048e7144f28255f0e99fde8ee091acf95b654470c983ae",
+                        "spv_file":  "backend-vk/shaders/spv/dense_matmul_64x64_bf16.comp.spv",
+                        "spv_bytes":  6836,
+                        "spv_sha256":  "9693d3167e3e1b9d99a69d4a73099664fe004dc5c3877c7f9d634c58095be204",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_rmsnorm_f32",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_rmsnorm_f32.comp",
+                        "source_sha256":  "6fd639a0d4ecbcd1bc110465373a3e9938f3ce4c6f7a93f5527e678f7563fdb3",
+                        "spv_file":  "backend-vk/shaders/spv/dense_rmsnorm_f32.comp.spv",
+                        "spv_bytes":  3196,
+                        "spv_sha256":  "5ed71924f6ab1b680f95f75323442ece1055e21e2a895e144d62ea69a8150e64",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_rmsnorm_f16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_rmsnorm_f16.comp",
+                        "source_sha256":  "d61145effa37b9846c060d3e9c209f6d3e3ca462ab3fab09026cb04f2cfad243",
+                        "spv_file":  "backend-vk/shaders/spv/dense_rmsnorm_f16.comp.spv",
+                        "spv_bytes":  3464,
+                        "spv_sha256":  "7588a4127ee2b52e868cb125ad5a351801e924601606d7c2270dcc4267690870",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_rmsnorm_bf16",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_rmsnorm_bf16.comp",
+                        "source_sha256":  "a3f2996eb4f4bcf8524a7f6286bc5bbb73d518edfb191b3a875481ab5d600eba",
+                        "spv_file":  "backend-vk/shaders/spv/dense_rmsnorm_bf16.comp.spv",
+                        "spv_bytes":  3472,
+                        "spv_sha256":  "4d4df5add5ea1572ba339ef7283599c35061d9e5c122d86b10218476e07e02f1",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_rope_split_half",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_rope_split_half.comp",
+                        "source_sha256":  "73bc5ee5710b7dc7746b5c620fe556d3ec37d04a9d90544cd065d09da2d15a60",
+                        "spv_file":  "backend-vk/shaders/spv/dense_rope_split_half.comp.spv",
+                        "spv_bytes":  4212,
+                        "spv_sha256":  "ef673b6860770060695bc3426acb3334d0819d6622a26d839008485311d56dec",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_swiglu",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_swiglu.comp",
+                        "source_sha256":  "56d02be7c97629f579f116004bc8465ea429d0929d902aaab504cd343b7ff724",
+                        "spv_file":  "backend-vk/shaders/spv/dense_swiglu.comp.spv",
+                        "spv_bytes":  2484,
+                        "spv_sha256":  "3f23000ec3a471ba881f96db5ee54d941eeb2640b5dd9ae389c53cdd385e23dd",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "dense_add",
+                        "category":  "dense_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/dense_add.comp",
+                        "source_sha256":  "4be5a14c3946c50d808bd2f89c06dd2c8b83a44b68dff396be2d863b6151f306",
+                        "spv_file":  "backend-vk/shaders/spv/dense_add.comp.spv",
+                        "spv_bytes":  1816,
+                        "spv_sha256":  "2125ad27338d257abfd6d3af2f0e3b113271f205f177ee38fc905d262f3a122e",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "opt_matvec_subgroup_f32",
+                        "category":  "optional_subgroup",
+                        "required_capability":  "subgroup_arithmetic_compute",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               4,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/opt_matvec_subgroup_f32.comp",
+                        "source_sha256":  "b2a189bf0b604581d14b1bd6853585d3ae38931cdd51521fe8f008ad149053dc",
+                        "spv_file":  "backend-vk/shaders/spv/opt_matvec_subgroup_f32.comp.spv",
+                        "spv_bytes":  4396,
+                        "spv_sha256":  "048045b374c99a08b7dc5f8912b4391f234221774005798568975089cd3aed8e",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "opt_matvec_subgroup_f16",
+                        "category":  "optional_subgroup",
+                        "required_capability":  "subgroup_arithmetic_compute",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               4,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/opt_matvec_subgroup_f16.comp",
+                        "source_sha256":  "09f483b441d716bd280c13226d0986d0aa11ffec62ef93064fd026d2928c8822",
+                        "spv_file":  "backend-vk/shaders/spv/opt_matvec_subgroup_f16.comp.spv",
+                        "spv_bytes":  5952,
+                        "spv_sha256":  "95555d34cc327f0cb0f16c74a10dbc44b4bf831a05e8e6a144d60cfc6c9a0d23",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "opt_matvec_subgroup_bf16",
+                        "category":  "optional_subgroup",
+                        "required_capability":  "subgroup_arithmetic_compute",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               4,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/opt_matvec_subgroup_bf16.comp",
+                        "source_sha256":  "b77f7471bc07f8de4cdf5f828709a84b1665277bd4c23bae91b7bc881e8d823a",
+                        "spv_file":  "backend-vk/shaders/spv/opt_matvec_subgroup_bf16.comp.spv",
+                        "spv_bytes":  5944,
+                        "spv_sha256":  "228fe0b230263eaaa2bf27dff15216b7c924d8ddecc21fb5cccdb42d4f80fc28",
                         "validated_with":  "spirv-val --target-env vulkan1.2"
                     }
                 ]

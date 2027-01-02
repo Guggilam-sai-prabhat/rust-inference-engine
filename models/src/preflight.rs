@@ -35,6 +35,13 @@ impl DecoderPreflight {
 
 impl BackendCapabilities for DecoderPreflight {
     fn check_model(&self, profile: Profile, index: &Index) -> Result<(), String> {
+        if !self.capabilities.supports_full_model_execution() {
+            return Err(
+                "backend does not support full decoder model execution yet \
+                 (max_context_len == 0; GPU attention and KV cache operators are not yet implemented)"
+                    .into(),
+            );
+        }
         let config = DecoderConfig::from_index(profile, index)?;
         let expected = config.expected_roles();
 

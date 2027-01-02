@@ -1,9 +1,10 @@
 //! Compute pipeline creation, bounded in-memory pipeline registry, push constant
 //! serialization, and checked dispatch geometry helpers.
 
+use crate::descriptor::VkDescriptorManager;
 use crate::device::{VkDeviceCore, VkDeviceId};
 use crate::error::{VkBackendError, VkResult};
-use crate::shader::{FoundationShader, VkShaderModule};
+use crate::shader::{DenseShader, FoundationShader, VkShaderModule};
 use ash::vk;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -119,6 +120,53 @@ pub fn compute_dispatch_groups_1d(
     Ok(groups)
 }
 
+/// Checked 2D workgroup grid calculation splitting `total_workgroups` across `(grid_x, grid_y, 1)`
+/// so large dispatches (e.g., 150K vocabulary output rows on devices with `maxComputeWorkGroupCount[0] = 65536`)
+/// stay strictly within device dispatch limits without silent truncation.
+///
+/// Returns `Ok([0, 0, 0])` when `total_workgroups == 0`.
+pub fn compute_dispatch_grid_2d(total_workgroups: u64, max_counts: [u32; 3]) -> VkResult<[u32; 3]> {
+    if total_workgroups == 0 {
+        return Ok([0, 0, 0]);
+    }
+    let max_x = u64::from(max_counts[0]);
+    let max_y = u64::from(max_counts[1]);
+    if max_x == 0 || max_y == 0 {
+        return Err(VkBackendError::InvalidArgument {
+            op: "dispatch_geometry_2d",
+            message: format!("invalid device maxComputeWorkGroupCount: {max_counts:?}"),
+        });
+    }
+    // Cap X at min(max_x, 65535) when wrapping into Y so grid_x * grid_y fits cleanly in u32.
+    let (gx, gy) = if total_workgroups <= max_x && total_workgroups <= u64::from(u32::MAX) {
+        (total_workgroups as u32, 1u32)
+    } else {
+        let cap_x = max_x.min(65_535);
+        let gy_u64 = total_workgroups.div_ceil(cap_x);
+        if gy_u64 > max_y {
+            return Err(VkBackendError::InvalidArgument {
+                op: "dispatch_geometry_2d",
+                message: format!(
+                    "required 2D dispatch workgroups ({total_workgroups}) exceed device 2D limit ({cap_x} x {max_y})"
+                ),
+            });
+        }
+        let gx = cap_x as u32;
+        let gy = u32::try_from(gy_u64).map_err(|_| VkBackendError::ArithmeticOverflow {
+            op: "dispatch_geometry_2d",
+        })?;
+        // Verify shader `gl_WorkGroupID.y * grid_x + gl_WorkGroupID.x` cannot overflow u32.
+        let _ = gx
+            .checked_mul(gy)
+            .ok_or(VkBackendError::ArithmeticOverflow {
+                op: "dispatch_geometry_2d",
+            })?;
+        (gx, gy)
+    };
+    validate_dispatch_groups([gx, gy, 1], max_counts)?;
+    Ok([gx, gy, 1])
+}
+
 /// Validate 3D compute dispatch dimensions against `maxComputeWorkGroupCount`.
 pub fn validate_dispatch_groups(groups: [u32; 3], max_counts: [u32; 3]) -> VkResult<()> {
     for (axis, (&g, &limit)) in groups.iter().zip(max_counts.iter()).enumerate() {
@@ -184,6 +232,8 @@ pub struct VkComputePipelineDesc {
 
 pub(crate) struct VkComputePipelineInner {
     pub(crate) core: Arc<VkDeviceCore>,
+    /// Keeps canonical `descriptor_set_layout` alive for the pipeline's full lifetime.
+    pub(crate) _descriptors: Arc<VkDescriptorManager>,
     pub(crate) desc: VkComputePipelineDesc,
     pub(crate) descriptor_set_layout: vk::DescriptorSetLayout,
     pub(crate) pipeline_layout: vk::PipelineLayout,
@@ -194,8 +244,9 @@ pub(crate) struct VkComputePipelineInner {
 impl Drop for VkComputePipelineInner {
     fn drop(&mut self) {
         // SAFETY:
-        // - Ordering: destroy `vk::Pipeline`, then `vk::PipelineLayout`, then
-        //   `vk::DescriptorSetLayout`, strictly before `Arc<VkDeviceCore>` drops.
+        // - Ordering: destroy `vk::Pipeline`, then `vk::PipelineLayout`, strictly
+        //   before `Arc<VkDescriptorManager>` (which owns `descriptor_set_layout`)
+        //   and `Arc<VkDeviceCore>` drop.
         // - In-flight safety: `VkSubmission` retains a `VkComputePipeline` clone
         //   until completion, so this `Drop` cannot run while GPU work executes it.
         #[allow(unsafe_code)]
@@ -204,9 +255,6 @@ impl Drop for VkComputePipelineInner {
             self.core
                 .device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
-            self.core
-                .device
-                .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
         }
     }
 }
@@ -279,13 +327,19 @@ struct RegistryInner {
 /// recreation across repeated dispatches.
 pub struct VkPipelineRegistry {
     core: Arc<VkDeviceCore>,
+    descriptors: Arc<VkDescriptorManager>,
     inner: Mutex<RegistryInner>,
 }
 
 impl VkPipelineRegistry {
-    pub(crate) fn new(core: Arc<VkDeviceCore>, max_cached: usize) -> Self {
+    pub(crate) fn new(
+        core: Arc<VkDeviceCore>,
+        descriptors: Arc<VkDescriptorManager>,
+        max_cached: usize,
+    ) -> Self {
         Self {
             core,
+            descriptors,
             inner: Mutex::new(RegistryInner {
                 cache: HashMap::new(),
                 pipelines_created: 0,
@@ -310,6 +364,36 @@ impl VkPipelineRegistry {
     /// Get or lazily create one of the embedded Runtime 6A foundation compute pipelines.
     pub fn get_foundation_pipeline(&self, shader: FoundationShader) -> VkResult<VkComputePipeline> {
         let key = format!("foundation::{}", shader.name());
+        if let Some(existing) = self.lookup_cached(&key) {
+            return Ok(existing);
+        }
+        let desc = VkComputePipelineDesc {
+            name: key.clone(),
+            entry_point: "main".into(),
+            storage_buffer_count: shader.storage_buffer_count(),
+            push_constant_bytes: shader.push_constant_bytes(),
+            workgroup_size: shader.workgroup_size(),
+        };
+        let pipeline = self.create_uncached(&desc, shader.spv_bytes())?;
+        self.insert_cached(key, pipeline.clone());
+        Ok(pipeline)
+    }
+
+    /// Get or lazily create one of the embedded Runtime 6B dense compute pipelines,
+    /// enforcing explicit capability gating for optional subgroup-assisted shaders.
+    pub fn get_dense_pipeline(&self, shader: DenseShader) -> VkResult<VkComputePipeline> {
+        if shader.requires_subgroup_arithmetic()
+            && !self.core.enabled_features.subgroup_arithmetic_compute
+        {
+            return Err(VkBackendError::UnsupportedFeature {
+                feature: "subgroup_arithmetic_compute".into(),
+                reason: format!(
+                    "shader {:?} requires enabled compute subgroup arithmetic (subgroup_size==32), which is not active on this device context",
+                    shader.name()
+                ),
+            });
+        }
+        let key = format!("dense::{}", shader.name());
         if let Some(existing) = self.lookup_cached(&key) {
             return Ok(existing);
         }
@@ -370,25 +454,10 @@ impl VkPipelineRegistry {
         let start = Instant::now();
         let shader_module = VkShaderModule::from_spirv_bytes(Arc::clone(&self.core), spirv_bytes)?;
 
-        // 1. Descriptor set layout (set 0, bindings 0..storage_buffer_count).
-        let bindings: Vec<vk::DescriptorSetLayoutBinding<'_>> = (0..desc.storage_buffer_count)
-            .map(|idx| {
-                vk::DescriptorSetLayoutBinding::default()
-                    .binding(idx)
-                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                    .descriptor_count(1)
-                    .stage_flags(vk::ShaderStageFlags::COMPUTE)
-            })
-            .collect();
-        let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
-        // SAFETY: `self.core.device` is valid and `bindings` live across this call.
-        #[allow(unsafe_code)]
-        let descriptor_set_layout = unsafe {
-            self.core
-                .device
-                .create_descriptor_set_layout(&dsl_info, None)
-        }
-        .map_err(|e| self.map_pipeline_err("create_descriptor_set_layout", e))?;
+        // 1. Canonical descriptor set layout owned by `VkDescriptorManager` (set 0, bindings 0..storage_buffer_count).
+        let descriptor_set_layout = self
+            .descriptors
+            .get_or_create_layout(desc.storage_buffer_count)?;
 
         // 2. Pipeline layout (+ optional push constants).
         let set_layouts = [descriptor_set_layout];
@@ -403,23 +472,10 @@ impl VkPipelineRegistry {
         let pl_info = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(&set_layouts)
             .push_constant_ranges(&pc_ranges);
-        // SAFETY: `self.core.device` and `descriptor_set_layout` are valid.
-        // Partial cleanup: destroy `descriptor_set_layout` on failure.
+        // SAFETY: `self.core.device` and `descriptor_set_layout` (owned by `self.descriptors`) are valid.
         #[allow(unsafe_code)]
-        let pipeline_layout =
-            match unsafe { self.core.device.create_pipeline_layout(&pl_info, None) } {
-                Ok(pl) => pl,
-                Err(e) => {
-                    // SAFETY: `descriptor_set_layout` was just created and is unused.
-                    #[allow(unsafe_code)]
-                    unsafe {
-                        self.core
-                            .device
-                            .destroy_descriptor_set_layout(descriptor_set_layout, None);
-                    }
-                    return Err(self.map_pipeline_err("create_pipeline_layout", e));
-                }
-            };
+        let pipeline_layout = unsafe { self.core.device.create_pipeline_layout(&pl_info, None) }
+            .map_err(|e| self.map_pipeline_err("create_pipeline_layout", e))?;
 
         // 3. Compute pipeline creation.
         let stage_info = vk::PipelineShaderStageCreateInfo::default()
@@ -431,7 +487,7 @@ impl VkPipelineRegistry {
             .layout(pipeline_layout);
 
         // SAFETY: `self.core.device`, `shader_module`, and `pipeline_layout` are valid.
-        // Partial cleanup: destroy `pipeline_layout` and `descriptor_set_layout` on failure.
+        // Partial cleanup: destroy `pipeline_layout` on failure (`descriptor_set_layout` stays owned by `self.descriptors`).
         #[allow(unsafe_code)]
         let pipeline = match unsafe {
             self.core
@@ -447,15 +503,12 @@ impl VkPipelineRegistry {
                     })?
             }
             Err((_, e)) => {
-                // SAFETY: handles were just created and never submitted.
+                // SAFETY: `pipeline_layout` was just created and never submitted.
                 #[allow(unsafe_code)]
                 unsafe {
                     self.core
                         .device
                         .destroy_pipeline_layout(pipeline_layout, None);
-                    self.core
-                        .device
-                        .destroy_descriptor_set_layout(descriptor_set_layout, None);
                 }
                 return Err(self.map_pipeline_err("create_compute_pipelines", e));
             }
@@ -473,6 +526,7 @@ impl VkPipelineRegistry {
         Ok(VkComputePipeline {
             inner: Arc::new(VkComputePipelineInner {
                 core: Arc::clone(&self.core),
+                _descriptors: Arc::clone(&self.descriptors),
                 desc: desc.clone(),
                 descriptor_set_layout,
                 pipeline_layout,

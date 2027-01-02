@@ -19,6 +19,287 @@ const VECTOR_ADD_SPV: &[u8] = include_bytes!("../shaders/spv/vector_add.comp.spv
 const VECTOR_SCALE_SPV: &[u8] = include_bytes!("../shaders/spv/vector_scale.comp.spv");
 const COPY_BYTES_SPV: &[u8] = include_bytes!("../shaders/spv/copy_bytes.comp.spv");
 
+/// Embedded offline-compiled, `spirv-val`-validated SPIR-V binaries for Runtime 6B dense operators.
+const DENSE_DECODE_VERIFY_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_decode_verify.comp.spv");
+const DENSE_EMBEDDING_F32_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_embedding_f32.comp.spv");
+const DENSE_EMBEDDING_F16_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_embedding_f16.comp.spv");
+const DENSE_EMBEDDING_BF16_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_embedding_bf16.comp.spv");
+const DENSE_MATVEC_F32_SPV: &[u8] = include_bytes!("../shaders/spv/dense_matvec_f32.comp.spv");
+const DENSE_MATVEC_F16_SPV: &[u8] = include_bytes!("../shaders/spv/dense_matvec_f16.comp.spv");
+const DENSE_MATVEC_BF16_SPV: &[u8] = include_bytes!("../shaders/spv/dense_matvec_bf16.comp.spv");
+const DENSE_MATMUL_16X64_F32_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_matmul_16x64_f32.comp.spv");
+const DENSE_MATMUL_16X64_F16_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_matmul_16x64_f16.comp.spv");
+const DENSE_MATMUL_16X64_BF16_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_matmul_16x64_bf16.comp.spv");
+const DENSE_MATMUL_64X64_F32_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_matmul_64x64_f32.comp.spv");
+const DENSE_MATMUL_64X64_F16_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_matmul_64x64_f16.comp.spv");
+const DENSE_MATMUL_64X64_BF16_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_matmul_64x64_bf16.comp.spv");
+const DENSE_RMSNORM_F32_SPV: &[u8] = include_bytes!("../shaders/spv/dense_rmsnorm_f32.comp.spv");
+const DENSE_RMSNORM_F16_SPV: &[u8] = include_bytes!("../shaders/spv/dense_rmsnorm_f16.comp.spv");
+const DENSE_RMSNORM_BF16_SPV: &[u8] = include_bytes!("../shaders/spv/dense_rmsnorm_bf16.comp.spv");
+const DENSE_ROPE_SPLIT_HALF_SPV: &[u8] =
+    include_bytes!("../shaders/spv/dense_rope_split_half.comp.spv");
+const DENSE_SWIGLU_SPV: &[u8] = include_bytes!("../shaders/spv/dense_swiglu.comp.spv");
+const DENSE_ADD_SPV: &[u8] = include_bytes!("../shaders/spv/dense_add.comp.spv");
+const OPT_MATVEC_SUBGROUP_F32_SPV: &[u8] =
+    include_bytes!("../shaders/spv/opt_matvec_subgroup_f32.comp.spv");
+const OPT_MATVEC_SUBGROUP_F16_SPV: &[u8] =
+    include_bytes!("../shaders/spv/opt_matvec_subgroup_f16.comp.spv");
+const OPT_MATVEC_SUBGROUP_BF16_SPV: &[u8] =
+    include_bytes!("../shaders/spv/opt_matvec_subgroup_bf16.comp.spv");
+
+/// Embedded Runtime 6B dense tensor compute shaders (portable Vulkan 1.2 baseline
+/// plus explicitly capability-gated optional subgroup-assisted matvec kernels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DenseShader {
+    DecodeVerify,
+    EmbeddingF32,
+    EmbeddingF16,
+    EmbeddingBf16,
+    MatvecF32,
+    MatvecF16,
+    MatvecBf16,
+    Matmul16x64F32,
+    Matmul16x64F16,
+    Matmul16x64Bf16,
+    Matmul64x64F32,
+    Matmul64x64F16,
+    Matmul64x64Bf16,
+    RmsNormF32,
+    RmsNormF16,
+    RmsNormBf16,
+    RopeSplitHalf,
+    Swiglu,
+    Add,
+    OptMatvecSubgroupF32,
+    OptMatvecSubgroupF16,
+    OptMatvecSubgroupBf16,
+}
+
+impl DenseShader {
+    pub const ALL: [Self; 22] = [
+        Self::DecodeVerify,
+        Self::EmbeddingF32,
+        Self::EmbeddingF16,
+        Self::EmbeddingBf16,
+        Self::MatvecF32,
+        Self::MatvecF16,
+        Self::MatvecBf16,
+        Self::Matmul16x64F32,
+        Self::Matmul16x64F16,
+        Self::Matmul16x64Bf16,
+        Self::Matmul64x64F32,
+        Self::Matmul64x64F16,
+        Self::Matmul64x64Bf16,
+        Self::RmsNormF32,
+        Self::RmsNormF16,
+        Self::RmsNormBf16,
+        Self::RopeSplitHalf,
+        Self::Swiglu,
+        Self::Add,
+        Self::OptMatvecSubgroupF32,
+        Self::OptMatvecSubgroupF16,
+        Self::OptMatvecSubgroupBf16,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::DecodeVerify => "dense_decode_verify",
+            Self::EmbeddingF32 => "dense_embedding_f32",
+            Self::EmbeddingF16 => "dense_embedding_f16",
+            Self::EmbeddingBf16 => "dense_embedding_bf16",
+            Self::MatvecF32 => "dense_matvec_f32",
+            Self::MatvecF16 => "dense_matvec_f16",
+            Self::MatvecBf16 => "dense_matvec_bf16",
+            Self::Matmul16x64F32 => "dense_matmul_16x64_f32",
+            Self::Matmul16x64F16 => "dense_matmul_16x64_f16",
+            Self::Matmul16x64Bf16 => "dense_matmul_16x64_bf16",
+            Self::Matmul64x64F32 => "dense_matmul_64x64_f32",
+            Self::Matmul64x64F16 => "dense_matmul_64x64_f16",
+            Self::Matmul64x64Bf16 => "dense_matmul_64x64_bf16",
+            Self::RmsNormF32 => "dense_rmsnorm_f32",
+            Self::RmsNormF16 => "dense_rmsnorm_f16",
+            Self::RmsNormBf16 => "dense_rmsnorm_bf16",
+            Self::RopeSplitHalf => "dense_rope_split_half",
+            Self::Swiglu => "dense_swiglu",
+            Self::Add => "dense_add",
+            Self::OptMatvecSubgroupF32 => "opt_matvec_subgroup_f32",
+            Self::OptMatvecSubgroupF16 => "opt_matvec_subgroup_f16",
+            Self::OptMatvecSubgroupBf16 => "opt_matvec_subgroup_bf16",
+        }
+    }
+
+    pub const fn spv_bytes(self) -> &'static [u8] {
+        match self {
+            Self::DecodeVerify => DENSE_DECODE_VERIFY_SPV,
+            Self::EmbeddingF32 => DENSE_EMBEDDING_F32_SPV,
+            Self::EmbeddingF16 => DENSE_EMBEDDING_F16_SPV,
+            Self::EmbeddingBf16 => DENSE_EMBEDDING_BF16_SPV,
+            Self::MatvecF32 => DENSE_MATVEC_F32_SPV,
+            Self::MatvecF16 => DENSE_MATVEC_F16_SPV,
+            Self::MatvecBf16 => DENSE_MATVEC_BF16_SPV,
+            Self::Matmul16x64F32 => DENSE_MATMUL_16X64_F32_SPV,
+            Self::Matmul16x64F16 => DENSE_MATMUL_16X64_F16_SPV,
+            Self::Matmul16x64Bf16 => DENSE_MATMUL_16X64_BF16_SPV,
+            Self::Matmul64x64F32 => DENSE_MATMUL_64X64_F32_SPV,
+            Self::Matmul64x64F16 => DENSE_MATMUL_64X64_F16_SPV,
+            Self::Matmul64x64Bf16 => DENSE_MATMUL_64X64_BF16_SPV,
+            Self::RmsNormF32 => DENSE_RMSNORM_F32_SPV,
+            Self::RmsNormF16 => DENSE_RMSNORM_F16_SPV,
+            Self::RmsNormBf16 => DENSE_RMSNORM_BF16_SPV,
+            Self::RopeSplitHalf => DENSE_ROPE_SPLIT_HALF_SPV,
+            Self::Swiglu => DENSE_SWIGLU_SPV,
+            Self::Add => DENSE_ADD_SPV,
+            Self::OptMatvecSubgroupF32 => OPT_MATVEC_SUBGROUP_F32_SPV,
+            Self::OptMatvecSubgroupF16 => OPT_MATVEC_SUBGROUP_F16_SPV,
+            Self::OptMatvecSubgroupBf16 => OPT_MATVEC_SUBGROUP_BF16_SPV,
+        }
+    }
+
+    pub const fn storage_buffer_count(self) -> u32 {
+        match self {
+            Self::DecodeVerify => 2,
+            Self::EmbeddingF32
+            | Self::EmbeddingF16
+            | Self::EmbeddingBf16
+            | Self::RmsNormF32
+            | Self::RmsNormF16
+            | Self::RmsNormBf16
+            | Self::RopeSplitHalf
+            | Self::Swiglu
+            | Self::Add => 3,
+            Self::MatvecF32
+            | Self::MatvecF16
+            | Self::MatvecBf16
+            | Self::Matmul16x64F32
+            | Self::Matmul16x64F16
+            | Self::Matmul16x64Bf16
+            | Self::Matmul64x64F32
+            | Self::Matmul64x64F16
+            | Self::Matmul64x64Bf16
+            | Self::OptMatvecSubgroupF32
+            | Self::OptMatvecSubgroupF16
+            | Self::OptMatvecSubgroupBf16 => 4,
+        }
+    }
+
+    pub const fn push_constant_bytes(self) -> u32 {
+        match self {
+            Self::DecodeVerify
+            | Self::EmbeddingF32
+            | Self::EmbeddingF16
+            | Self::EmbeddingBf16
+            | Self::Swiglu
+            | Self::Add => 16,
+            Self::RmsNormF32 | Self::RmsNormF16 | Self::RmsNormBf16 => 20,
+            Self::MatvecF32
+            | Self::MatvecF16
+            | Self::MatvecBf16
+            | Self::Matmul16x64F32
+            | Self::Matmul16x64F16
+            | Self::Matmul16x64Bf16
+            | Self::Matmul64x64F32
+            | Self::Matmul64x64F16
+            | Self::Matmul64x64Bf16
+            | Self::RopeSplitHalf
+            | Self::OptMatvecSubgroupF32
+            | Self::OptMatvecSubgroupF16
+            | Self::OptMatvecSubgroupBf16 => 24,
+        }
+    }
+
+    pub const fn workgroup_size(self) -> [u32; 3] {
+        match self {
+            Self::MatvecF32
+            | Self::MatvecF16
+            | Self::MatvecBf16
+            | Self::OptMatvecSubgroupF32
+            | Self::OptMatvecSubgroupF16
+            | Self::OptMatvecSubgroupBf16 => [64, 4, 1],
+            Self::Matmul16x64F32
+            | Self::Matmul16x64F16
+            | Self::Matmul16x64Bf16
+            | Self::Matmul64x64F32
+            | Self::Matmul64x64F16
+            | Self::Matmul64x64Bf16 => [16, 16, 1],
+            _ => [FOUNDATION_WORKGROUP_SIZE_X, 1, 1],
+        }
+    }
+
+    /// Returns `true` for optional shaders requiring compute subgroup arithmetic.
+    pub const fn requires_subgroup_arithmetic(self) -> bool {
+        matches!(
+            self,
+            Self::OptMatvecSubgroupF32 | Self::OptMatvecSubgroupF16 | Self::OptMatvecSubgroupBf16
+        )
+    }
+
+    pub const fn spv_sha256(self) -> &'static str {
+        match self {
+            Self::DecodeVerify => {
+                "326b78b160af1e683f8ca2543b7755484440d7ac0f29972ce9d15a10aad47426"
+            }
+            Self::EmbeddingF32 => {
+                "bec57a503991c34969f05b5867d831c387cd3b97022d5b301283eab18797bc3b"
+            }
+            Self::EmbeddingF16 => {
+                "d4edcfdb5705e852671caa3510e85e94590c60c7736c524be66e05888f0803b3"
+            }
+            Self::EmbeddingBf16 => {
+                "642ceac7cbac4f61d8199782c4d11906c1e771fd81f05bed641ffa04dfdf4b76"
+            }
+            Self::MatvecF32 => "ee9935c9c8168816b5b2bf405e52dd35dd94b4697af0d0bf3c4391a43ebdda93",
+            Self::MatvecF16 => "6e3f93483a35ec1088c828f0e3b6885346c2c46e197693f74571a390c842e3bb",
+            Self::MatvecBf16 => "ca677d50eef23474725783dfe2333ae3d25d98f4934aec5d40e09f46a805639d",
+            Self::Matmul16x64F32 => {
+                "4a420841620b15e260fdb2834fc132c4e62a6759a2f911c2edb6bf834f5915bf"
+            }
+            Self::Matmul16x64F16 => {
+                "b0caffb481aaef5a81be819a94d4a7fee842c1a3df87fff821767b39347714cd"
+            }
+            Self::Matmul16x64Bf16 => {
+                "f1848b58f04f6d3680087ef653281d50313dceb897e0f96bc288a7d94c9f738f"
+            }
+            Self::Matmul64x64F32 => {
+                "8fcfefa1840818838c08a785a75669177f71c7cff358922ab6d044276c14ebbb"
+            }
+            Self::Matmul64x64F16 => {
+                "4074517eee1380cb4fbc68f251c6418d3bbd1d56c19d9cc1f90ac28a2ac05365"
+            }
+            Self::Matmul64x64Bf16 => {
+                "9693d3167e3e1b9d99a69d4a73099664fe004dc5c3877c7f9d634c58095be204"
+            }
+            Self::RmsNormF32 => "5ed71924f6ab1b680f95f75323442ece1055e21e2a895e144d62ea69a8150e64",
+            Self::RmsNormF16 => "7588a4127ee2b52e868cb125ad5a351801e924601606d7c2270dcc4267690870",
+            Self::RmsNormBf16 => "4d4df5add5ea1572ba339ef7283599c35061d9e5c122d86b10218476e07e02f1",
+            Self::RopeSplitHalf => {
+                "d227c8d0b3de175116c76e7015b4c195464c2f33fa45909446718fcc4add3851"
+            }
+            Self::Swiglu => "3f23000ec3a471ba881f96db5ee54d941eeb2640b5dd9ae389c53cdd385e23dd",
+            Self::Add => "2125ad27338d257abfd6d3af2f0e3b113271f205f177ee38fc905d262f3a122e",
+            Self::OptMatvecSubgroupF32 => {
+                "048045b374c99a08b7dc5f8912b4391f234221774005798568975089cd3aed8e"
+            }
+            Self::OptMatvecSubgroupF16 => {
+                "95555d34cc327f0cb0f16c74a10dbc44b4bf831a05e8e6a144d60cfc6c9a0d23"
+            }
+            Self::OptMatvecSubgroupBf16 => {
+                "228fe0b230263eaaa2bf27dff15216b7c924d8ddecc21fb5cccdb42d4f80fc28"
+            }
+        }
+    }
+}
+
 /// Embedded foundation compute shaders used to validate the Vulkan backend infrastructure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -342,6 +623,20 @@ mod tests {
             assert_eq!((hdr.spv_major, hdr.spv_minor), (1, 5));
             assert!(hdr.instruction_count > 10);
             assert_eq!(shader.artifact_info().spv_bytes, shader.spv_bytes().len());
+        }
+    }
+
+    #[test]
+    fn embedded_dense_shaders_pass_spirv_framing_validation() {
+        for shader in DenseShader::ALL {
+            let (words, hdr) =
+                validate_spirv_bytes(shader.spv_bytes(), VkApiVersion::new(1, 2, 0)).unwrap();
+            assert_eq!(words[0], SPIRV_MAGIC);
+            assert_eq!((hdr.spv_major, hdr.spv_minor), (1, 5));
+            assert!(hdr.instruction_count > 10);
+            assert!(shader.storage_buffer_count() >= 2);
+            assert!(shader.push_constant_bytes() >= 16);
+            assert_eq!(shader.push_constant_bytes() % 4, 0);
         }
     }
 

@@ -1,0 +1,23 @@
+{
+  "devices": [
+    {
+      "cross_device_rejected": true,
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "reshape_metadata_only_zero_alloc_zero_transfer": true,
+      "slice_last_row_bit_exact": true,
+      "slice_last_row_unaligned_127_zero_cpu_readback": true,
+      "zeros_bit_exact": true
+    },
+    {
+      "cross_device_rejected": true,
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "reshape_metadata_only_zero_alloc_zero_transfer": true,
+      "slice_last_row_bit_exact": true,
+      "slice_last_row_unaligned_127_zero_cpu_readback": true,
+      "zeros_bit_exact": true
+    }
+  ],
+  "schema_version": 1
+}

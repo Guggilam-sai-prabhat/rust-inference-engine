@@ -1,0 +1,357 @@
+{
+  "cases": [
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "label": "decode_pos0_d2",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999999,
+        "exact_match_count": 4,
+        "max_abs_error": 0.0,
+        "max_rel_error": 0.0,
+        "mean_abs_error": 0.0,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 0.0
+      },
+      "shape": [
+        1,
+        2,
+        2
+      ],
+      "start_pos": 0,
+      "theta": 10000.0
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "label": "decode_pos1_d4",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999993,
+        "exact_match_count": 12,
+        "max_abs_error": 5.960464477539063e-8,
+        "max_rel_error": 1.1359664142673864e-7,
+        "mean_abs_error": 1.1641532182693481e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.5876693407911442e-8
+      },
+      "shape": [
+        1,
+        4,
+        4
+      ],
+      "start_pos": 1,
+      "theta": 10000.0
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "label": "decode_pos17_d64",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999999,
+        "exact_match_count": 348,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 0.00001695954051683657,
+        "mean_abs_error": 1.1820247891591862e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.5481190985009594e-8
+      },
+      "shape": [
+        1,
+        8,
+        64
+      ],
+      "start_pos": 17,
+      "theta": 10000.0
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "label": "prefill_odd_d128",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999951,
+        "exact_match_count": 8365,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 0.00003941914837923832,
+        "mean_abs_error": 8.462594096380642e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.1419446978943613e-8
+      },
+      "shape": [
+        7,
+        12,
+        128
+      ],
+      "start_pos": 5,
+      "theta": 1000000.0
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "label": "prefill_pos1024_d128",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999939,
+        "exact_match_count": 5329,
+        "max_abs_error": 1.341104507446289e-7,
+        "max_rel_error": 0.00009052043606061488,
+        "mean_abs_error": 1.2859656672858932e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.707027630446549e-8
+      },
+      "shape": [
+        8,
+        8,
+        128
+      ],
+      "start_pos": 1024,
+      "theta": 10000.0
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "label": "decode_pos4096_d128",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999989,
+        "exact_match_count": 1394,
+        "max_abs_error": 1.341104507446289e-7,
+        "max_rel_error": 0.00018479455320630223,
+        "mean_abs_error": 1.17834062507427e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.633859965575539e-8
+      },
+      "shape": [
+        1,
+        16,
+        128
+      ],
+      "start_pos": 4096,
+      "theta": 10000.0
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "label": "decode_pos32768_d128",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999969,
+        "exact_match_count": 2656,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 0.0002758194459602237,
+        "mean_abs_error": 1.3702994294817472e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.8263687860235644e-8
+      },
+      "shape": [
+        4,
+        8,
+        128
+      ],
+      "start_pos": 32768,
+      "theta": 1000000.0
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "label": "decode_pos131072_d128",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999979,
+        "exact_match_count": 1322,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 0.000022872351109981537,
+        "mean_abs_error": 1.3062106063443935e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.7641462268794035e-8
+      },
+      "shape": [
+        2,
+        8,
+        128
+      ],
+      "start_pos": 131072,
+      "theta": 1000000.0
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "label": "decode_pos0_d2",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999999,
+        "exact_match_count": 4,
+        "max_abs_error": 0.0,
+        "max_rel_error": 0.0,
+        "mean_abs_error": 0.0,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 0.0
+      },
+      "shape": [
+        1,
+        2,
+        2
+      ],
+      "start_pos": 0,
+      "theta": 10000.0
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "label": "decode_pos1_d4",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999999,
+        "exact_match_count": 16,
+        "max_abs_error": 0.0,
+        "max_rel_error": 0.0,
+        "mean_abs_error": 0.0,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 0.0
+      },
+      "shape": [
+        1,
+        4,
+        4
+      ],
+      "start_pos": 1,
+      "theta": 10000.0
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "label": "decode_pos17_d64",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999993,
+        "exact_match_count": 489,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 4.7341760023300594e-7,
+        "mean_abs_error": 2.1973391994833946e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 1.2412297479120866e-8
+      },
+      "shape": [
+        1,
+        8,
+        64
+      ],
+      "start_pos": 17,
+      "theta": 10000.0
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "label": "prefill_odd_d128",
+      "metrics": {
+        "cosine_similarity": 0.999999999999999,
+        "exact_match_count": 10377,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 6.395743184839375e-6,
+        "mean_abs_error": 1.5899699757851305e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 1.0101878441728255e-8
+      },
+      "shape": [
+        7,
+        12,
+        128
+      ],
+      "start_pos": 5,
+      "theta": 1000000.0
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "label": "prefill_pos1024_d128",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999963,
+        "exact_match_count": 6955,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 0.00007321716111619025,
+        "mean_abs_error": 6.7952328208775725e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.0539628201934188e-8
+      },
+      "shape": [
+        8,
+        8,
+        128
+      ],
+      "start_pos": 1024,
+      "theta": 10000.0
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "label": "decode_pos4096_d128",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999989,
+        "exact_match_count": 1774,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 0.000012336236068222206,
+        "mean_abs_error": 5.956280801910907e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 1.9366669386089563e-8
+      },
+      "shape": [
+        1,
+        16,
+        128
+      ],
+      "start_pos": 4096,
+      "theta": 10000.0
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "label": "decode_pos32768_d128",
+      "metrics": {
+        "cosine_similarity": 0.999999999999998,
+        "exact_match_count": 3445,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 0.00004428501779329963,
+        "mean_abs_error": 7.608832675032318e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.22427535622273e-8
+      },
+      "shape": [
+        4,
+        8,
+        128
+      ],
+      "start_pos": 32768,
+      "theta": 1000000.0
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "label": "decode_pos131072_d128",
+      "metrics": {
+        "cosine_similarity": 0.9999999999999992,
+        "exact_match_count": 1689,
+        "max_abs_error": 1.1920928955078125e-7,
+        "max_rel_error": 8.2213855421287e-6,
+        "mean_abs_error": 8.143842933350243e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "portable quadrant-reduced FP32 polynomial (<= 1e-5 up to 131K)",
+        "passed": true,
+        "rmse": 2.2755996841468613e-8
+      },
+      "shape": [
+        2,
+        8,
+        128
+      ],
+      "start_pos": 131072,
+      "theta": 1000000.0
+    }
+  ],
+  "schema_version": 1
+}

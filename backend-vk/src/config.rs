@@ -31,8 +31,14 @@ pub const DEFAULT_MAX_IN_FLIGHT_SUBMISSIONS: usize = 8;
 pub const DEFAULT_SUBMISSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// Default bounded in-memory compute pipeline cache capacity.
 pub const DEFAULT_MAX_CACHED_PIPELINES: usize = 64;
-/// Default bounded descriptor set capacity per allocated pool chunk.
-pub const DEFAULT_DESCRIPTOR_POOL_SETS: u32 = 128;
+/// Default bounded descriptor set capacity for the device context.
+pub const DEFAULT_DESCRIPTOR_POOL_SETS: u32 = 256;
+/// Default maximum compute dispatches recorded in one command batch before automatic flush.
+pub const DEFAULT_MAX_BATCH_DISPATCHES: usize = 64;
+/// Default scratch memory budget for transient operator inputs/buffers (32 MiB).
+pub const DEFAULT_MAX_SCRATCH_BYTES: u64 = 32 * 1024 * 1024;
+/// Default bounded pool capacity for recycled post-completion activation buffers (32 MiB).
+pub const DEFAULT_MAX_ACTIVATION_POOL_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Deterministic physical Vulkan device selection policy.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -236,6 +242,15 @@ pub struct VkBackendConfig {
     pub max_cached_pipelines: usize,
     /// Descriptor sets provisioned per descriptor pool chunk.
     pub descriptor_pool_sets: u32,
+    /// Maximum compute dispatches recorded in one bounded command batch before automatic flush.
+    pub max_batch_dispatches: usize,
+    /// Hard budget for transient scratch allocations (e.g., token IDs, temporary copies).
+    pub max_scratch_bytes: u64,
+    /// Bounded post-completion activation buffer recycling pool capacity (`0` disables pooling).
+    pub max_activation_pool_bytes: u64,
+    /// Opt-in: enable subgroup-assisted matvec reduction kernels when hardware supports
+    /// compute subgroup arithmetic with `subgroup_size == 32` (default `false`: portable baseline).
+    pub enable_subgroup_ops_if_supported: bool,
 }
 
 impl Default for VkBackendConfig {
@@ -251,6 +266,10 @@ impl Default for VkBackendConfig {
             submission_timeout: DEFAULT_SUBMISSION_TIMEOUT,
             max_cached_pipelines: DEFAULT_MAX_CACHED_PIPELINES,
             descriptor_pool_sets: DEFAULT_DESCRIPTOR_POOL_SETS,
+            max_batch_dispatches: DEFAULT_MAX_BATCH_DISPATCHES,
+            max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
+            max_activation_pool_bytes: DEFAULT_MAX_ACTIVATION_POOL_BYTES,
+            enable_subgroup_ops_if_supported: false,
         }
     }
 }
@@ -281,6 +300,26 @@ impl VkBackendConfig {
         self
     }
 
+    pub fn with_max_batch_dispatches(mut self, max_batch_dispatches: usize) -> Self {
+        self.max_batch_dispatches = max_batch_dispatches;
+        self
+    }
+
+    pub fn with_max_scratch_bytes(mut self, max_scratch_bytes: u64) -> Self {
+        self.max_scratch_bytes = max_scratch_bytes;
+        self
+    }
+
+    pub fn with_max_activation_pool_bytes(mut self, max_activation_pool_bytes: u64) -> Self {
+        self.max_activation_pool_bytes = max_activation_pool_bytes;
+        self
+    }
+
+    pub fn with_subgroup_ops(mut self, enabled: bool) -> Self {
+        self.enable_subgroup_ops_if_supported = enabled;
+        self
+    }
+
     pub fn validate(&self) -> VkResult<()> {
         self.memory_budget.validate()?;
         if self.max_in_flight_submissions == 0 {
@@ -305,6 +344,18 @@ impl VkBackendConfig {
             return Err(VkBackendError::InvalidArgument {
                 op: "vk_backend_config",
                 message: "descriptor_pool_sets must be positive".into(),
+            });
+        }
+        if self.max_batch_dispatches == 0 {
+            return Err(VkBackendError::InvalidArgument {
+                op: "vk_backend_config",
+                message: "max_batch_dispatches must be positive".into(),
+            });
+        }
+        if self.max_scratch_bytes == 0 {
+            return Err(VkBackendError::InvalidArgument {
+                op: "vk_backend_config",
+                message: "max_scratch_bytes must be positive".into(),
             });
         }
         Ok(())

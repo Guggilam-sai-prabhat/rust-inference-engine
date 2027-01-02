@@ -95,6 +95,36 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
     assert!(enabled.baseline_vulkan_1_2_compute);
     assert!(!enabled.shader_float16);
     assert!(!enabled.shader_integer_dot_product);
+    assert!(chosen.capabilities.engine_implemented.dense_weight_upload);
+    assert!(
+        chosen
+            .capabilities
+            .engine_implemented
+            .dense_embedding_lookup
+    );
+    assert!(chosen.capabilities.engine_implemented.dense_matvec);
+    assert!(chosen.capabilities.engine_implemented.dense_matmul);
+    assert!(chosen.capabilities.engine_implemented.dense_linear_f32);
+    assert!(chosen.capabilities.engine_implemented.dense_linear_f16);
+    assert!(chosen.capabilities.engine_implemented.dense_linear_bf16);
+    assert!(chosen.capabilities.engine_implemented.dense_linear_grouped);
+    assert!(chosen.capabilities.engine_implemented.dense_linear_batch);
+    assert!(chosen.capabilities.engine_implemented.rms_norm);
+    assert!(chosen.capabilities.engine_implemented.rope_split_half);
+    assert!(chosen.capabilities.engine_implemented.swiglu);
+    assert!(chosen.capabilities.engine_implemented.residual_add);
+    assert!(chosen.capabilities.engine_implemented.metadata_reshape);
+    assert!(chosen.capabilities.engine_implemented.slice_last_row);
+    assert!(chosen.capabilities.engine_implemented.zeros_fill);
+    assert!(
+        chosen
+            .capabilities
+            .engine_implemented
+            .explicit_host_readback
+    );
+    assert!(!chosen.capabilities.engine_implemented.quantized_linear);
+    assert!(!chosen.capabilities.engine_implemented.attention_gqa);
+    assert!(!chosen.capabilities.engine_implemented.gpu_kv_cache);
     assert!(!chosen.capabilities.engine_implemented.full_llm_inference);
 
     // Create logical device context via explicit index and via UUID (if present).
@@ -115,9 +145,10 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
         assert_eq!(ctx_uuid.device_info().device_uuid, Some(uuid));
     }
 
-    // Verify fail-closed hardware-neutral Backend adapter (`VkBackend`):
-    // 1. Advertises empty inference capabilities.
-    // 2. Rejects model preflight cleanly without panicking or falling back to CPU.
+    // Verify hardware-neutral Backend adapter (`VkBackend`):
+    // 1. Advertises empty full-model inference capabilities until Runtime 6C (attention + KV cache).
+    // 2. Supports dense F32/F16/BF16 weight upload in Runtime 6B while rejecting quantized/unsupported encodings.
+    // 3. Rejects full model preflight cleanly without panicking or falling back to CPU.
     let backend = VkBackend::try_new(cfg).expect("create VkBackend");
     let caps = backend.capabilities();
     assert!(caps.supported_dense_dtypes.is_empty());
@@ -126,19 +157,46 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
     assert!(caps.supported_norm_block_encodings.is_empty());
     assert_eq!(caps.max_context_len, 0);
     assert_eq!(caps.max_kv_cache_bytes, 0);
+    assert!(!caps.supports_full_model_execution());
 
-    // Runtime defense-in-depth: unimplemented weight uploads return explicit errors (no panic).
-    assert!(backend
+    // Runtime 6B dense weight uploads succeed for F32/F16/BF16.
+    let w_f32 = backend
         .upload_dense_weight(DType::F32, vec![4, 4], vec![0u8; 64])
+        .expect("F32 dense weight upload succeeds in Runtime 6B");
+    assert_eq!(w_f32.logical_byte_len(), 64);
+    let w_f16 = backend
+        .upload_weight(WeightEncoding::Dense(DType::F16), vec![2, 2], vec![0u8; 8])
+        .expect("F16 dense weight upload succeeds in Runtime 6B");
+    assert_eq!(w_f16.logical_byte_len(), 8);
+    let w_bf16 = backend
+        .upload_weight(WeightEncoding::Dense(DType::BF16), vec![3, 1], vec![0u8; 6])
+        .expect("BF16 dense weight upload succeeds in Runtime 6B");
+    assert_eq!(w_bf16.logical_byte_len(), 6);
+    assert_eq!(w_bf16.physical_storage_byte_len(), 8);
+    drop((w_f32, w_f16, w_bf16));
+
+    // Runtime defense-in-depth: quantized/unsupported encodings & attention/KV cache remain fail-closed.
+    assert!(backend
+        .upload_dense_weight(DType::U8, vec![4, 4], vec![0u8; 16])
         .is_err());
     assert!(backend
         .upload_quantized_weight(BlockEncoding::Q8_0, vec![1, 32], vec![0u8; 34])
         .is_err());
     assert!(backend
-        .upload_weight(WeightEncoding::Dense(DType::F16), vec![2, 2], vec![0u8; 8])
+        .upload_weight(
+            WeightEncoding::Block(BlockEncoding::Q8_0),
+            vec![1, 32],
+            vec![0u8; 34]
+        )
         .is_err());
+    let dummy_t = backend.zeros(vec![1, 1, 4]).expect("zeros tensor");
+    assert!(backend
+        .causal_gqa(&dummy_t, &dummy_t, &dummy_t, 0.5)
+        .is_err());
+    drop(dummy_t);
+    backend.synchronize().unwrap();
 
-    // Passing a valid RIF 1.1 golden fixture through DecoderModel must fail closed at admission.
+    // Passing a valid RIF 1.1 golden fixture through DecoderModel must STILL fail closed at admission.
     let golden = include_bytes!("../fixtures/rif/v11-dense.rif");
     let load_res = DecoderModel::load_from_owned_bytes_with_residency(
         engine_format::SharedBytes::from_vec(golden.to_vec()),
@@ -148,7 +206,7 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
     );
     assert!(
         load_res.is_err(),
-        "Runtime 6A VkBackend must fail closed during model admission"
+        "Runtime 6B VkBackend must still fail closed during full model admission until Runtime 6C"
     );
 
     if val_cfg.enabled {

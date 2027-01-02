@@ -1,0 +1,1805 @@
+{
+  "cases": [
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        1,
+        129
+      ],
+      "kernel_tile": "matvec_64x4",
+      "output_shape": [
+        1,
+        127
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999765,
+        "exact_match_count": 16,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.000013032284186920151,
+        "mean_abs_error": 7.615578690851767e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0570878685556045e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        127,
+        129
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        2,
+        19
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        2,
+        17
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 5.960464477539063e-8,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999977,
+        "exact_match_count": 13,
+        "max_abs_error": 4.470348358154297e-8,
+        "max_rel_error": 3.41814626381165e-7,
+        "mean_abs_error": 8.498318493366241e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.3541494381398572e-8
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        17,
+        19
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        4,
+        127
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        4,
+        129
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 7.152557373046875e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999893,
+        "exact_match_count": 115,
+        "max_abs_error": 2.980232238769531e-7,
+        "max_rel_error": 0.00006305960414465517,
+        "mean_abs_error": 4.879629434367945e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 6.749522377267322e-8
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        129,
+        127
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        7,
+        257
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        7,
+        255
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999851,
+        "exact_match_count": 337,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.00045597084681503475,
+        "mean_abs_error": 8.120854856075943e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.112318740615413e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        255,
+        257
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        16,
+        256
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        16,
+        256
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.5497207641601562e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999805,
+        "exact_match_count": 754,
+        "max_abs_error": 5.364418029785156e-7,
+        "max_rel_error": 0.00038336339639499784,
+        "mean_abs_error": 8.079426905283071e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0965100223778694e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        256,
+        256
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        24,
+        255
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        24,
+        513
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 3.0994415283203125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999722,
+        "exact_match_count": 2311,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.09023221582174301,
+        "mean_abs_error": 7.946389987204569e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0864876283152308e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        513,
+        255
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        25,
+        257
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        25,
+        511
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.9073486328125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999735,
+        "exact_match_count": 2351,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.016540871933102608,
+        "mean_abs_error": 8.06234746748599e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0908416375397237e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        511,
+        257
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        32,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        32,
+        512
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.5762786865234375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999643,
+        "exact_match_count": 2493,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.004347312729805708,
+        "mean_abs_error": 1.367673492236321e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8240685145301108e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        512,
+        512
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        64,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        64,
+        768
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.6954879760742188e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999544,
+        "exact_match_count": 7515,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.0039023535791784525,
+        "mean_abs_error": 1.368647898717749e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.823876045212786e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        768,
+        512
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        128,
+        768
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        128,
+        512
+      ],
+      "tolerance": 0.00013856406440027058,
+      "vs_exact_fp32_simd_max_abs": 5.245208740234375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999319,
+        "exact_match_count": 8963,
+        "max_abs_error": 1.5497207641601562e-6,
+        "max_rel_error": 0.00688356114551425,
+        "mean_abs_error": 1.8600792550671486e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 2.46769110425614e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        512,
+        768
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        1,
+        129
+      ],
+      "kernel_tile": "matvec_64x4",
+      "output_shape": [
+        1,
+        127
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.4901161193847656e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999828,
+        "exact_match_count": 22,
+        "max_abs_error": 3.5762786865234375e-7,
+        "max_rel_error": 0.000030003948268131353,
+        "mean_abs_error": 6.147095654893109e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 8.97007406717698e-8
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        127,
+        129
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        2,
+        19
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        2,
+        17
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 5.960464477539063e-8,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999971,
+        "exact_match_count": 19,
+        "max_abs_error": 5.960464477539063e-8,
+        "max_rel_error": 6.848237262602197e-6,
+        "mean_abs_error": 7.566995918750763e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.4844611720847374e-8
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        17,
+        19
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        4,
+        127
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        4,
+        129
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 3.5762786865234375e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999906,
+        "exact_match_count": 98,
+        "max_abs_error": 1.7974525690078735e-7,
+        "max_rel_error": 0.00013291058712638915,
+        "mean_abs_error": 5.170419566737589e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 6.770519819845192e-8
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        129,
+        127
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        7,
+        257
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        7,
+        255
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999826,
+        "exact_match_count": 347,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.00047957367496564984,
+        "mean_abs_error": 8.269405861173859e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1325247287909414e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        255,
+        257
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        16,
+        256
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        16,
+        256
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.430511474609375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999819,
+        "exact_match_count": 767,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.00032346267835237086,
+        "mean_abs_error": 8.097669024209608e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0884736701323954e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        256,
+        256
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        24,
+        255
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        24,
+        513
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.5497207641601562e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999664,
+        "exact_match_count": 2306,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.00252959574572742,
+        "mean_abs_error": 8.040803359220678e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0937846012454918e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        513,
+        255
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        25,
+        257
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        25,
+        511
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.430511474609375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999765,
+        "exact_match_count": 2274,
+        "max_abs_error": 7.152557373046875e-7,
+        "max_rel_error": 0.0032850957941263914,
+        "mean_abs_error": 8.260262430665573e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1147402492969655e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        511,
+        257
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        32,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        32,
+        512
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 2.86102294921875e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999755,
+        "exact_match_count": 2464,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.0006418625707738101,
+        "mean_abs_error": 1.373492066747417e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8321055575888401e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        512,
+        512
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        64,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        64,
+        768
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.0994415283203125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.999999999999956,
+        "exact_match_count": 7469,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.020104216411709785,
+        "mean_abs_error": 1.377107839613719e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8382121953010087e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        768,
+        512
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        128,
+        768
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        128,
+        512
+      ],
+      "tolerance": 0.00013856406440027058,
+      "vs_exact_fp32_simd_max_abs": 5.9604644775390625e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999308,
+        "exact_match_count": 9084,
+        "max_abs_error": 1.430511474609375e-6,
+        "max_rel_error": 0.0075997719541192055,
+        "mean_abs_error": 1.8742131402404993e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 2.493420499438557e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        512,
+        768
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        1,
+        129
+      ],
+      "kernel_tile": "matvec_64x4",
+      "output_shape": [
+        1,
+        127
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.4901161193847656e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999785,
+        "exact_match_count": 14,
+        "max_abs_error": 3.5762786865234375e-7,
+        "max_rel_error": 0.00002041833613475319,
+        "mean_abs_error": 7.433714125100083e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 9.984056139556592e-8
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        127,
+        129
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        2,
+        19
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        2,
+        17
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 3.725290298461914e-8,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999967,
+        "exact_match_count": 12,
+        "max_abs_error": 4.470348358154297e-8,
+        "max_rel_error": 1.8055703776553855e-6,
+        "mean_abs_error": 1.1271742336890277e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.6770082465000038e-8
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        17,
+        19
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        4,
+        127
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        4,
+        129
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 4.172325134277344e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999922,
+        "exact_match_count": 134,
+        "max_abs_error": 2.384185791015625e-7,
+        "max_rel_error": 0.00012598132889252156,
+        "mean_abs_error": 4.502001593914605e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 6.309343897605144e-8
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        129,
+        127
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        7,
+        257
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        7,
+        255
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999841,
+        "exact_match_count": 332,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.0007220574771054089,
+        "mean_abs_error": 8.085534871354991e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1005598029083088e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        255,
+        257
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        16,
+        256
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        16,
+        256
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999799,
+        "exact_match_count": 782,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.0003366058226674795,
+        "mean_abs_error": 8.246553306889837e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1203383147676968e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        256,
+        256
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        24,
+        255
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        24,
+        513
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.5497207641601562e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.999999999999977,
+        "exact_match_count": 2400,
+        "max_abs_error": 7.152557373046875e-7,
+        "max_rel_error": 0.0006684664986096323,
+        "mean_abs_error": 8.051282050126777e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0979265000081556e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        513,
+        255
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        25,
+        257
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        25,
+        511
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.9073486328125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999707,
+        "exact_match_count": 2398,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.0032669520005583763,
+        "mean_abs_error": 8.169421971704512e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1030111204306221e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        511,
+        257
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        32,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        32,
+        512
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.337860107421875e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999661,
+        "exact_match_count": 2512,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.0006277886568568647,
+        "mean_abs_error": 1.3863466641339528e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8503392190875133e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        512,
+        512
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        64,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        64,
+        768
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.5762786865234375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999428,
+        "exact_match_count": 7646,
+        "max_abs_error": 1.430511474609375e-6,
+        "max_rel_error": 0.024621840566396713,
+        "mean_abs_error": 1.3890155751520675e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8562370653253122e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        768,
+        512
+      ]
+    },
+    {
+      "device": "GeForce GTX 1650 Ti",
+      "input_shape": [
+        128,
+        768
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        128,
+        512
+      ],
+      "tolerance": 0.00013856406440027058,
+      "vs_exact_fp32_simd_max_abs": 5.245208740234375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999373,
+        "exact_match_count": 9295,
+        "max_abs_error": 1.430511474609375e-6,
+        "max_rel_error": 0.005785525776445866,
+        "mean_abs_error": 1.8920708194647418e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 2.5232980800173046e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        512,
+        768
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        1,
+        129
+      ],
+      "kernel_tile": "matvec_64x4",
+      "output_shape": [
+        1,
+        127
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999765,
+        "exact_match_count": 16,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.000013032284186920151,
+        "mean_abs_error": 7.615578690851767e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0570878685556045e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        127,
+        129
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        2,
+        19
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        2,
+        17
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 5.960464477539063e-8,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999977,
+        "exact_match_count": 13,
+        "max_abs_error": 4.470348358154297e-8,
+        "max_rel_error": 3.41814626381165e-7,
+        "mean_abs_error": 8.498318493366241e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.3541494381398572e-8
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        17,
+        19
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        4,
+        127
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        4,
+        129
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 7.152557373046875e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999893,
+        "exact_match_count": 115,
+        "max_abs_error": 2.980232238769531e-7,
+        "max_rel_error": 0.00006305960414465517,
+        "mean_abs_error": 4.879629434367945e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 6.749522377267322e-8
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        129,
+        127
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        7,
+        257
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        7,
+        255
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999851,
+        "exact_match_count": 337,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.00045597084681503475,
+        "mean_abs_error": 8.120854856075943e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.112318740615413e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        255,
+        257
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        16,
+        256
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        16,
+        256
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.5497207641601562e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999805,
+        "exact_match_count": 754,
+        "max_abs_error": 5.364418029785156e-7,
+        "max_rel_error": 0.00038336339639499784,
+        "mean_abs_error": 8.079426905283071e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0965100223778694e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        256,
+        256
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        24,
+        255
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        24,
+        513
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 3.0994415283203125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999722,
+        "exact_match_count": 2311,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.09023221582174301,
+        "mean_abs_error": 7.946389987204569e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0864876283152308e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        513,
+        255
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        25,
+        257
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        25,
+        511
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.9073486328125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999735,
+        "exact_match_count": 2351,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.016540871933102608,
+        "mean_abs_error": 8.06234746748599e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0908416375397237e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        511,
+        257
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        32,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        32,
+        512
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.5762786865234375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999643,
+        "exact_match_count": 2493,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.004347312729805708,
+        "mean_abs_error": 1.367673492236321e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8240685145301108e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        512,
+        512
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        64,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        64,
+        768
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.6954879760742188e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999544,
+        "exact_match_count": 7515,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.0039023535791784525,
+        "mean_abs_error": 1.368647898717749e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.823876045212786e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        768,
+        512
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        128,
+        768
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        128,
+        512
+      ],
+      "tolerance": 0.00013856406440027058,
+      "vs_exact_fp32_simd_max_abs": 5.245208740234375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999319,
+        "exact_match_count": 8963,
+        "max_abs_error": 1.5497207641601562e-6,
+        "max_rel_error": 0.00688356114551425,
+        "mean_abs_error": 1.8600792550671486e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 2.46769110425614e-7
+      },
+      "weight_dtype": "F32",
+      "weight_shape": [
+        512,
+        768
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        1,
+        129
+      ],
+      "kernel_tile": "matvec_64x4",
+      "output_shape": [
+        1,
+        127
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999819,
+        "exact_match_count": 23,
+        "max_abs_error": 3.5762786865234375e-7,
+        "max_rel_error": 0.000030003948268131353,
+        "mean_abs_error": 6.393492808492164e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 9.187210229177149e-8
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        127,
+        129
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        2,
+        19
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        2,
+        17
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 5.960464477539063e-8,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999971,
+        "exact_match_count": 19,
+        "max_abs_error": 5.960464477539063e-8,
+        "max_rel_error": 6.848237262602197e-6,
+        "mean_abs_error": 7.566995918750763e-9,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.4844611720847374e-8
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        17,
+        19
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        4,
+        127
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        4,
+        129
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 3.5762786865234375e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999906,
+        "exact_match_count": 98,
+        "max_abs_error": 1.7974525690078735e-7,
+        "max_rel_error": 0.00013291058712638915,
+        "mean_abs_error": 5.170419566737589e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 6.770519819845192e-8
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        129,
+        127
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        7,
+        257
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        7,
+        255
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999826,
+        "exact_match_count": 347,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.00047957367496564984,
+        "mean_abs_error": 8.269405861173859e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1325247287909414e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        255,
+        257
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        16,
+        256
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        16,
+        256
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.430511474609375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999819,
+        "exact_match_count": 767,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.00032346267835237086,
+        "mean_abs_error": 8.097669024209608e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0884736701323954e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        256,
+        256
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        24,
+        255
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        24,
+        513
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.5497207641601562e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999664,
+        "exact_match_count": 2306,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.00252959574572742,
+        "mean_abs_error": 8.040803359220678e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0937846012454918e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        513,
+        255
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        25,
+        257
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        25,
+        511
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.430511474609375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999765,
+        "exact_match_count": 2274,
+        "max_abs_error": 7.152557373046875e-7,
+        "max_rel_error": 0.0032850957941263914,
+        "mean_abs_error": 8.260262430665573e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1147402492969655e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        511,
+        257
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        32,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        32,
+        512
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 2.86102294921875e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999755,
+        "exact_match_count": 2464,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.0006418625707738101,
+        "mean_abs_error": 1.373492066747417e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8321055575888401e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        512,
+        512
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        64,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        64,
+        768
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.0994415283203125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.999999999999956,
+        "exact_match_count": 7469,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.020104216411709785,
+        "mean_abs_error": 1.377107839613719e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8382121953010087e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        768,
+        512
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        128,
+        768
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        128,
+        512
+      ],
+      "tolerance": 0.00013856406440027058,
+      "vs_exact_fp32_simd_max_abs": 5.9604644775390625e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999308,
+        "exact_match_count": 9084,
+        "max_abs_error": 1.430511474609375e-6,
+        "max_rel_error": 0.0075997719541192055,
+        "mean_abs_error": 1.8742131402404993e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 2.493420499438557e-7
+      },
+      "weight_dtype": "F16",
+      "weight_shape": [
+        512,
+        768
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        1,
+        129
+      ],
+      "kernel_tile": "matvec_64x4",
+      "output_shape": [
+        1,
+        127
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999772,
+        "exact_match_count": 14,
+        "max_abs_error": 3.5762786865234375e-7,
+        "max_rel_error": 0.00002041833613475319,
+        "mean_abs_error": 7.615578690851767e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0250936255371662e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        127,
+        129
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        2,
+        19
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        2,
+        17
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 3.725290298461914e-8,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999967,
+        "exact_match_count": 12,
+        "max_abs_error": 4.470348358154297e-8,
+        "max_rel_error": 1.8055703776553855e-6,
+        "mean_abs_error": 1.1271742336890277e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.6770082465000038e-8
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        17,
+        19
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        4,
+        127
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        4,
+        129
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 4.172325134277344e-7,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999922,
+        "exact_match_count": 134,
+        "max_abs_error": 2.384185791015625e-7,
+        "max_rel_error": 0.00012598132889252156,
+        "mean_abs_error": 4.502001593914605e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 6.309343897605144e-8
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        129,
+        127
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        7,
+        257
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        7,
+        255
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999841,
+        "exact_match_count": 332,
+        "max_abs_error": 4.76837158203125e-7,
+        "max_rel_error": 0.0007220574771054089,
+        "mean_abs_error": 8.085534871354991e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1005598029083088e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        255,
+        257
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        16,
+        256
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        16,
+        256
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.1920928955078125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999799,
+        "exact_match_count": 782,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.0003366058226674795,
+        "mean_abs_error": 8.246553306889837e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1203383147676968e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        256,
+        256
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        24,
+        255
+      ],
+      "kernel_tile": "matmul_16x64",
+      "output_shape": [
+        24,
+        513
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.5497207641601562e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.999999999999977,
+        "exact_match_count": 2400,
+        "max_abs_error": 7.152557373046875e-7,
+        "max_rel_error": 0.0006684664986096323,
+        "mean_abs_error": 8.051282050126777e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.0979265000081556e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        513,
+        255
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        25,
+        257
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        25,
+        511
+      ],
+      "tolerance": 0.00009999999747378752,
+      "vs_exact_fp32_simd_max_abs": 1.9073486328125e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999707,
+        "exact_match_count": 2398,
+        "max_abs_error": 5.960464477539062e-7,
+        "max_rel_error": 0.0032669520005583763,
+        "mean_abs_error": 8.169421971704512e-8,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.1030111204306221e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        511,
+        257
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        32,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        32,
+        512
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.337860107421875e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999661,
+        "exact_match_count": 2512,
+        "max_abs_error": 1.1920928955078125e-6,
+        "max_rel_error": 0.0006277886568568647,
+        "mean_abs_error": 1.3863466641339528e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8503392190875133e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        512,
+        512
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        64,
+        512
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        64,
+        768
+      ],
+      "tolerance": 0.00011313708091620356,
+      "vs_exact_fp32_simd_max_abs": 3.5762786865234375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999428,
+        "exact_match_count": 7646,
+        "max_abs_error": 1.430511474609375e-6,
+        "max_rel_error": 0.024621840566396713,
+        "mean_abs_error": 1.3890155751520675e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 1.8562370653253122e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        768,
+        512
+      ]
+    },
+    {
+      "device": "Intel(R) UHD Graphics",
+      "input_shape": [
+        128,
+        768
+      ],
+      "kernel_tile": "matmul_64x64",
+      "output_shape": [
+        128,
+        512
+      ],
+      "tolerance": 0.00013856406440027058,
+      "vs_exact_fp32_simd_max_abs": 5.245208740234375e-6,
+      "vs_scalar_reference": {
+        "cosine_similarity": 0.9999999999999373,
+        "exact_match_count": 9295,
+        "max_abs_error": 1.430511474609375e-6,
+        "max_rel_error": 0.005785525776445866,
+        "mean_abs_error": 1.8920708194647418e-7,
+        "non_finite_count": 0,
+        "numerical_contract": "max(1e-4, 5e-6*sqrt(K))",
+        "passed": true,
+        "rmse": 2.5232980800173046e-7
+      },
+      "weight_dtype": "BF16",
+      "weight_shape": [
+        512,
+        768
+      ]
+    }
+  ],
+  "schema_version": 1
+}

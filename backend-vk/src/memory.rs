@@ -2,10 +2,27 @@
 //! non-coherent mapped-range calculations (`0` unsafe blocks).
 
 use crate::capabilities::{VkMemoryHeapInfo, VkMemoryTypeInfo};
-use crate::config::VkMemoryBudgetConfig;
+use crate::config::{VkMemoryBudgetConfig, DEFAULT_MAX_SCRATCH_BYTES};
 use crate::error::{VkBackendError, VkResult};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+
+/// Semantic ownership role of a [`crate::VkBuffer`] for separated memory & budget accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VkBufferRole {
+    /// General compute/transfer buffer (Runtime 6A raw API default).
+    #[default]
+    General,
+    /// Immutable device-resident model weight (`VkWeight`).
+    ResidentWeight,
+    /// Device-resident FP32 activation tensor (`VkTensor`).
+    Activation,
+    /// Bounded transient operator scratch (e.g., token IDs, temporary buffers).
+    Scratch,
+    /// Bounded host-visible staging buffer (`VkStagingPool`).
+    Staging,
+}
 
 /// Logical memory placement category requested by an engine buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -261,7 +278,35 @@ pub struct VkMemoryStats {
     pub host_visible_bytes: u64,
     /// Live bytes placed specifically on staging categories (`UploadStaging` + `ReadbackStaging`).
     pub staging_bytes: u64,
-    /// Bytes currently referenced by uncompleted GPU submissions.
+    /// Sum of logical payload bytes of unique resident `VkWeight` allocations.
+    pub unique_resident_weight_logical_bytes: u64,
+    /// Sum of physical aligned allocation bytes of unique resident `VkWeight` allocations.
+    pub unique_resident_weight_physical_bytes: u64,
+    /// Sum of logical bytes of currently live activation (`VkTensor`) buffers.
+    pub logical_activation_bytes: u64,
+    /// Sum of physical aligned allocation bytes of currently live activation (`VkTensor`) buffers.
+    pub physical_activation_allocation_bytes: u64,
+    /// Peak `physical_activation_allocation_bytes` observed.
+    pub peak_activation_allocation_bytes: u64,
+    /// Currently live transient scratch allocation bytes.
+    pub scratch_bytes: u64,
+    /// Peak transient scratch allocation bytes observed.
+    pub peak_scratch_bytes: u64,
+    /// Configured engine hard budget ceiling for transient scratch bytes.
+    pub budget_scratch_bytes: u64,
+    /// Deduplicated bytes retained by recorded-but-unsubmitted command batches.
+    pub recorded_unsubmitted_bytes: u64,
+    /// Peak `recorded_unsubmitted_bytes` observed.
+    pub peak_recorded_unsubmitted_bytes: u64,
+    /// Deduplicated transient/non-weight bytes currently referenced by uncompleted GPU submissions.
+    pub in_flight_transient_bytes: u64,
+    /// Deduplicated already-resident weight bytes referenced by uncompleted GPU submissions.
+    pub in_flight_resident_weight_bytes: u64,
+    /// Number of times a single resident weight exceeding `max_in_flight_bytes` was admitted
+    /// via the documented drain-and-isolate policy.
+    pub isolated_oversized_weight_admissions: u64,
+    /// Total deduplicated bytes currently referenced by uncompleted GPU submissions
+    /// (`in_flight_transient_bytes + in_flight_resident_weight_bytes`).
     pub in_flight_bytes: u64,
     /// Peak `in_flight_bytes` observed over the context lifetime.
     pub peak_in_flight_bytes: u64,
@@ -304,6 +349,7 @@ pub struct BackingReservation {
 #[derive(Debug)]
 pub struct VkBudgetLedger {
     config: VkMemoryBudgetConfig,
+    max_scratch_bytes: u64,
     effective_max_allocations: u32,
     heaps: Vec<VkHeapAccounting>,
 
@@ -323,6 +369,20 @@ pub struct VkBudgetLedger {
     live_host_visible_bytes: u64,
     live_staging_bytes: u64,
 
+    unique_resident_weight_logical_bytes: u64,
+    unique_resident_weight_physical_bytes: u64,
+    logical_activation_bytes: u64,
+    physical_activation_allocation_bytes: u64,
+    peak_activation_allocation_bytes: u64,
+    scratch_bytes: u64,
+    peak_scratch_bytes: u64,
+
+    recorded_unsubmitted_bytes: u64,
+    peak_recorded_unsubmitted_bytes: u64,
+
+    in_flight_transient_bytes: u64,
+    in_flight_resident_weight_bytes: u64,
+    isolated_oversized_weight_admissions: u64,
     in_flight_bytes: u64,
     peak_in_flight_bytes: u64,
     deferred_release_bytes: u64,
@@ -336,6 +396,20 @@ pub struct VkBudgetLedger {
 impl VkBudgetLedger {
     pub fn new(
         config: VkMemoryBudgetConfig,
+        device_heaps: &[VkMemoryHeapInfo],
+        device_max_memory_allocations: u32,
+    ) -> Self {
+        Self::with_scratch_budget(
+            config,
+            DEFAULT_MAX_SCRATCH_BYTES,
+            device_heaps,
+            device_max_memory_allocations,
+        )
+    }
+
+    pub fn with_scratch_budget(
+        config: VkMemoryBudgetConfig,
+        max_scratch_bytes: u64,
         device_heaps: &[VkMemoryHeapInfo],
         device_max_memory_allocations: u32,
     ) -> Self {
@@ -356,6 +430,7 @@ impl VkBudgetLedger {
             .collect();
         Self {
             config,
+            max_scratch_bytes: max_scratch_bytes.max(1),
             effective_max_allocations,
             heaps,
             logical_buffer_bytes: 0,
@@ -369,6 +444,18 @@ impl VkBudgetLedger {
             live_device_local_bytes: 0,
             live_host_visible_bytes: 0,
             live_staging_bytes: 0,
+            unique_resident_weight_logical_bytes: 0,
+            unique_resident_weight_physical_bytes: 0,
+            logical_activation_bytes: 0,
+            physical_activation_allocation_bytes: 0,
+            peak_activation_allocation_bytes: 0,
+            scratch_bytes: 0,
+            peak_scratch_bytes: 0,
+            recorded_unsubmitted_bytes: 0,
+            peak_recorded_unsubmitted_bytes: 0,
+            in_flight_transient_bytes: 0,
+            in_flight_resident_weight_bytes: 0,
+            isolated_oversized_weight_admissions: 0,
             in_flight_bytes: 0,
             peak_in_flight_bytes: 0,
             deferred_release_bytes: 0,
@@ -516,11 +603,44 @@ impl VkBudgetLedger {
         logical_bytes: u64,
         aligned_bytes: u64,
     ) -> VkResult<()> {
+        self.record_live_allocation_with_role(
+            heap_index,
+            location,
+            VkBufferRole::General,
+            logical_bytes,
+            aligned_bytes,
+        )
+    }
+
+    /// Record a live suballocation with semantic role accounting and scratch budget enforcement.
+    pub fn record_live_allocation_with_role(
+        &mut self,
+        heap_index: u32,
+        location: VkMemoryLocation,
+        role: VkBufferRole,
+        logical_bytes: u64,
+        aligned_bytes: u64,
+    ) -> VkResult<()> {
         if self.live_allocation_count >= self.config.max_allocation_count {
             return Err(VkBackendError::AllocationCountExceeded {
                 current: self.live_allocation_count,
                 max: self.config.max_allocation_count,
             });
+        }
+        if role == VkBufferRole::Scratch {
+            let next_scratch = self.scratch_bytes.checked_add(aligned_bytes).ok_or(
+                VkBackendError::ArithmeticOverflow {
+                    op: "record_live_allocation.scratch",
+                },
+            )?;
+            if next_scratch > self.max_scratch_bytes {
+                return Err(VkBackendError::BudgetExceeded {
+                    category: "scratch",
+                    requested_bytes: aligned_bytes,
+                    current_bytes: self.scratch_bytes,
+                    budget_bytes: self.max_scratch_bytes,
+                });
+            }
         }
         let next_live = self
             .live_allocation_bytes
@@ -533,6 +653,32 @@ impl VkBudgetLedger {
         self.logical_buffer_bytes = self.logical_buffer_bytes.saturating_add(logical_bytes);
         self.live_allocation_bytes = next_live;
         self.peak_live_allocation_bytes = self.peak_live_allocation_bytes.max(next_live);
+
+        match role {
+            VkBufferRole::ResidentWeight => {
+                self.unique_resident_weight_logical_bytes = self
+                    .unique_resident_weight_logical_bytes
+                    .saturating_add(logical_bytes);
+                self.unique_resident_weight_physical_bytes = self
+                    .unique_resident_weight_physical_bytes
+                    .saturating_add(aligned_bytes);
+            }
+            VkBufferRole::Activation => {
+                self.logical_activation_bytes =
+                    self.logical_activation_bytes.saturating_add(logical_bytes);
+                self.physical_activation_allocation_bytes = self
+                    .physical_activation_allocation_bytes
+                    .saturating_add(aligned_bytes);
+                self.peak_activation_allocation_bytes = self
+                    .peak_activation_allocation_bytes
+                    .max(self.physical_activation_allocation_bytes);
+            }
+            VkBufferRole::Scratch => {
+                self.scratch_bytes = self.scratch_bytes.saturating_add(aligned_bytes);
+                self.peak_scratch_bytes = self.peak_scratch_bytes.max(self.scratch_bytes);
+            }
+            VkBufferRole::General | VkBufferRole::Staging => {}
+        }
 
         match location {
             VkMemoryLocation::DeviceLocal => {
@@ -563,9 +709,48 @@ impl VkBudgetLedger {
         logical_bytes: u64,
         aligned_bytes: u64,
     ) {
+        self.release_live_allocation_with_role(
+            heap_index,
+            location,
+            VkBufferRole::General,
+            logical_bytes,
+            aligned_bytes,
+        );
+    }
+
+    pub fn release_live_allocation_with_role(
+        &mut self,
+        heap_index: u32,
+        location: VkMemoryLocation,
+        role: VkBufferRole,
+        logical_bytes: u64,
+        aligned_bytes: u64,
+    ) {
         self.live_allocation_count = self.live_allocation_count.saturating_sub(1);
         self.logical_buffer_bytes = self.logical_buffer_bytes.saturating_sub(logical_bytes);
         self.live_allocation_bytes = self.live_allocation_bytes.saturating_sub(aligned_bytes);
+
+        match role {
+            VkBufferRole::ResidentWeight => {
+                self.unique_resident_weight_logical_bytes = self
+                    .unique_resident_weight_logical_bytes
+                    .saturating_sub(logical_bytes);
+                self.unique_resident_weight_physical_bytes = self
+                    .unique_resident_weight_physical_bytes
+                    .saturating_sub(aligned_bytes);
+            }
+            VkBufferRole::Activation => {
+                self.logical_activation_bytes =
+                    self.logical_activation_bytes.saturating_sub(logical_bytes);
+                self.physical_activation_allocation_bytes = self
+                    .physical_activation_allocation_bytes
+                    .saturating_sub(aligned_bytes);
+            }
+            VkBufferRole::Scratch => {
+                self.scratch_bytes = self.scratch_bytes.saturating_sub(aligned_bytes);
+            }
+            VkBufferRole::General | VkBufferRole::Staging => {}
+        }
 
         match location {
             VkMemoryLocation::DeviceLocal => {
@@ -587,30 +772,110 @@ impl VkBudgetLedger {
         }
     }
 
+    /// Track deduplicated bytes retained by recorded-but-unsubmitted commands.
+    pub fn add_recorded_unsubmitted(&mut self, bytes: u64) {
+        self.recorded_unsubmitted_bytes = self.recorded_unsubmitted_bytes.saturating_add(bytes);
+        self.peak_recorded_unsubmitted_bytes = self
+            .peak_recorded_unsubmitted_bytes
+            .max(self.recorded_unsubmitted_bytes);
+    }
+
+    /// Release deduplicated recorded-but-unsubmitted retention bytes.
+    pub fn remove_recorded_unsubmitted(&mut self, bytes: u64) {
+        self.recorded_unsubmitted_bytes = self.recorded_unsubmitted_bytes.saturating_sub(bytes);
+    }
+
     /// Reserve in-flight retention bytes when a buffer enters an uncompleted GPU submission.
     pub fn add_in_flight(&mut self, bytes: u64) -> VkResult<()> {
-        let next =
+        self.add_in_flight_with_role(bytes, VkBufferRole::General, false)
+    }
+
+    /// Role-aware in-flight budget accounting.
+    ///
+    /// - Transient/general buffers (`General`, `Activation`, `Scratch`, `Staging`) are ALWAYS
+    ///   strictly bounded by `max_in_flight_bytes`.
+    /// - Resident immutable weights (`ResidentWeight`, already admitted against
+    ///   `max_device_local_bytes`) are deduplicated and bounded by `max_in_flight_bytes`
+    ///   alongside transient bytes; when a single resident weight legitimately exceeds
+    ///   `max_in_flight_bytes`, callers may set `allow_isolated_oversized_weight = true`
+    ///   ONLY after draining all prior submissions so the oversized weight executes in
+    ///   isolation while transient memory stays strictly within budget.
+    pub fn add_in_flight_with_role(
+        &mut self,
+        bytes: u64,
+        role: VkBufferRole,
+        allow_isolated_oversized_weight: bool,
+    ) -> VkResult<()> {
+        let next_total =
             self.in_flight_bytes
                 .checked_add(bytes)
                 .ok_or(VkBackendError::ArithmeticOverflow {
                     op: "add_in_flight",
                 })?;
-        if next > self.config.max_in_flight_bytes {
-            return Err(VkBackendError::BudgetExceeded {
-                category: "in_flight",
-                requested_bytes: bytes,
-                current_bytes: self.in_flight_bytes,
-                budget_bytes: self.config.max_in_flight_bytes,
-            });
+
+        match role {
+            VkBufferRole::ResidentWeight => {
+                if next_total > self.config.max_in_flight_bytes {
+                    if allow_isolated_oversized_weight
+                        && self.in_flight_transient_bytes <= self.config.max_in_flight_bytes
+                    {
+                        self.isolated_oversized_weight_admissions += 1;
+                    } else {
+                        return Err(VkBackendError::BudgetExceeded {
+                            category: "in_flight",
+                            requested_bytes: bytes,
+                            current_bytes: self.in_flight_bytes,
+                            budget_bytes: self.config.max_in_flight_bytes,
+                        });
+                    }
+                }
+                self.in_flight_resident_weight_bytes =
+                    self.in_flight_resident_weight_bytes.saturating_add(bytes);
+            }
+            _ => {
+                let next_transient = self.in_flight_transient_bytes.checked_add(bytes).ok_or(
+                    VkBackendError::ArithmeticOverflow {
+                        op: "add_in_flight.transient",
+                    },
+                )?;
+                if next_transient > self.config.max_in_flight_bytes
+                    || (!allow_isolated_oversized_weight
+                        && next_total > self.config.max_in_flight_bytes)
+                {
+                    return Err(VkBackendError::BudgetExceeded {
+                        category: "in_flight",
+                        requested_bytes: bytes,
+                        current_bytes: self.in_flight_bytes,
+                        budget_bytes: self.config.max_in_flight_bytes,
+                    });
+                }
+                self.in_flight_transient_bytes = next_transient;
+            }
         }
-        self.in_flight_bytes = next;
-        self.peak_in_flight_bytes = self.peak_in_flight_bytes.max(next);
+        self.in_flight_bytes = next_total;
+        self.peak_in_flight_bytes = self.peak_in_flight_bytes.max(next_total);
         Ok(())
     }
 
     /// Release in-flight retention bytes when a GPU submission finishes.
     pub fn remove_in_flight(&mut self, bytes: u64) {
-        self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
+        self.remove_in_flight_with_role(bytes, VkBufferRole::General);
+    }
+
+    pub fn remove_in_flight_with_role(&mut self, bytes: u64, role: VkBufferRole) {
+        match role {
+            VkBufferRole::ResidentWeight => {
+                self.in_flight_resident_weight_bytes =
+                    self.in_flight_resident_weight_bytes.saturating_sub(bytes);
+            }
+            _ => {
+                self.in_flight_transient_bytes =
+                    self.in_flight_transient_bytes.saturating_sub(bytes);
+            }
+        }
+        self.in_flight_bytes = self
+            .in_flight_transient_bytes
+            .saturating_add(self.in_flight_resident_weight_bytes);
     }
 
     /// Record bytes whose external handles dropped while retained in flight.
@@ -677,6 +942,19 @@ impl VkBudgetLedger {
             device_local_bytes: self.live_device_local_bytes,
             host_visible_bytes: self.live_host_visible_bytes,
             staging_bytes: self.live_staging_bytes,
+            unique_resident_weight_logical_bytes: self.unique_resident_weight_logical_bytes,
+            unique_resident_weight_physical_bytes: self.unique_resident_weight_physical_bytes,
+            logical_activation_bytes: self.logical_activation_bytes,
+            physical_activation_allocation_bytes: self.physical_activation_allocation_bytes,
+            peak_activation_allocation_bytes: self.peak_activation_allocation_bytes,
+            scratch_bytes: self.scratch_bytes,
+            peak_scratch_bytes: self.peak_scratch_bytes,
+            budget_scratch_bytes: self.max_scratch_bytes,
+            recorded_unsubmitted_bytes: self.recorded_unsubmitted_bytes,
+            peak_recorded_unsubmitted_bytes: self.peak_recorded_unsubmitted_bytes,
+            in_flight_transient_bytes: self.in_flight_transient_bytes,
+            in_flight_resident_weight_bytes: self.in_flight_resident_weight_bytes,
+            isolated_oversized_weight_admissions: self.isolated_oversized_weight_admissions,
             in_flight_bytes: self.in_flight_bytes,
             peak_in_flight_bytes: self.peak_in_flight_bytes,
             deferred_release_bytes: self.deferred_release_bytes,

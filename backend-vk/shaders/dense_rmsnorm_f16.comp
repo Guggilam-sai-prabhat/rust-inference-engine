@@ -1,0 +1,4 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define WEIGHT_DTYPE 2
+#include "dense_rmsnorm_common.glsl"

@@ -58,11 +58,29 @@ impl Default for GpuInspectOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuSelfTestSuite {
+    Foundation,
+    DenseOps,
+}
+
+impl GpuSelfTestSuite {
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "foundation" | "6a" => Some(Self::Foundation),
+            "dense-ops" | "dense_ops" | "dense" | "6b" => Some(Self::DenseOps),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GpuSelfTestOptions {
     pub device: String,
+    pub suite: GpuSelfTestSuite,
     pub elements: u32,
     pub scale: f32,
+    pub subgroup: bool,
     pub allow_software_vulkan: bool,
     pub validation: bool,
     pub json: bool,
@@ -72,10 +90,43 @@ impl Default for GpuSelfTestOptions {
     fn default() -> Self {
         Self {
             device: "auto".into(),
+            suite: GpuSelfTestSuite::Foundation,
             elements: 65_536,
             scale: 1.5,
+            subgroup: false,
             allow_software_vulkan: false,
             validation: false,
+            json: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GpuBenchmarkOptions {
+    pub device: String,
+    pub operator: String,
+    pub dtype: String,
+    pub m: Option<usize>,
+    pub n: Option<usize>,
+    pub k: Option<usize>,
+    pub iters: Option<usize>,
+    pub subgroup: bool,
+    pub allow_software_vulkan: bool,
+    pub json: bool,
+}
+
+impl Default for GpuBenchmarkOptions {
+    fn default() -> Self {
+        Self {
+            device: "auto".into(),
+            operator: "matvec".into(),
+            dtype: "f16".into(),
+            m: None,
+            n: None,
+            k: None,
+            iters: None,
+            subgroup: false,
+            allow_software_vulkan: false,
             json: false,
         }
     }
@@ -229,7 +280,7 @@ pub fn run_devices(opts: DevicesOptions) -> Result<(), Box<dyn std::error::Error
                     for d in devs {
                         let status = if d["eligible_with_current_policy"].as_bool().unwrap_or(false)
                         {
-                            "eligible (compute foundation 6A; full LLM inference NOT YET IMPLEMENTED)"
+                            "eligible (dense tensor ops 6B; full LLM inference NOT YET IMPLEMENTED)"
                         } else {
                             d["ineligible_reason"].as_str().unwrap_or("ineligible")
                         };
@@ -360,7 +411,13 @@ pub fn run_gpu_inspect(opts: GpuInspectOptions) -> Result<(), Box<dyn std::error
     )?;
     writeln!(
         out,
-        "  Engine Implemented: foundation_shaders=[vector_add,vector_scale,copy_bytes] full_llm_inference={}",
+        "  Engine Implemented: foundation_shaders=[vector_add,vector_scale,copy_bytes] dense_ops_f32_f16_bf16={} attention_gqa={} gpu_kv_cache={} quantized={} full_llm_inference={}",
+        report.engine_implemented.dense_linear_f32
+            && report.engine_implemented.dense_linear_f16
+            && report.engine_implemented.dense_linear_bf16,
+        report.engine_implemented.attention_gqa,
+        report.engine_implemented.gpu_kv_cache,
+        report.engine_implemented.quantized_linear,
         report.full_llm_inference_available
     )?;
     Ok(())
@@ -374,13 +431,15 @@ pub fn run_gpu_inspect(_opts: GpuInspectOptions) -> Result<(), Box<dyn std::erro
 #[cfg(feature = "vulkan")]
 pub fn run_gpu_self_test(opts: GpuSelfTestOptions) -> Result<(), Box<dyn std::error::Error>> {
     use engine_backend_vk::{
-        VkBackendConfig, VkDeviceContext, VkDeviceSelector, VkSelfTestConfig, VkValidationConfig,
+        VkBackend, VkBackendConfig, VkDeviceContext, VkDeviceSelector, VkSelfTestConfig,
+        VkValidationConfig,
     };
 
     let selector = VkDeviceSelector::parse_str(&opts.device)?;
     let cfg = VkBackendConfig {
         device_selector: selector,
         allow_software_device: opts.allow_software_vulkan,
+        enable_subgroup_ops_if_supported: opts.subgroup,
         validation: if opts.validation {
             VkValidationConfig::enabled_with_sync()
         } else {
@@ -388,6 +447,63 @@ pub fn run_gpu_self_test(opts: GpuSelfTestOptions) -> Result<(), Box<dyn std::er
         },
         ..VkBackendConfig::default()
     };
+
+    if opts.suite == GpuSelfTestSuite::DenseOps {
+        let backend = VkBackend::try_new(cfg)?;
+        let report = backend.run_dense_ops_self_test()?;
+        let mut out = io::stdout().lock();
+        if opts.json {
+            writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
+            return Ok(());
+        }
+        writeln!(
+            out,
+            "Vulkan GPU Dense-Ops Self-Test: {} on [{}] {} ({}, Vulkan {}, driver={:?})",
+            if report.passed { "PASS" } else { "FAIL" },
+            report.device_index,
+            report.device_name,
+            report.device_kind,
+            report.api_version,
+            report.driver_info
+        )?;
+        writeln!(
+            out,
+            "  Numerical Policy: weights=[{}] activations={} accum={} shader_path={} subgroup_enabled={}",
+            report.tested_weight_dtypes.join(","),
+            report.activation_dtype,
+            report.accumulation_dtype,
+            report.shader_path,
+            report.subgroup_matvec_enabled
+        )?;
+        writeln!(
+            out,
+            "  Parity: mlp_vocab_chain_max_abs={:.3e} qkv_rope_chain_max_abs={:.3e} non_finite={} readbacks={} readback_bytes={} no_intermediate_readback={}",
+            report.chain_max_abs_error,
+            report.rope_chain_max_abs_error,
+            report.non_finite_count,
+            report.host_readbacks_during_chain,
+            report.host_readback_bytes_during_chain,
+            report.no_intermediate_readback_proven
+        )?;
+        let gpu_ms = report
+            .chain_gpu_ns
+            .map(|ns| format!("{:.3} ms", ns as f64 / 1e6))
+            .unwrap_or_else(|| "unavailable".into());
+        writeln!(
+            out,
+            "  Execution: submissions={} dispatches={} barriers={} gpu={} wall={:.3} ms post_live={} B validation={} val_errors={} val_warnings={}",
+            report.chain_submissions,
+            report.chain_dispatches,
+            report.chain_barriers,
+            gpu_ms,
+            report.chain_wall_ns as f64 / 1e6,
+            report.memory_stats_post.live_allocation_bytes,
+            report.validation_enabled,
+            report.validation_errors,
+            report.validation_warnings
+        )?;
+        return Ok(());
+    }
 
     let ctx = VkDeviceContext::new(cfg)?;
     let test_cfg = VkSelfTestConfig {
@@ -467,6 +583,126 @@ pub fn run_gpu_self_test(_opts: GpuSelfTestOptions) -> Result<(), Box<dyn std::e
     Err("`engine gpu self-test` requires a build with the `vulkan` Cargo feature enabled".into())
 }
 
+#[cfg(feature = "vulkan")]
+pub fn run_gpu_benchmark(opts: GpuBenchmarkOptions) -> Result<(), Box<dyn std::error::Error>> {
+    use engine_backend_vk::{
+        VkBackend, VkBackendConfig, VkBenchmarkOperator, VkDenseBenchmarkConfig, VkDeviceSelector,
+    };
+    use engine_format::DType;
+
+    let operator = VkBenchmarkOperator::parse_str(&opts.operator).ok_or_else(|| {
+        format!(
+            "unsupported --operator {:?}; expected one of: matvec, matmul, rmsnorm, rope, swiglu, add, embedding, grouped, chain",
+            opts.operator
+        )
+    })?;
+    let dtype = match opts.dtype.trim().to_ascii_lowercase().as_str() {
+        "f32" => DType::F32,
+        "f16" => DType::F16,
+        "bf16" => DType::BF16,
+        other => {
+            return Err(format!(
+                "unsupported --dtype {other:?}; dense Vulkan benchmarks support f32, f16, bf16"
+            )
+            .into())
+        }
+    };
+
+    let selector = VkDeviceSelector::parse_str(&opts.device)?;
+    let cfg = VkBackendConfig {
+        device_selector: selector,
+        allow_software_device: opts.allow_software_vulkan,
+        enable_subgroup_ops_if_supported: opts.subgroup,
+        ..VkBackendConfig::default()
+    };
+    let backend = VkBackend::try_new(cfg)?;
+    let mut bench_cfg = VkDenseBenchmarkConfig::default_for(operator, dtype);
+    if let Some(m) = opts.m {
+        bench_cfg.m = m;
+    }
+    if let Some(n) = opts.n {
+        bench_cfg.n = n;
+    }
+    if let Some(k) = opts.k {
+        bench_cfg.k = k;
+    }
+    if let Some(iters) = opts.iters {
+        bench_cfg.measure_iters = iters;
+    }
+
+    let report = backend.run_dense_benchmark(&bench_cfg)?;
+    let mut out = io::stdout().lock();
+    if opts.json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
+        return Ok(());
+    }
+
+    let gpu_ms = report
+        .median_gpu_ms
+        .map(|v| format!("{v:.3} ms"))
+        .unwrap_or_else(|| "unavailable".into());
+    let gflops = report
+        .effective_gflops
+        .map(|v| format!("{v:.2} GFLOP/s"))
+        .unwrap_or_else(|| "n/a".into());
+    let bw = report
+        .effective_weight_bandwidth_gb_s
+        .map(|v| format!("{v:.2} GB/s"))
+        .unwrap_or_else(|| "n/a".into());
+
+    writeln!(
+        out,
+        "Vulkan GPU Benchmark [{}] on [{}] {} ({}, Vulkan {})",
+        report.operator,
+        report.device_index,
+        report.device_name,
+        report.device_kind,
+        report.api_version
+    )?;
+    writeln!(
+        out,
+        "  Config: geometry=({}) weight={} act={} accum={} shader={} subgroup={}",
+        report.geometry,
+        report.weight_dtype,
+        report.activation_dtype,
+        report.accumulation_dtype,
+        report.shader_implementation,
+        report.subgroup_ops_enabled
+    )?;
+    writeln!(
+        out,
+        "  Latency: upload={:.3} ms cold_wall={:.3} ms median_wall={:.3} ms p95_wall={:.3} ms median_gpu={}",
+        report.weight_upload_ms,
+        report.cold_first_run_wall_ms,
+        report.median_wall_ms,
+        report.p95_wall_ms,
+        gpu_ms
+    )?;
+    writeln!(
+        out,
+        "  Throughput: effective={} effective_bw={} subs/iter={:.2} dispatches/iter={:.2} readback={} B",
+        gflops,
+        bw,
+        report.submissions_per_iter,
+        report.dispatches_per_iter,
+        report.readback_bytes_total
+    )?;
+    writeln!(
+        out,
+        "  Memory: weight_logical={} B weight_physical={} B peak_live={} B post_live={} B",
+        report.unique_weight_logical_bytes,
+        report.unique_weight_physical_bytes,
+        report.peak_live_allocation_bytes,
+        report.memory_stats_post.live_allocation_bytes
+    )?;
+    Ok(())
+}
+
+#[cfg(not(feature = "vulkan"))]
+pub fn run_gpu_benchmark(_opts: GpuBenchmarkOptions) -> Result<(), Box<dyn std::error::Error>> {
+    Err("`engine gpu benchmark` requires a build with the `vulkan` Cargo feature enabled".into())
+}
+
 /// Fail-closed entry point for `engine generate --backend vulkan`.
 ///
 /// Validates Vulkan initialization and device selection, runs fail-closed
@@ -511,11 +747,11 @@ pub fn run_generate_vulkan_fail_closed(
     };
 
     Err(format!(
-        "Vulkan compute infrastructure (Runtime 6A) is available on device #{} ({:?}, {}, Vulkan {}), \
-         but full GPU LLM model execution is not yet implemented (scheduled for Runtime 6B+). \
+        "Vulkan dense tensor operators (Runtime 6B) are available on device #{} ({:?}, {}, Vulkan {}), \
+         but full GPU LLM model execution (GPU attention and GPU KV cache) is not yet implemented (scheduled for Runtime 6C). \
          Preflight failed closed as required ({preflight_err}). \
          Refusing silent CPU fallback; run with `--backend cpu` (the default) for full model generation, \
-         or run `engine gpu self-test --device {}` to verify Vulkan compute infrastructure.",
+         or run `engine gpu self-test --device {} --suite dense-ops` to verify dense Vulkan operators.",
         info.index, info.name, info.kind, info.api_version, info.index
     )
     .into())

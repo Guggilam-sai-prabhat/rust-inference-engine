@@ -7,7 +7,7 @@ use crate::device::VkDeviceCore;
 use crate::error::{VkBackendError, VkResult};
 use crate::memory::{
     align_non_coherent_range, align_up, lcm_alignment, select_memory_type, BackingReservation,
-    VkBudgetLedger, VkMemoryLocation, VkMemoryStats,
+    VkBudgetLedger, VkBufferRole, VkMemoryLocation, VkMemoryStats,
 };
 use ash::vk;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -159,9 +159,14 @@ pub struct VkMemoryManager {
 }
 
 impl VkMemoryManager {
-    pub(crate) fn new(core: Arc<VkDeviceCore>, budget: VkMemoryBudgetConfig) -> Self {
-        let ledger = VkBudgetLedger::new(
+    pub(crate) fn new(
+        core: Arc<VkDeviceCore>,
+        budget: VkMemoryBudgetConfig,
+        max_scratch_bytes: u64,
+    ) -> Self {
+        let ledger = VkBudgetLedger::with_scratch_budget(
             budget,
+            max_scratch_bytes,
             &core.info.memory_heaps,
             core.info.capabilities.limits.max_memory_allocation_count,
         );
@@ -209,6 +214,7 @@ impl VkMemoryManager {
         buffer: vk::Buffer,
         logical_size: u64,
         location: VkMemoryLocation,
+        role: VkBufferRole,
     ) -> VkResult<VkAllocation> {
         self.core.ensure_usable("allocate_for_buffer")?;
         let start = Instant::now();
@@ -427,9 +433,10 @@ impl VkMemoryManager {
             chosen.expect("chosen allocation present");
 
         // Record live suballocation in ledger before binding; rollback on failure.
-        if let Err(err) = guard.ledger.record_live_allocation(
+        if let Err(err) = guard.ledger.record_live_allocation_with_role(
             mem_type.heap_index,
             location,
+            role,
             logical_size,
             aligned_size,
         ) {
@@ -444,9 +451,10 @@ impl VkMemoryManager {
         // - On failure, we roll back both the ledger and suballocation cleanly.
         #[allow(unsafe_code)]
         if let Err(e) = unsafe { self.core.device.bind_buffer_memory(buffer, memory, offset) } {
-            guard.ledger.release_live_allocation(
+            guard.ledger.release_live_allocation_with_role(
                 mem_type.heap_index,
                 location,
+                role,
                 logical_size,
                 aligned_size,
             );
@@ -469,6 +477,7 @@ impl VkMemoryManager {
             memory,
             memory_type: mem_type,
             location,
+            role,
             offset,
             logical_size,
             aligned_size,
@@ -484,17 +493,36 @@ impl VkMemoryManager {
         }
     }
 
-    pub(crate) fn add_in_flight_bytes(&self, bytes: u64) -> VkResult<()> {
+    pub(crate) fn add_recorded_unsubmitted_bytes(&self, bytes: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.ledger.add_recorded_unsubmitted(bytes);
+        }
+    }
+
+    pub(crate) fn remove_recorded_unsubmitted_bytes(&self, bytes: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.ledger.remove_recorded_unsubmitted(bytes);
+        }
+    }
+
+    pub(crate) fn add_in_flight_bytes(
+        &self,
+        bytes: u64,
+        role: VkBufferRole,
+        allow_isolated_oversized_weight: bool,
+    ) -> VkResult<()> {
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| VkBackendError::InternalState("allocator mutex poisoned".into()))?;
-        guard.ledger.add_in_flight(bytes)
+        guard
+            .ledger
+            .add_in_flight_with_role(bytes, role, allow_isolated_oversized_weight)
     }
 
-    pub(crate) fn remove_in_flight_bytes(&self, bytes: u64) {
+    pub(crate) fn remove_in_flight_bytes(&self, bytes: u64, role: VkBufferRole) {
         if let Ok(mut guard) = self.inner.lock() {
-            guard.ledger.remove_in_flight(bytes);
+            guard.ledger.remove_in_flight_with_role(bytes, role);
         }
     }
 
@@ -545,9 +573,10 @@ impl VkMemoryManager {
 
     fn release_allocation(&self, alloc: &VkAllocation) {
         if let Ok(mut guard) = self.inner.lock() {
-            guard.ledger.release_live_allocation(
+            guard.ledger.release_live_allocation_with_role(
                 alloc.memory_type.heap_index,
                 alloc.location,
+                alloc.role,
                 alloc.logical_size,
                 alloc.aligned_size,
             );
@@ -588,6 +617,7 @@ pub struct VkAllocation {
     memory: vk::DeviceMemory,
     memory_type: VkMemoryTypeInfo,
     location: VkMemoryLocation,
+    role: VkBufferRole,
     offset: u64,
     logical_size: u64,
     aligned_size: u64,

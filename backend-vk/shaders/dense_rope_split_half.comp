@@ -1,0 +1,105 @@
+#version 450
+
+// Portable Vulkan 1.2 canonical split-half rotary position embedding (RoPE).
+// Input/Output layout: [seq_len, num_heads, head_dim] contiguous row-major FP32.
+// Uses bounded device-resident inv_freq[head_dim / 2] (exact host FP32 values)
+// and computes cos/sin natively on the GPU for arbitrary absolute positions.
+//
+// For pair index i in 0..head_dim/2 at absolute position pos = start_pos + t:
+//   angle = float(pos) * inv_freq[i]
+//   out[..., i]          = x0 * cos(angle) - x1 * sin(angle)
+//   out[..., i + half]   = x1 * cos(angle) + x0 * sin(angle)
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputX {
+    float x_data[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer InvFreq {
+    float inv_freq[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer OutputY {
+    float out_data[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint seq_len;
+    uint num_heads;
+    uint head_dim;
+    uint start_pos;
+    uint x_offset;
+    uint grid_x;
+} pc;
+
+void main() {
+    uint half_dim = pc.head_dim >> 1u;
+    uint total_pairs = pc.seq_len * pc.num_heads * half_dim;
+    uint wg = gl_WorkGroupID.y * pc.grid_x + gl_WorkGroupID.x;
+    uint idx = wg * 256u + gl_LocalInvocationID.x;
+    if (idx >= total_pairs) {
+        return;
+    }
+
+    uint i = idx % half_dim;
+    uint head_tok = idx / half_dim;
+    uint h = head_tok % pc.num_heads;
+    uint t = head_tok / pc.num_heads;
+    uint pos = pc.start_pos + t;
+
+    // Portable quadrant-reduced FP32 sin/cos using exact 5-bit Cody-Waite
+    // reduction modulo pi/2 into [-pi/4, +pi/4] and degree-9/10 polynomials.
+    // Eliminates vendor SFU trig divergence (e.g. Intel Gen9.5 ~2e-5 LUT error
+    // and large-angle fast range reduction drift up to 131K+ context positions).
+    const float INV_HALF_PI = 0.6366197723675814;
+    const float HALF_PI_C0  = 1.5625;                         // 25 / 16 (5-bit)
+    const float HALF_PI_C1  = 0.00830078125;                  // 17 / 2048 (5-bit)
+    const float HALF_PI_C2  = -0.0000045299530029296875;      // -19 / 4194304 (5-bit)
+    const float HALF_PI_C3  = 0.00000007450580596923828125;   // 5 / 67108864 (3-bit)
+    const float HALF_PI_C4  = 9.920935796803e-10;             // residual
+
+    float angle = float(pos) * inv_freq[i];
+    float jf = floor(angle * INV_HALF_PI + 0.5);
+    uint q = uint(jf) & 3u;
+
+    precise float r = angle - jf * HALF_PI_C0;
+    r = r - jf * HALF_PI_C1;
+    r = r - jf * HALF_PI_C2;
+    r = r - jf * HALF_PI_C3;
+    r = r - jf * HALF_PI_C4;
+
+    float r2 = r * r;
+    float s_poly = r + r * r2 * (-1.66666667e-1
+        + r2 * (8.33333333e-3
+        + r2 * (-1.98412698e-4
+        + r2 * 2.75573192e-6)));
+    float c_poly = 1.0 + r2 * (-0.5
+        + r2 * (4.16666667e-2
+        + r2 * (-1.38888889e-3
+        + r2 * (2.48015873e-5
+        - r2 * 2.75573192e-7))));
+
+    float c;
+    float s;
+    if (q == 0u) {
+        c = c_poly;
+        s = s_poly;
+    } else if (q == 1u) {
+        c = -s_poly;
+        s = c_poly;
+    } else if (q == 2u) {
+        c = -c_poly;
+        s = -s_poly;
+    } else {
+        c = s_poly;
+        s = -c_poly;
+    }
+
+    uint base = (t * pc.num_heads + h) * pc.head_dim;
+    float x0 = x_data[pc.x_offset + base + i];
+    float x1 = x_data[pc.x_offset + base + i + half_dim];
+
+    out_data[base + i] = x0 * c - x1 * s;
+    out_data[base + i + half_dim] = x1 * c + x0 * s;
+}

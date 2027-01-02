@@ -257,7 +257,9 @@ pub struct VkEnabledRuntimeFeatures {
     pub validation_layers: bool,
     pub synchronization_validation: bool,
     pub gpu_assisted_validation: bool,
-    // Explicitly false in Runtime 6A baseline (portable FP32 compute only)
+    /// Opt-in Vulkan 1.1+ compute subgroup arithmetic (`subgroupAdd`, `subgroup_size == 32`).
+    pub subgroup_arithmetic_compute: bool,
+    // Explicitly false in Runtime 6B baseline (portable FP32 compute + packed u32 16-bit weights)
     pub storage_buffer_16bit_access: bool,
     pub storage_buffer_8bit_access: bool,
     pub shader_float16: bool,
@@ -274,35 +276,98 @@ pub struct VkImplementedCapabilities {
     pub foundation_vector_add_f32: bool,
     pub foundation_vector_scale_f32: bool,
     pub foundation_copy_words_u32: bool,
+    pub dense_weight_upload: bool,
+    pub dense_embedding_lookup: bool,
+    pub dense_matvec: bool,
+    pub dense_matmul: bool,
     pub dense_linear_f32: bool,
     pub dense_linear_f16: bool,
-    pub quantized_linear: bool,
+    pub dense_linear_bf16: bool,
+    pub dense_linear_grouped: bool,
+    pub dense_linear_batch: bool,
     pub rms_norm: bool,
     pub rope_split_half: bool,
     pub swiglu: bool,
+    pub residual_add: bool,
+    pub metadata_reshape: bool,
+    pub slice_last_row: bool,
+    pub zeros_fill: bool,
+    pub explicit_host_readback: bool,
+    pub optional_subgroup_matvec: bool,
+    pub quantized_linear: bool,
     pub attention_gqa: bool,
     pub gpu_kv_cache: bool,
     pub moe_routing_and_experts: bool,
+    pub streaming_weight_residency: bool,
     pub full_llm_inference: bool,
 }
 
 impl VkImplementedCapabilities {
-    /// Exact Runtime Milestone 6A implementation matrix: only foundation compute
-    /// verification shaders are implemented; LLM inference operators are NOT implemented.
+    /// Historical Runtime Milestone 6A implementation matrix (foundation shaders only).
     pub const fn runtime_6a() -> Self {
         Self {
             foundation_vector_add_f32: true,
             foundation_vector_scale_f32: true,
             foundation_copy_words_u32: true,
+            dense_weight_upload: false,
+            dense_embedding_lookup: false,
+            dense_matvec: false,
+            dense_matmul: false,
             dense_linear_f32: false,
             dense_linear_f16: false,
-            quantized_linear: false,
+            dense_linear_bf16: false,
+            dense_linear_grouped: false,
+            dense_linear_batch: false,
             rms_norm: false,
             rope_split_half: false,
             swiglu: false,
+            residual_add: false,
+            metadata_reshape: false,
+            slice_last_row: false,
+            zeros_fill: false,
+            explicit_host_readback: false,
+            optional_subgroup_matvec: false,
+            quantized_linear: false,
             attention_gqa: false,
             gpu_kv_cache: false,
             moe_routing_and_experts: false,
+            streaming_weight_residency: false,
+            full_llm_inference: false,
+        }
+    }
+
+    /// Exact Runtime Milestone 6B implementation matrix: dense FP32-activation operators
+    /// over F32/F16/BF16 dense weights are implemented; attention, GPU KV cache,
+    /// quantized block shaders, MoE, streaming residency, and full LLM inference remain
+    /// explicitly unimplemented (`false`).
+    pub const fn runtime_6b() -> Self {
+        Self {
+            foundation_vector_add_f32: true,
+            foundation_vector_scale_f32: true,
+            foundation_copy_words_u32: true,
+            dense_weight_upload: true,
+            dense_embedding_lookup: true,
+            dense_matvec: true,
+            dense_matmul: true,
+            dense_linear_f32: true,
+            dense_linear_f16: true,
+            dense_linear_bf16: true,
+            dense_linear_grouped: true,
+            dense_linear_batch: true,
+            rms_norm: true,
+            rope_split_half: true,
+            swiglu: true,
+            residual_add: true,
+            metadata_reshape: true,
+            slice_last_row: true,
+            zeros_fill: true,
+            explicit_host_readback: true,
+            optional_subgroup_matvec: true,
+            quantized_linear: false,
+            attention_gqa: false,
+            gpu_kv_cache: false,
+            moe_routing_and_experts: false,
+            streaming_weight_residency: false,
             full_llm_inference: false,
         }
     }
@@ -609,6 +674,14 @@ pub fn admit_runtime_features(
         .is_some_and(|q| q.timestamp_valid_bits > 0)
         && device.capabilities.limits.timestamp_period_ns > 0.0;
 
+    let subgroup_arithmetic_compute = config.enable_subgroup_ops_if_supported
+        && device
+            .capabilities
+            .hardware_supported
+            .subgroup_compute_supported
+        && device.capabilities.hardware_supported.subgroup_arithmetic
+        && device.capabilities.hardware_supported.subgroup_size == 32;
+
     Ok(VkEnabledRuntimeFeatures {
         baseline_vulkan_1_2_compute: true,
         timeline_semaphore: config.enable_timeline_semaphore_if_supported
@@ -619,6 +692,7 @@ pub fn admit_runtime_features(
         validation_layers: validation_active,
         synchronization_validation: sync_validation_active,
         gpu_assisted_validation: gpu_assisted_active,
+        subgroup_arithmetic_compute,
         storage_buffer_16bit_access: false,
         storage_buffer_8bit_access: false,
         shader_float16: false,

@@ -98,6 +98,13 @@ impl ExecutionCapabilities {
             || !self.supported_linear_block_encodings.is_empty()
             || !self.supported_norm_block_encodings.is_empty()
     }
+
+    /// Returns `true` when this backend advertises full decoder model execution
+    /// readiness (including attention and KV-cache context support, not merely
+    /// partial standalone tensor operators).
+    pub const fn supports_full_model_execution(&self) -> bool {
+        self.max_context_len > 0
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

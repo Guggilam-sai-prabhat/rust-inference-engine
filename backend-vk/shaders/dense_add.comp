@@ -1,0 +1,35 @@
+#version 450
+
+// Portable Vulkan 1.2 FP32 elementwise residual addition with view offsets.
+// Output[i] = a[a_offset + i] + b[b_offset + i] with NoContraction semantics.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputA {
+    float a_data[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer InputB {
+    float b_data[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer Output {
+    float out_data[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint element_count;
+    uint a_offset;
+    uint b_offset;
+    uint grid_x;
+} pc;
+
+void main() {
+    uint wg = gl_WorkGroupID.y * pc.grid_x + gl_WorkGroupID.x;
+    uint idx = wg * 256u + gl_LocalInvocationID.x;
+    if (idx >= pc.element_count) {
+        return;
+    }
+    precise float sum = a_data[pc.a_offset + idx] + b_data[pc.b_offset + idx];
+    out_data[idx] = sum;
+}

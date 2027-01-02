@@ -128,6 +128,12 @@ pub enum VkBackendError {
     #[error("Vulkan inference operation {op:?} is not yet implemented: {detail}")]
     UnsupportedInferenceOperation { op: &'static str, detail: String },
 
+    #[error("Vulkan execution scope conflict: {0}")]
+    ExecutionScopeConflict(String),
+
+    #[error("{op}: invalid tensor state: {message}")]
+    InvalidTensorState { op: &'static str, message: String },
+
     #[error("Vulkan backend internal synchronization error: {0}")]
     InternalState(String),
 }
@@ -178,6 +184,13 @@ impl From<VkBackendError> for BackendError {
                     message: format!("unsupported Vulkan inference operation: {detail}"),
                 }
             }
+            VkBackendError::InvalidTensorState { op, message } => {
+                BackendError::Execution { op, message }
+            }
+            VkBackendError::ExecutionScopeConflict(message) => BackendError::Execution {
+                op: "vulkan.execution_scope",
+                message,
+            },
             other => BackendError::Execution {
                 op: "vulkan",
                 message: other.to_string(),

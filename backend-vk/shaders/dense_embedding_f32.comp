@@ -1,0 +1,42 @@
+#version 450
+
+// Portable Vulkan 1.2 dense F32 embedding lookup.
+// Output[pos, col] = Table[token_ids[pos], col].
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer EmbeddingTable {
+    float table_data[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer TokenIds {
+    uint token_ids[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer Output {
+    float out_data[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint seq_len;
+    uint hidden_size;
+    uint vocab_size;
+    uint grid_x;
+} pc;
+
+void main() {
+    uint total = pc.seq_len * pc.hidden_size;
+    uint wg = gl_WorkGroupID.y * pc.grid_x + gl_WorkGroupID.x;
+    uint idx = wg * 256u + gl_LocalInvocationID.x;
+    if (idx >= total) {
+        return;
+    }
+    uint pos = idx / pc.hidden_size;
+    uint col = idx - pos * pc.hidden_size;
+    uint tok = token_ids[pos];
+    if (tok >= pc.vocab_size) {
+        out_data[idx] = 0.0;
+        return;
+    }
+    out_data[idx] = table_data[tok * pc.hidden_size + col];
+}

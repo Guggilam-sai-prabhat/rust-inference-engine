@@ -18,8 +18,9 @@ use engine_models::{
 use engine_sampler::{SamplingConfig, StopConfig};
 use engine_tokenizer::{ChatMessage, Tokenizer};
 use gpu::{
-    run_devices, run_generate_vulkan_fail_closed, run_gpu_inspect, run_gpu_self_test,
-    DeviceBackendFilter, DevicesOptions, GpuInspectOptions, GpuSelfTestOptions,
+    run_devices, run_generate_vulkan_fail_closed, run_gpu_benchmark, run_gpu_inspect,
+    run_gpu_self_test, DeviceBackendFilter, DevicesOptions, GpuBenchmarkOptions, GpuInspectOptions,
+    GpuSelfTestOptions, GpuSelfTestSuite,
 };
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -35,8 +36,12 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
        engine devices [--backend <all|cpu|vulkan>] [--allow-software-vulkan] [--json]
        engine gpu inspect [--device <auto|INDEX|UUID>] [--allow-software-vulkan]
                           [--validation] [--json]
-       engine gpu self-test [--device <auto|INDEX|UUID>] [--elements <N>] [--scale <F>]
+       engine gpu self-test [--device <auto|INDEX|UUID>] [--suite <foundation|dense-ops>]
+                            [--elements <N>] [--scale <F>] [--subgroup]
                             [--allow-software-vulkan] [--validation] [--json]
+       engine gpu benchmark [--device <auto|INDEX|UUID>] [--operator <OP>]
+                            [--dtype <f32|f16|bf16>] [--m <N>] [--n <N>] [--k <N>]
+                            [--iters <N>] [--subgroup] [--allow-software-vulkan] [--json]
        engine generate --model <RIF> --prompt <TEXT> [--backend <cpu|vulkan>]
                        [--device <auto|INDEX|UUID>] [--allow-software-vulkan]
                        [--system <TEXT>] [--chat]
@@ -135,6 +140,7 @@ enum CommandArgs {
     Devices(DevicesOptions),
     GpuInspect(GpuInspectOptions),
     GpuSelfTest(GpuSelfTestOptions),
+    GpuBenchmark(GpuBenchmarkOptions),
 }
 
 struct Arguments {
@@ -179,7 +185,7 @@ fn parse_gpu_args(
 ) -> Result<Option<CommandArgs>, String> {
     let sub = args
         .next()
-        .ok_or("expected gpu subcommand: inspect or self-test")?;
+        .ok_or("expected gpu subcommand: inspect, self-test, or benchmark")?;
     if sub == "--help" || sub == "-h" {
         return Ok(None);
     }
@@ -211,6 +217,7 @@ fn parse_gpu_args(
     if sub == "self-test" {
         let mut opts = GpuSelfTestOptions::default();
         let mut device_set = false;
+        let mut suite_set = false;
         let mut elements_set = false;
         let mut scale_set = false;
         while let Some(flag) = args.next() {
@@ -220,6 +227,7 @@ fn parse_gpu_args(
             match flag.to_str() {
                 Some("--json") => opts.json = true,
                 Some("--validation") => opts.validation = true,
+                Some("--subgroup") => opts.subgroup = true,
                 Some("--allow-software-vulkan") => opts.allow_software_vulkan = true,
                 Some("--device") if !device_set => {
                     let value = args
@@ -228,6 +236,16 @@ fn parse_gpu_args(
                         .ok_or("--device requires a value")?;
                     opts.device = value.to_str().ok_or("--device requires UTF-8")?.to_string();
                     device_set = true;
+                }
+                Some("--suite") if !suite_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--suite requires a value")?;
+                    let raw = value.to_str().ok_or("--suite requires UTF-8")?;
+                    opts.suite = GpuSelfTestSuite::parse_str(raw)
+                        .ok_or("--suite requires one of: foundation, dense-ops")?;
+                    suite_set = true;
                 }
                 Some("--elements") if !elements_set => {
                     let value = args
@@ -259,7 +277,7 @@ fn parse_gpu_args(
                     opts.scale = s;
                     scale_set = true;
                 }
-                Some(dup @ ("--device" | "--elements" | "--scale")) => {
+                Some(dup @ ("--device" | "--suite" | "--elements" | "--scale")) => {
                     return Err(format!("duplicate option {dup}"))
                 }
                 _ => return Err(format!("unexpected option {flag:?} for \"gpu self-test\"")),
@@ -267,8 +285,154 @@ fn parse_gpu_args(
         }
         return Ok(Some(CommandArgs::GpuSelfTest(opts)));
     }
+    if sub == "benchmark" {
+        let mut opts = GpuBenchmarkOptions::default();
+        let mut device_set = false;
+        let mut op_set = false;
+        let mut dtype_set = false;
+        let mut m_set = false;
+        let mut n_set = false;
+        let mut k_set = false;
+        let mut iters_set = false;
+        while let Some(flag) = args.next() {
+            if flag == "--help" || flag == "-h" {
+                return Ok(None);
+            }
+            match flag.to_str() {
+                Some("--json") => opts.json = true,
+                Some("--subgroup") => opts.subgroup = true,
+                Some("--allow-software-vulkan") => opts.allow_software_vulkan = true,
+                Some("--device") if !device_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--device requires a value")?;
+                    opts.device = value.to_str().ok_or("--device requires UTF-8")?.to_string();
+                    device_set = true;
+                }
+                Some("--operator") if !op_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--operator requires a value")?;
+                    let raw = value.to_str().ok_or("--operator requires UTF-8")?;
+                    if !matches!(
+                        raw.trim().to_ascii_lowercase().as_str(),
+                        "matvec"
+                            | "gemv"
+                            | "matmul"
+                            | "gemm"
+                            | "rmsnorm"
+                            | "rms_norm"
+                            | "rms-norm"
+                            | "rope"
+                            | "rope_split_half"
+                            | "rope-split-half"
+                            | "swiglu"
+                            | "add"
+                            | "residual"
+                            | "embedding"
+                            | "embedding_lookup"
+                            | "grouped"
+                            | "linear_grouped"
+                            | "chain"
+                            | "dense_chain"
+                    ) {
+                        return Err(format!(
+                            "unsupported --operator '{raw}' (expected: matvec, matmul, rmsnorm, rope, swiglu, add, embedding, grouped, chain)"
+                        ));
+                    }
+                    opts.operator = raw.to_string();
+                    op_set = true;
+                }
+                Some("--dtype") if !dtype_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--dtype requires a value")?;
+                    let raw = value.to_str().ok_or("--dtype requires UTF-8")?;
+                    if !matches!(
+                        raw.trim().to_ascii_lowercase().as_str(),
+                        "f32" | "f16" | "bf16"
+                    ) {
+                        return Err(format!(
+                            "unsupported --dtype '{raw}' (expected: f32, f16, bf16)"
+                        ));
+                    }
+                    opts.dtype = raw.to_string();
+                    dtype_set = true;
+                }
+                Some("--m") if !m_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--m requires a value")?;
+                    let v = value
+                        .to_str()
+                        .ok_or("--m requires UTF-8")?
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&x| x > 0)
+                        .ok_or("--m requires a positive integer")?;
+                    opts.m = Some(v);
+                    m_set = true;
+                }
+                Some("--n") if !n_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--n requires a value")?;
+                    let v = value
+                        .to_str()
+                        .ok_or("--n requires UTF-8")?
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&x| x > 0)
+                        .ok_or("--n requires a positive integer")?;
+                    opts.n = Some(v);
+                    n_set = true;
+                }
+                Some("--k") if !k_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--k requires a value")?;
+                    let v = value
+                        .to_str()
+                        .ok_or("--k requires UTF-8")?
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&x| x > 0)
+                        .ok_or("--k requires a positive integer")?;
+                    opts.k = Some(v);
+                    k_set = true;
+                }
+                Some("--iters") if !iters_set => {
+                    let value = args
+                        .next_if(|v| !v.to_string_lossy().starts_with("--") && v != "-h")
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--iters requires a value")?;
+                    let v = value
+                        .to_str()
+                        .ok_or("--iters requires UTF-8")?
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&x| x > 0)
+                        .ok_or("--iters requires a positive integer")?;
+                    opts.iters = Some(v);
+                    iters_set = true;
+                }
+                Some(
+                    dup @ ("--device" | "--operator" | "--dtype" | "--m" | "--n" | "--k"
+                    | "--iters"),
+                ) => return Err(format!("duplicate option {dup}")),
+                _ => return Err(format!("unexpected option {flag:?} for \"gpu benchmark\"")),
+            }
+        }
+        return Ok(Some(CommandArgs::GpuBenchmark(opts)));
+    }
     Err(format!(
-        "unknown gpu subcommand {sub:?}; expected inspect or self-test"
+        "unknown gpu subcommand {sub:?}; expected inspect, self-test, or benchmark"
     ))
 }
 
@@ -1171,6 +1335,7 @@ fn main() -> ExitCode {
         CommandArgs::Devices(opts) => run_devices(opts),
         CommandArgs::GpuInspect(opts) => run_gpu_inspect(opts),
         CommandArgs::GpuSelfTest(opts) => run_gpu_self_test(opts),
+        CommandArgs::GpuBenchmark(opts) => run_gpu_benchmark(opts),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

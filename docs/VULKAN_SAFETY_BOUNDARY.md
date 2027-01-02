@@ -1,8 +1,8 @@
 # Vulkan Safety Boundary Architecture (`engine-backend-vk`)
 
-**Milestone:** Runtime Milestone 6A — Native Vulkan Backend Foundation  
+**Milestone:** Runtime Milestones 6A & 6B — Native Vulkan Foundation & Dense Tensor Operators  
 **Crate Scope:** `backend-vk/` (`engine-backend-vk`)  
-**Workspace Policy:** All 13 existing `#![forbid(unsafe_code)]` crates remain `#![forbid(unsafe_code)]`. `engine-cpu-kernels` and `engine-weights` (including the unapproved experimental mapped-storage gate) remain completely untouched.
+**Workspace Policy:** All 13 existing `#![forbid(unsafe_code)]` crates remain `#![forbid(unsafe_code)]` (including `engine-backend`, `engine-models`, `engine-cli`, `engine-conformance`). `engine-cpu-kernels` and `engine-weights` remain untouched.
 
 ---
 
@@ -28,7 +28,10 @@
 - `staging.rs` — bounded reusable `VkStagingPool` & `VkStagingBuffer`
 - `transfer.rs` — `VkTransferEngine` chunked upload/download/copy orchestration
 - `diagnostics.rs` — `VkDeviceContext` facade, inspection reports, end-to-end GPU self-test
-- `backend.rs` — fail-closed `engine_backend::Backend` adapter (`VkBackend`)
+- `tensor.rs` — `VkTensor`, `VkWeight`, `VkActivationPool`, aligned view binding, dense padding accounting (**0 unsafe blocks**)
+- `scope.rs` — `VkExecutionScopeManager`, `VkExecutionScopeGuard`, dependency barrier tracking, auto-flushing (**0 unsafe blocks**)
+- `benchmark.rs` — reproducible dense GPU operator benchmark runner (**0 unsafe blocks**)
+- `backend.rs` — Runtime 6B dense `engine_backend::Backend` implementation + fail-closed full-model gate (**0 unsafe blocks**)
 
 ### Audited FFI Modules (Targeted `#[allow(unsafe_code)]` with `// SAFETY:` Proof Blocks)
 1. **`instance.rs`**: Dynamic loader (`ash::Entry::load`), headless `vkCreateInstance`, physical device queries, optional `VK_EXT_debug_utils` messenger + `catch_unwind` callback, ordered `Drop` (messenger destroyed & `Arc::from_raw` reclaimed strictly before `vkDestroyInstance`).
@@ -36,11 +39,11 @@
 3. **`allocator.rs`**: `vkGetBufferMemoryRequirements2`, `vkAllocateMemory`, `vkMapMemory`, `vkBindBufferMemory`, `vkFlushMappedMemoryRanges`, `vkInvalidateMappedMemoryRanges`, bounded `ptr::copy_nonoverlapping`, `vkUnmapMemory`, `vkFreeMemory`.
 4. **`buffer.rs`**: `vkCreateBuffer` (never called for 0-byte buffers), `vkDestroyBuffer` strictly prior to dropping backing `VkAllocation`.
 5. **`shader.rs`**: `vkCreateShaderModule` (only after `validate_spirv_bytes` framing/alignment/version validation), `vkDestroyShaderModule`.
-6. **`descriptor.rs`**: `vkCreateDescriptorPool`, `vkAllocateDescriptorSets`, `vkUpdateDescriptorSets` (only on freshly allocated or post-completion recycled sets), `vkDestroyDescriptorPool`.
-7. **`pipeline.rs`**: `vkCreateDescriptorSetLayout`, `vkCreatePipelineLayout`, `vkCreateComputePipelines`, ordered `Drop` (`pipeline` -> `pipeline_layout` -> `descriptor_set_layout`).
+6. **`descriptor.rs`**: `vkCreateDescriptorSetLayout` (canonical per `storage_buffer_count`, destroyed strictly AFTER pools in `Drop` to satisfy `VUID-VkWriteDescriptorSet-dstSet-00320`), `vkCreateDescriptorPool`, `vkAllocateDescriptorSets`, `vkUpdateDescriptorSets`, `vkDestroyDescriptorPool`, `vkDestroyDescriptorSetLayout`.
+7. **`pipeline.rs`**: `vkCreatePipelineLayout`, `vkCreateComputePipelines`, ordered `Drop` (`pipeline` -> `pipeline_layout`, borrowing canonical `VkDescriptorSetLayout` from `Arc<VkDescriptorManager>`).
 8. **`sync.rs`**: `vkCreateSemaphore` (optional Vulkan 1.2 timeline semaphore), `vkGetSemaphoreCounterValue`, `vkDestroySemaphore`.
 9. **`profiler.rs`**: `vkCreateQueryPool` (`TIMESTAMP`), `vkGetQueryPoolResults` (only after fence completion), `vkDestroyQueryPool`.
-10. **`command.rs`**: `vkCreateCommandPool`, `vkAllocateCommandBuffers`, `vkBeginCommandBuffer`, `vkCmdCopyBuffer`, `vkCmdPipelineBarrier`, `vkCmdBindPipeline`, `vkCmdBindDescriptorSets`, `vkCmdPushConstants`, `vkCmdDispatch`, `vkCmdResetQueryPool`, `vkCmdWriteTimestamp`, `vkEndCommandBuffer`, `vkQueueSubmit`, `vkWaitForFences`, `vkGetFenceStatus`, `vkResetCommandBuffer`, `vkResetFences`, ordered `Drop`.
+10. **`command.rs`**: `vkCreateCommandPool`, `vkAllocateCommandBuffers`, `vkBeginCommandBuffer`, `vkCmdCopyBuffer`, `vkCmdFillBuffer` (added in Runtime 6B for `zeros`, bounds & 4-byte alignment validated), `vkCmdPipelineBarrier`, `vkCmdBindPipeline`, `vkCmdBindDescriptorSets`, `vkCmdPushConstants`, `vkCmdDispatch`, `vkCmdResetQueryPool`, `vkCmdWriteTimestamp`, `vkEndCommandBuffer`, `vkQueueSubmit` (with optional timeline wait/signal), `vkWaitForFences`, `vkGetFenceStatus`, `vkResetCommandBuffer`, `vkResetFences`, ordered `Drop`.
 
 ---
 

@@ -1,0 +1,49 @@
+#version 450
+
+// Portable Vulkan 1.2 SwiGLU elementwise activation.
+// Output[i] = silu(gate[gate_offset + i]) * up[up_offset + i]
+// where silu(g) = g / (1.0 + exp(-g)), with overflow-safe clamping outside
+// IEEE-754 binary32 exp() finite range (|g| >= 88.73).
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer GateBuf {
+    float gate_data[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer UpBuf {
+    float up_data[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer OutputBuf {
+    float out_data[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint element_count;
+    uint gate_offset;
+    uint up_offset;
+    uint grid_x;
+} pc;
+
+void main() {
+    uint wg = gl_WorkGroupID.y * pc.grid_x + gl_WorkGroupID.x;
+    uint idx = wg * 256u + gl_LocalInvocationID.x;
+    if (idx >= pc.element_count) {
+        return;
+    }
+
+    float g = gate_data[pc.gate_offset + idx];
+    float u = up_data[pc.up_offset + idx];
+    float silu;
+    if (isnan(g) || isinf(g)) {
+        silu = g / (1.0 + exp(-g));
+    } else if (g <= -88.73) {
+        silu = -0.0;
+    } else if (g >= 88.73) {
+        silu = g;
+    } else {
+        silu = g / (1.0 + exp(-g));
+    }
+    out_data[idx] = silu * u;
+}

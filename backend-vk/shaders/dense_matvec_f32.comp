@@ -1,0 +1,4 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define WEIGHT_DTYPE 1
+#include "dense_matvec_common.glsl"

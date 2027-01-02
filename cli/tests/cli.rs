@@ -989,4 +989,36 @@ fn cli_devices_cpu_json_and_gpu_argument_validation_work_without_gpu() {
         .code(),
         Some(2)
     );
+    assert_eq!(
+        cli(&[
+            "generate",
+            "--model",
+            "x.rif",
+            "--prompt",
+            "hi",
+            "--backend",
+            "vulkan",
+            "--gpu-memory-budget",
+            "0"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(
+        cli(&[
+            "generate",
+            "--model",
+            "x.rif",
+            "--prompt",
+            "hi",
+            "--max-new-tokens",
+            "4",
+            "--max-tokens",
+            "8"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
 }

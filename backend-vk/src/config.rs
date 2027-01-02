@@ -32,13 +32,17 @@ pub const DEFAULT_SUBMISSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// Default bounded in-memory compute pipeline cache capacity.
 pub const DEFAULT_MAX_CACHED_PIPELINES: usize = 64;
 /// Default bounded descriptor set capacity for the device context.
-pub const DEFAULT_DESCRIPTOR_POOL_SETS: u32 = 256;
+pub const DEFAULT_DESCRIPTOR_POOL_SETS: u32 = 2048;
 /// Default maximum compute dispatches recorded in one command batch before automatic flush.
-pub const DEFAULT_MAX_BATCH_DISPATCHES: usize = 64;
+pub const DEFAULT_MAX_BATCH_DISPATCHES: usize = 128;
 /// Default scratch memory budget for transient operator inputs/buffers (32 MiB).
 pub const DEFAULT_MAX_SCRATCH_BYTES: u64 = 32 * 1024 * 1024;
 /// Default bounded pool capacity for recycled post-completion activation buffers (32 MiB).
 pub const DEFAULT_MAX_ACTIVATION_POOL_BYTES: u64 = 32 * 1024 * 1024;
+/// Default maximum admitted context length for native Vulkan dense inference.
+pub const DEFAULT_MAX_CONTEXT_LEN: usize = 32_768;
+/// Default maximum aggregate GPU KV cache budget per sequence (512 MiB).
+pub const DEFAULT_MAX_KV_CACHE_BYTES_VK: u64 = 512 * 1024 * 1024;
 
 /// Deterministic physical Vulkan device selection policy.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -251,6 +255,10 @@ pub struct VkBackendConfig {
     /// Opt-in: enable subgroup-assisted matvec reduction kernels when hardware supports
     /// compute subgroup arithmetic with `subgroup_size == 32` (default `false`: portable baseline).
     pub enable_subgroup_ops_if_supported: bool,
+    /// Maximum context length admitted by `VkBackend::capabilities()`.
+    pub max_context_len: usize,
+    /// Hard aggregate GPU KV cache byte budget per sequence (clamped to `max_device_local_bytes`).
+    pub max_kv_cache_bytes: u64,
 }
 
 impl Default for VkBackendConfig {
@@ -270,6 +278,8 @@ impl Default for VkBackendConfig {
             max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
             max_activation_pool_bytes: DEFAULT_MAX_ACTIVATION_POOL_BYTES,
             enable_subgroup_ops_if_supported: false,
+            max_context_len: DEFAULT_MAX_CONTEXT_LEN,
+            max_kv_cache_bytes: DEFAULT_MAX_KV_CACHE_BYTES_VK,
         }
     }
 }
@@ -320,6 +330,16 @@ impl VkBackendConfig {
         self
     }
 
+    pub fn with_max_context_len(mut self, max_context_len: usize) -> Self {
+        self.max_context_len = max_context_len;
+        self
+    }
+
+    pub fn with_max_kv_cache_bytes(mut self, max_kv_cache_bytes: u64) -> Self {
+        self.max_kv_cache_bytes = max_kv_cache_bytes;
+        self
+    }
+
     pub fn validate(&self) -> VkResult<()> {
         self.memory_budget.validate()?;
         if self.max_in_flight_submissions == 0 {
@@ -356,6 +376,18 @@ impl VkBackendConfig {
             return Err(VkBackendError::InvalidArgument {
                 op: "vk_backend_config",
                 message: "max_scratch_bytes must be positive".into(),
+            });
+        }
+        if self.max_context_len == 0 {
+            return Err(VkBackendError::InvalidArgument {
+                op: "vk_backend_config",
+                message: "max_context_len must be positive".into(),
+            });
+        }
+        if self.max_kv_cache_bytes == 0 {
+            return Err(VkBackendError::InvalidArgument {
+                op: "vk_backend_config",
+                message: "max_kv_cache_bytes must be positive".into(),
             });
         }
         Ok(())

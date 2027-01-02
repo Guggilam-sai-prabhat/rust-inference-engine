@@ -91,6 +91,10 @@ The following features are **not implemented** and are explicitly rejected at co
 
 - **Minimum**: Stable Rust (`1.85+`), any little-endian 64-bit CPU (`ScalarReference` and portable fallback execute on any platform with `#![forbid(unsafe_code)]`).
 - **Accelerated CPU**: x86-64 with runtime-detected `AVX2 + FMA` (optional `F16C`) or AArch64 `NEON` (code compiles on AArch64; empirical runtime qualification is currently on x86-64 Windows MSVC + WSL x86-64 Linux test verification).
+- **Native Vulkan 1.2 GPU (Runtime Milestone 6C)**:
+  - **Admitted dense profiles**: `LlamaV1`, `LlamaV2`, `DhirV1` (per-head Q/K RMSNorm), and `Qwen2V1` (Q/K/V additive biases) with canonical dense `F32`/`F16`/`BF16` weights, `head_dim <= 256`, and `Resident` weight residency.
+  - **Physically qualified on**: NVIDIA GeForce GTX 1650 Ti (Vulkan 1.2.133, 3.87 GiB VRAM) and Intel UHD Graphics (Vulkan 1.3.215, 3.92 GiB UMA) on real pinned `SmolLM2-135M-Instruct-f16.rif` (`LlamaV2`) and `Qwen2.5-0.5B-Instruct-BF16.rif` (`Qwen2V1`), plus synthetic `LlamaV2`/`DhirV1`/`Qwen2V1` models.
+  - **Fail-closed on Vulkan in 6C (CPU backend remains full-featured)**: all 10 packed block encodings (`Q4_0`..`Q6_K`, Runtime 6D), GPU weight streaming/hybrid/mapped residency (Runtime 6F), and sparse GPU MoE (`DhirMoeV1`, `OlmoeV1`, Runtime 6G).
 - **Memory & Storage**:
   - `Resident` mode requires free RAM exceeding unique model weight bytes + FP32 KV cache + ~64 MiB runtime overhead.
   - `Streaming` and `Hybrid` modes execute multi-GiB dense and MoE checkpoints inside explicit weight budgets (`128 MiB`–`2 GiB+`), requiring temporary disk space equal to the RIF artifact size inside `--snapshot-dir` for private snapshot isolation (NVMe SSD strongly recommended over SATA HDD for streaming workloads).

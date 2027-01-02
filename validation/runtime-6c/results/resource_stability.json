@@ -1,0 +1,61 @@
+{
+  "records": [
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "flat_memory_verified": true,
+      "live_bytes_after_req5": 292191232,
+      "live_bytes_at_end": 292191232,
+      "model": "SmolLM2-135M-Instruct-f16",
+      "peak_bytes_after_req5": 744446976,
+      "peak_bytes_at_end": 744446976,
+      "post_teardown_deferred_bytes": 0,
+      "post_teardown_in_flight_bytes": 0,
+      "post_teardown_live_bytes": 0,
+      "requests_executed": 100
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "flat_memory_verified": true,
+      "live_bytes_after_req5": 292190528,
+      "live_bytes_at_end": 292190528,
+      "model": "SmolLM2-135M-Instruct-f16",
+      "peak_bytes_after_req5": 744446272,
+      "peak_bytes_at_end": 744446272,
+      "post_teardown_deferred_bytes": 0,
+      "post_teardown_in_flight_bytes": 0,
+      "post_teardown_live_bytes": 0,
+      "requests_executed": 100
+    },
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "flat_memory_verified": true,
+      "live_bytes_after_req5": 1008390912,
+      "live_bytes_at_end": 1008390912,
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "peak_bytes_after_req5": 1388106496,
+      "peak_bytes_at_end": 1388106496,
+      "post_teardown_deferred_bytes": 0,
+      "post_teardown_in_flight_bytes": 0,
+      "post_teardown_live_bytes": 0,
+      "requests_executed": 25
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "flat_memory_verified": true,
+      "live_bytes_after_req5": 1008390208,
+      "live_bytes_at_end": 1008390208,
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "peak_bytes_after_req5": 1381554240,
+      "peak_bytes_at_end": 1381554240,
+      "post_teardown_deferred_bytes": 0,
+      "post_teardown_in_flight_bytes": 0,
+      "post_teardown_live_bytes": 0,
+      "requests_executed": 25
+    }
+  ],
+  "status": "PASS"
+}

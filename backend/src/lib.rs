@@ -65,6 +65,15 @@ pub struct ExecutionCapabilities {
     pub max_context_len: usize,
     /// Maximum aggregate KV cache bytes permitted for a single sequence cache.
     pub max_kv_cache_bytes: u64,
+    /// Whether this backend implements full sparse Mixture-of-Experts execution
+    /// (router + row gather/scatter + expert FFN orchestration).
+    pub supports_moe: bool,
+    /// Whether this backend supports non-resident streaming / hybrid / mapped weight residency.
+    pub supports_streaming_residency: bool,
+    /// Maximum attention `head_dim` supported by this backend's attention kernels.
+    pub max_head_dim: usize,
+    /// Maximum single weight/storage buffer payload bytes addressable by this backend.
+    pub max_storage_buffer_bytes: u64,
 }
 
 impl ExecutionCapabilities {

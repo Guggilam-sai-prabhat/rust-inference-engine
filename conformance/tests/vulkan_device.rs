@@ -122,10 +122,22 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
             .engine_implemented
             .explicit_host_readback
     );
+    assert!(chosen.capabilities.engine_implemented.attention_gqa);
+    assert!(chosen.capabilities.engine_implemented.gpu_kv_cache);
+    assert!(chosen.capabilities.engine_implemented.full_llm_inference);
     assert!(!chosen.capabilities.engine_implemented.quantized_linear);
-    assert!(!chosen.capabilities.engine_implemented.attention_gqa);
-    assert!(!chosen.capabilities.engine_implemented.gpu_kv_cache);
-    assert!(!chosen.capabilities.engine_implemented.full_llm_inference);
+    assert!(
+        !chosen
+            .capabilities
+            .engine_implemented
+            .moe_routing_and_experts
+    );
+    assert!(
+        !chosen
+            .capabilities
+            .engine_implemented
+            .streaming_weight_residency
+    );
 
     // Create logical device context via explicit index and via UUID (if present).
     let ctx =
@@ -134,7 +146,7 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
     assert!(!ctx.is_device_lost());
     let report = ctx.inspect_report();
     assert_eq!(report.device_name, chosen.name);
-    assert!(!report.full_llm_inference_available);
+    assert!(report.full_llm_inference_available);
 
     if let Some(uuid) = chosen.device_uuid {
         let ctx_uuid = VkDeviceContext::from_instance(
@@ -145,37 +157,43 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
         assert_eq!(ctx_uuid.device_info().device_uuid, Some(uuid));
     }
 
-    // Verify hardware-neutral Backend adapter (`VkBackend`):
-    // 1. Advertises empty full-model inference capabilities until Runtime 6C (attention + KV cache).
-    // 2. Supports dense F32/F16/BF16 weight upload in Runtime 6B while rejecting quantized/unsupported encodings.
-    // 3. Rejects full model preflight cleanly without panicking or falling back to CPU.
+    // Verify hardware-neutral Backend adapter (`VkBackend`) Runtime 6C capabilities:
+    // 1. Admits dense F32/F16/BF16 resident models with bounded head_dim <= 256.
+    // 2. Keeps packed quantized block encodings, MoE, and streaming/hybrid residency fail-closed.
+    // 3. Supports native causal_gqa + GPU KV cache while rejecting non-model / quantized RIF artifacts.
     let backend = VkBackend::try_new(cfg).expect("create VkBackend");
     let caps = backend.capabilities();
-    assert!(caps.supported_dense_dtypes.is_empty());
+    assert_eq!(
+        caps.supported_dense_dtypes,
+        &[DType::F32, DType::F16, DType::BF16]
+    );
     assert!(caps.supported_linear_block_encodings.is_empty());
     assert!(caps.supported_embedding_block_encodings.is_empty());
     assert!(caps.supported_norm_block_encodings.is_empty());
-    assert_eq!(caps.max_context_len, 0);
-    assert_eq!(caps.max_kv_cache_bytes, 0);
-    assert!(!caps.supports_full_model_execution());
+    assert!(!caps.supports_moe);
+    assert!(!caps.supports_streaming_residency);
+    assert_eq!(caps.max_head_dim, engine_backend_vk::MAX_ATTN_HEAD_DIM);
+    assert!(caps.max_context_len > 0);
+    assert!(caps.max_kv_cache_bytes > 0);
+    assert!(caps.supports_full_model_execution());
 
-    // Runtime 6B dense weight uploads succeed for F32/F16/BF16.
+    // Dense weight uploads succeed for F32/F16/BF16.
     let w_f32 = backend
         .upload_dense_weight(DType::F32, vec![4, 4], vec![0u8; 64])
-        .expect("F32 dense weight upload succeeds in Runtime 6B");
+        .expect("F32 dense weight upload succeeds");
     assert_eq!(w_f32.logical_byte_len(), 64);
     let w_f16 = backend
         .upload_weight(WeightEncoding::Dense(DType::F16), vec![2, 2], vec![0u8; 8])
-        .expect("F16 dense weight upload succeeds in Runtime 6B");
+        .expect("F16 dense weight upload succeeds");
     assert_eq!(w_f16.logical_byte_len(), 8);
     let w_bf16 = backend
         .upload_weight(WeightEncoding::Dense(DType::BF16), vec![3, 1], vec![0u8; 6])
-        .expect("BF16 dense weight upload succeeds in Runtime 6B");
+        .expect("BF16 dense weight upload succeeds");
     assert_eq!(w_bf16.logical_byte_len(), 6);
     assert_eq!(w_bf16.physical_storage_byte_len(), 8);
     drop((w_f32, w_f16, w_bf16));
 
-    // Runtime defense-in-depth: quantized/unsupported encodings & attention/KV cache remain fail-closed.
+    // Runtime defense-in-depth: quantized/unsupported encodings & MoE ops remain fail-closed.
     assert!(backend
         .upload_dense_weight(DType::U8, vec![4, 4], vec![0u8; 16])
         .is_err());
@@ -190,13 +208,16 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
         )
         .is_err());
     let dummy_t = backend.zeros(vec![1, 1, 4]).expect("zeros tensor");
-    assert!(backend
+    let attn_out = backend
         .causal_gqa(&dummy_t, &dummy_t, &dummy_t, 0.5)
-        .is_err());
-    drop(dummy_t);
+        .expect("Runtime 6C native causal_gqa succeeds");
+    assert_eq!(backend.tensor_to_f32_vec(&attn_out).unwrap(), vec![0.0; 4]);
+    let dummy_2d = backend.zeros(vec![2, 4]).expect("zeros 2d");
+    assert!(backend.gather_rows(&dummy_2d, &[0]).is_err());
+    drop((attn_out, dummy_t, dummy_2d));
     backend.synchronize().unwrap();
 
-    // Passing a valid RIF 1.1 golden fixture through DecoderModel must STILL fail closed at admission.
+    // Passing a non-decoder fixture (`org.rif.fixture`) or quantized RIF still fails closed at admission.
     let golden = include_bytes!("../fixtures/rif/v11-dense.rif");
     let load_res = DecoderModel::load_from_owned_bytes_with_residency(
         engine_format::SharedBytes::from_vec(golden.to_vec()),
@@ -206,7 +227,7 @@ fn hw_vulkan_init_enumeration_selection_and_fail_closed_backend() {
     );
     assert!(
         load_res.is_err(),
-        "Runtime 6B VkBackend must still fail closed during full model admission until Runtime 6C"
+        "unsupported architecture fixture must still fail closed during admission"
     );
 
     if val_cfg.enabled {
@@ -229,7 +250,7 @@ fn hw_vulkan_enumerates_all_physical_gpus_and_checks_secondary_if_present() {
             .expect("initialize integrated GPU");
             let rep = ctx.inspect_report();
             assert_eq!(rep.device_kind, VkDeviceKind::IntegratedGpu);
-            assert!(!rep.full_llm_inference_available);
+            assert!(rep.full_llm_inference_available);
         }
     }
 }

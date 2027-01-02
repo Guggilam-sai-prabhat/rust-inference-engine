@@ -18,9 +18,9 @@ use engine_models::{
 use engine_sampler::{SamplingConfig, StopConfig};
 use engine_tokenizer::{ChatMessage, Tokenizer};
 use gpu::{
-    run_devices, run_generate_vulkan_fail_closed, run_gpu_benchmark, run_gpu_inspect,
-    run_gpu_self_test, DeviceBackendFilter, DevicesOptions, GpuBenchmarkOptions, GpuInspectOptions,
-    GpuSelfTestOptions, GpuSelfTestSuite,
+    run_devices, run_generate_vulkan, run_gpu_benchmark, run_gpu_inspect, run_gpu_self_test,
+    DeviceBackendFilter, DevicesOptions, GpuBenchmarkOptions, GpuInspectOptions,
+    GpuSelfTestOptions, GpuSelfTestSuite, VulkanGenerateRequest,
 };
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -44,8 +44,9 @@ Usage: engine inspect --model <RIF> [--snapshot-dir <DIR>] [--max-file-bytes <N>
                             [--iters <N>] [--subgroup] [--allow-software-vulkan] [--json]
        engine generate --model <RIF> --prompt <TEXT> [--backend <cpu|vulkan>]
                        [--device <auto|INDEX|UUID>] [--allow-software-vulkan]
+                       [--gpu-memory-budget <N>] [--vulkan-validation] [--vulkan-subgroup]
                        [--system <TEXT>] [--chat]
-                       [--add-bos | --no-bos] [--max-new-tokens <N>] [--max-context <N>]
+                       [--add-bos | --no-bos] [--max-new-tokens <N> | --max-tokens <N>] [--max-context <N>]
                        [--weight-residency <resident|streaming|hybrid|mapped>]
                        [--allow-experimental-mapped]
                        [--weight-memory-budget <N> | --max-weight-bytes <N>]
@@ -68,6 +69,9 @@ struct GenerateOptions {
     backend: GenerateBackend,
     device: String,
     allow_software_vulkan: bool,
+    gpu_memory_budget: Option<u64>,
+    vulkan_validation: bool,
+    vulkan_subgroup: bool,
     prompt: String,
     system: Option<String>,
     chat: bool,
@@ -81,6 +85,7 @@ struct GenerateOptions {
     max_weight_bytes: u64,
     weight_budget_explicit: bool,
     max_kv_cache_bytes: u64,
+    kv_cache_budget_explicit: bool,
     uncached: bool,
     cpu_mode: CpuExecutionMode,
     threads: ThreadCount,
@@ -104,6 +109,9 @@ impl Default for GenerateOptions {
             backend: GenerateBackend::Cpu,
             device: "auto".into(),
             allow_software_vulkan: false,
+            gpu_memory_budget: None,
+            vulkan_validation: false,
+            vulkan_subgroup: false,
             prompt: String::new(),
             system: None,
             chat: false,
@@ -117,6 +125,7 @@ impl Default for GenerateOptions {
             max_weight_bytes: cpu_defaults.max_weight_bytes,
             weight_budget_explicit: false,
             max_kv_cache_bytes: cpu_defaults.max_kv_cache_bytes,
+            kv_cache_budget_explicit: false,
             uncached: false,
             cpu_mode: CpuExecutionMode::Auto,
             threads: ThreadCount::Auto,
@@ -337,9 +346,17 @@ fn parse_gpu_args(
                             | "linear_grouped"
                             | "chain"
                             | "dense_chain"
+                            | "attention-decode"
+                            | "attention_decode"
+                            | "attn-decode"
+                            | "attn_decode"
+                            | "attention-prefill"
+                            | "attention_prefill"
+                            | "attn-prefill"
+                            | "attn_prefill"
                     ) {
                         return Err(format!(
-                            "unsupported --operator '{raw}' (expected: matvec, matmul, rmsnorm, rope, swiglu, add, embedding, grouped, chain)"
+                            "unsupported --operator '{raw}' (expected: matvec, matmul, rmsnorm, rope, swiglu, add, embedding, grouped, chain, attention-decode, attention-prefill)"
                         ));
                     }
                     opts.operator = raw.to_string();
@@ -462,6 +479,7 @@ fn parse() -> Result<Option<CommandArgs>, String> {
     let mut file_limit_set = false;
     let mut backend_set = false;
     let mut device_set = false;
+    let mut gpu_budget_set = false;
     let mut prompt_set = false;
     let mut max_new_set = false;
     let mut max_ctx_set = false;
@@ -529,6 +547,14 @@ fn parse() -> Result<Option<CommandArgs>, String> {
                     gen.allow_software_vulkan = true;
                     continue;
                 }
+                Some("--vulkan-validation") => {
+                    gen.vulkan_validation = true;
+                    continue;
+                }
+                Some("--vulkan-subgroup") => {
+                    gen.vulkan_subgroup = true;
+                    continue;
+                }
                 _ => {}
             }
         }
@@ -540,9 +566,11 @@ fn parse() -> Result<Option<CommandArgs>, String> {
             Some(
                 name @ ("--backend"
                 | "--device"
+                | "--gpu-memory-budget"
                 | "--prompt"
                 | "--system"
                 | "--max-new-tokens"
+                | "--max-tokens"
                 | "--max-context"
                 | "--weight-residency"
                 | "--weight-memory-budget"
@@ -604,6 +632,15 @@ fn parse() -> Result<Option<CommandArgs>, String> {
                 gen.device = utf8()?.to_string();
                 device_set = true;
             }
+            "--gpu-memory-budget" if !gpu_budget_set => {
+                let bytes = utf8()?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or("--gpu-memory-budget requires a positive byte count (u64)")?;
+                gen.gpu_memory_budget = Some(bytes);
+                gpu_budget_set = true;
+            }
             "--prompt" if !prompt_set => {
                 gen.prompt = utf8()?.to_string();
                 prompt_set = true;
@@ -611,7 +648,7 @@ fn parse() -> Result<Option<CommandArgs>, String> {
             "--system" if gen.system.is_none() => {
                 gen.system = Some(utf8()?.to_string());
             }
-            "--max-new-tokens" if !max_new_set => {
+            "--max-new-tokens" | "--max-tokens" if !max_new_set => {
                 gen.max_new_tokens = utf8()?
                     .parse::<usize>()
                     .map_err(|_| "--max-new-tokens requires a non-negative integer")?;
@@ -663,6 +700,7 @@ fn parse() -> Result<Option<CommandArgs>, String> {
                     .ok()
                     .filter(|&n| n > 0)
                     .ok_or("--max-kv-cache-bytes requires a positive byte count (u64)")?;
+                gen.kv_cache_budget_explicit = true;
                 max_kv_cache_set = true;
             }
             "--cpu-mode" if !cpu_mode_set => {
@@ -1007,12 +1045,36 @@ fn run_generate(
     gen: GenerateOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if gen.backend == GenerateBackend::Vulkan {
-        return run_generate_vulkan_fail_closed(
-            &model_path,
-            &options,
-            &gen.device,
-            gen.allow_software_vulkan,
-        );
+        return run_generate_vulkan(VulkanGenerateRequest {
+            model_path,
+            options,
+            device: gen.device,
+            allow_software_vulkan: gen.allow_software_vulkan,
+            gpu_memory_budget: gen.gpu_memory_budget,
+            max_kv_cache_bytes: gen
+                .kv_cache_budget_explicit
+                .then_some(gen.max_kv_cache_bytes),
+            max_context: gen.max_context,
+            weight_residency: gen.weight_residency,
+            max_weight_bytes: gen.weight_budget_explicit.then_some(gen.max_weight_bytes),
+            vulkan_validation: gen.vulkan_validation,
+            vulkan_subgroup: gen.vulkan_subgroup,
+            prompt: gen.prompt,
+            system: gen.system,
+            chat: gen.chat,
+            force_bos: gen.force_bos,
+            max_new_tokens: gen.max_new_tokens,
+            uncached: gen.uncached,
+            temperature: gen.temperature,
+            top_k: gen.top_k,
+            top_p: gen.top_p,
+            repetition_penalty: gen.repetition_penalty,
+            seed: gen.seed,
+            stop_sequences: gen.stop_sequences,
+            ignore_eos: gen.ignore_eos,
+            show_special_tokens: gen.show_special_tokens,
+            stream: gen.stream,
+        });
     }
 
     // 1. Model file open + RIF 1.1 container validation (single private snapshot).

@@ -4,7 +4,7 @@
 use crate::descriptor::VkDescriptorManager;
 use crate::device::{VkDeviceCore, VkDeviceId};
 use crate::error::{VkBackendError, VkResult};
-use crate::shader::{DenseShader, FoundationShader, VkShaderModule};
+use crate::shader::{AttentionShader, DenseShader, FoundationShader, VkShaderModule};
 use ash::vk;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -394,6 +394,41 @@ impl VkPipelineRegistry {
             });
         }
         let key = format!("dense::{}", shader.name());
+        if let Some(existing) = self.lookup_cached(&key) {
+            return Ok(existing);
+        }
+        let desc = VkComputePipelineDesc {
+            name: key.clone(),
+            entry_point: "main".into(),
+            storage_buffer_count: shader.storage_buffer_count(),
+            push_constant_bytes: shader.push_constant_bytes(),
+            workgroup_size: shader.workgroup_size(),
+        };
+        let pipeline = self.create_uncached(&desc, shader.spv_bytes())?;
+        self.insert_cached(key, pipeline.clone());
+        Ok(pipeline)
+    }
+
+    /// Get or lazily create one of the embedded Runtime 6C portable attention / KV cache pipelines.
+    pub fn get_attention_pipeline(&self, shader: AttentionShader) -> VkResult<VkComputePipeline> {
+        let shared_limit = self
+            .core
+            .info
+            .capabilities
+            .limits
+            .max_compute_shared_memory_size;
+        if shader.shared_memory_bytes() > shared_limit {
+            return Err(VkBackendError::UnsupportedFeature {
+                feature: "compute_shared_memory".into(),
+                reason: format!(
+                    "attention shader {:?} requires {} B shared memory, exceeding device maxComputeSharedMemorySize ({} B)",
+                    shader.name(),
+                    shader.shared_memory_bytes(),
+                    shared_limit
+                ),
+            });
+        }
+        let key = format!("attn::{}", shader.name());
         if let Some(existing) = self.lookup_cached(&key) {
             return Ok(existing);
         }

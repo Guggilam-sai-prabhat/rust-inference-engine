@@ -62,17 +62,19 @@ Compute Shaders (device-resident intermediates; zero unnecessary CPU readbacks)
 
 ---
 
-## 4. Runtime 6B Tensor, Weight, Scratch & In-Flight Memory Accounting
+## 4. Runtime 6B & 6C Tensor, Weight, KV Cache, Scratch & In-Flight Memory Accounting
 
-Runtime Milestone 6B extends `VkBudgetLedger` and `VkMemoryStats` with fine-grained role separation (`VkBufferRole::{General, ResidentWeight, Activation, Scratch, Staging}`):
+Runtime Milestones 6B and 6C extend `VkBudgetLedger` and `VkMemoryStats` with fine-grained role separation (`VkBufferRole::{General, ResidentWeight, KvCache, Activation, Scratch, Staging}`):
 
 - **Unique Resident Weights**: `unique_resident_weight_logical_bytes` (canonical RIF payload bytes) and `unique_resident_weight_physical_bytes` (including 4-byte tail padding for odd 16-bit counts). Cloning a `VkWeight` increments `Arc` only and NEVER inflates weight bytes.
+- **Device-Local FP32 KV Cache (`VkBufferRole::KvCache`)**: `kv_cache_logical_bytes`, `kv_cache_physical_bytes`, `peak_kv_cache_physical_bytes`, and `in_flight_kv_cache_bytes`. Sized strictly by `kv_heads`, budgeted against `max_kv_cache_bytes` and `max_device_local_bytes`, and accounting for temporary `old + new` allocation overlap during atomic device-local growth migration (`VkKvCache::memory_details`).
 - **Activations & Recycling**: `logical_activation_bytes`, `physical_activation_allocation_bytes`, and `peak_activation_allocation_bytes`, plus bounded post-completion recycling via `VkActivationPool` (`max_activation_pool_bytes`, default `32 MiB`) which only recycles buffers proven exclusively idle (`!is_recorded() && !is_in_flight() && Arc::strong_count == 1`).
-- **Scratch Budget**: `scratch_bytes`, `peak_scratch_bytes`, and `budget_scratch_bytes` (`VkBackendConfig::max_scratch_bytes`, default `32 MiB`), enforced strictly before allocating transient token ID or helper scratch buffers.
+- **Conservative Model Memory Preflight**: `VkBackend::estimate_dense_model_memory` estimates unique weights + padding + allocator slab overhead + KV cache + peak concurrent activations + attention scratch (+ shared host staging on UMA devices) before uploading weights.
+- **Scratch Budget**: `scratch_bytes`, `peak_scratch_bytes`, and `budget_scratch_bytes` (`VkBackendConfig::max_scratch_bytes`, default `32 MiB`), enforced strictly before allocating transient token ID, RoPE `inv_freq`, or 4-byte numerical status buffers. Online softmax uses `0 B` global attention score scratch.
 - **Recorded vs Submitted In-Flight Accounting & Deduplication**:
   - `recorded_unsubmitted_bytes`: buffers retained by recorded-but-unsubmitted `VkCommandBatch` commands (`VkRecordedBufferRetention`), deduplicated per unique `VkBuffer` identity so referencing the same immutable `VkWeight` across 10 dispatches counts it at most once.
-  - `in_flight_transient_bytes` vs `in_flight_resident_weight_bytes`: strictly separates transient staging/activation/scratch buffers from already-resident immutable weight allocations.
-  - **In-flight budget admission & oversized resident weights**: `max_in_flight_bytes` bounds all transient in-flight memory (`in_flight_transient_bytes + incoming_transient <= max_in_flight_bytes`). If a single legitimate resident weight allocation exceeds `max_in_flight_bytes` (while fitting within `max_device_local_bytes`, e.g., a 445 MiB vocabulary head under a tight in-flight cap), `VkCommandExecutor` uses a documented **drain-and-isolate admission policy**: it synchronizes any prior in-flight submissions, admits the single oversized resident weight without bypassing transient limits, and records `isolated_oversized_weight_admissions`.
+  - `in_flight_transient_bytes`, `in_flight_resident_weight_bytes`, and `in_flight_kv_cache_bytes`: strictly separates transient staging/activation/scratch buffers from already-resident immutable weight and persistent KV cache allocations.
+  - **Multi-layer pipelining & oversized resident weights**: `max_in_flight_bytes` strictly bounds all transient in-flight memory (`in_flight_transient_bytes + incoming_transient <= max_in_flight_bytes`), while allowing resident weights and persistent KV cache buffers (already admitted under `max_device_local_bytes`) to pipeline cleanly across multi-layer command batches; any single resident weight larger than `max_in_flight_bytes` (e.g., a 272 MiB vocabulary table) drains prior submissions and executes in isolation (`isolated_oversized_weight_admissions`).
 
 ---
 

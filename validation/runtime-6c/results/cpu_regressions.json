@@ -1,0 +1,136 @@
+{
+  "compiler": {
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  },
+  "workspace_checks": {
+    "windows_x86_64_msvc": {
+      "fmt_check": "PASS",
+      "clippy_all_targets_deny_warnings": "PASS",
+      "cpu_only_cli_check_no_default_features": "PASS",
+      "ordinary_tests_passed": 257,
+      "ordinary_tests_failed": 0,
+      "ordinary_tests_ignored_hw_gpu": 39,
+      "release_workspace_build": "PASS"
+    },
+    "debian_x86_64_wsl": {
+      "fmt_check": "PASS",
+      "clippy_all_targets_deny_warnings": "PASS",
+      "cpu_only_cli_check_no_default_features": "PASS",
+      "ordinary_tests_passed": 258,
+      "ordinary_tests_failed": 0,
+      "ordinary_tests_ignored_hw_gpu": 39,
+      "release_workspace_build": "PASS"
+    }
+  },
+  "pinned_cli_cpu_regressions": [
+    {
+      "model": "target/runtime4-models/SmolLM2-135M-Instruct-f16.rif",
+      "profile": "LlamaV2",
+      "encodings": "F16:211,F32:61",
+      "unique_bytes": 269100288,
+      "cpu_mode": "scalar",
+      "threads": 1,
+      "prompt": "The capital of France is",
+      "max_new_tokens": 8,
+      "output_text": " Paris. Paris is the largest city in",
+      "prefill_tok_per_s": 6.25,
+      "decode_tok_per_s": 4.80,
+      "status": "PASS"
+    },
+    {
+      "model": "target/runtime4-models/SmolLM2-135M-Instruct-f16.rif",
+      "profile": "LlamaV2",
+      "encodings": "F16:211,F32:61",
+      "unique_bytes": 269100288,
+      "cpu_mode": "simd",
+      "threads": 4,
+      "prompt": "The capital of France is",
+      "max_new_tokens": 8,
+      "output_text": " Paris. Paris is the largest city in",
+      "prefill_tok_per_s": 217.03,
+      "decode_tok_per_s": 48.80,
+      "matches_scalar_output": true,
+      "status": "PASS"
+    },
+    {
+      "model": "target/runtime4-models/SmolLM2-135M-Instruct-Q4_K_M.rif",
+      "profile": "LlamaV2",
+      "encodings": "F32:61,Q4_K:16,Q5_0:166,Q6_K:14,Q8_0:15",
+      "unique_bytes": 103668480,
+      "cpu_mode": "simd",
+      "threads": 4,
+      "prompt": "The capital of France is",
+      "max_new_tokens": 8,
+      "output_text": " Paris. Paris is a city known for",
+      "prefill_tok_per_s": 311.63,
+      "decode_tok_per_s": 74.96,
+      "status": "PASS"
+    },
+    {
+      "model": "target/runtime4-models/SmolLM2-135M-Instruct-Q4_K_M.rif",
+      "profile": "LlamaV2",
+      "encodings": "F32:61,Q4_K:16,Q5_0:166,Q6_K:14,Q8_0:15",
+      "unique_bytes": 103668480,
+      "cpu_mode": "int-dot",
+      "threads": 4,
+      "prompt": "The capital of France is",
+      "max_new_tokens": 8,
+      "output_text": " Paris. Paris is a city that is",
+      "prefill_tok_per_s": 436.54,
+      "decode_tok_per_s": 117.78,
+      "act_pack_calls": 968,
+      "peak_temp_act_quant_bytes": 8760,
+      "status": "PASS"
+    }
+  ],
+  "pinned_cli_vulkan_parity_and_fail_closed": [
+    {
+      "model": "target/runtime4-models/SmolLM2-135M-Instruct-f16.rif",
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "validation_enabled": true,
+      "val_errors": 0,
+      "val_warnings": 0,
+      "output_text": " Paris. Paris is the largest city in",
+      "matches_cpu_scalar_and_simd": true,
+      "host_readback_count": 8,
+      "host_readback_bytes": 1572864,
+      "status_readback_count": 8,
+      "status_readback_bytes": 32,
+      "status": "PASS"
+    },
+    {
+      "model": "target/runtime4-models/SmolLM2-135M-Instruct-f16.rif",
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "validation_enabled": true,
+      "val_errors": 0,
+      "val_warnings": 0,
+      "output_text": " Paris. Paris is the largest city in",
+      "matches_cpu_scalar_and_simd": true,
+      "host_readback_count": 8,
+      "host_readback_bytes": 1572864,
+      "status_readback_count": 8,
+      "status_readback_bytes": 32,
+      "status": "PASS"
+    },
+    {
+      "model": "target/runtime4-models/SmolLM2-135M-Instruct-Q4_K_M.rif",
+      "device_index": 0,
+      "exit_code": 1,
+      "fail_closed_rejected": true,
+      "silent_cpu_fallback": false,
+      "diagnostic": "packed block encoding Q5_0 is not supported for linear_projection by this backend. Refusing silent CPU fallback",
+      "status": "PASS"
+    }
+  ],
+  "invariants": {
+    "rif_1_1_golden_fixtures_untouched": true,
+    "no_model_weights_committed": true,
+    "no_new_external_inference_dependency": true,
+    "forbid_unsafe_code_crates_preserved": 13,
+    "new_unsafe_items_in_backend_vk": 0
+  },
+  "status": "PASS"
+}

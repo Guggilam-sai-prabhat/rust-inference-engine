@@ -57,6 +57,94 @@ const OPT_MATVEC_SUBGROUP_F16_SPV: &[u8] =
 const OPT_MATVEC_SUBGROUP_BF16_SPV: &[u8] =
     include_bytes!("../shaders/spv/opt_matvec_subgroup_bf16.comp.spv");
 
+/// Embedded offline-compiled, `spirv-val`-validated SPIR-V binaries for Runtime 6C attention & KV cache.
+const ATTN_KV_APPEND_SPV: &[u8] = include_bytes!("../shaders/spv/attn_kv_append.comp.spv");
+const ATTN_DECODE_GQA_SPV: &[u8] = include_bytes!("../shaders/spv/attn_decode_gqa.comp.spv");
+const ATTN_PREFILL_TOKEN_MAJOR_SPV: &[u8] =
+    include_bytes!("../shaders/spv/attn_prefill_token_major.comp.spv");
+const ATTN_PREFILL_HEAD_MAJOR_SPV: &[u8] =
+    include_bytes!("../shaders/spv/attn_prefill_head_major.comp.spv");
+
+/// Embedded Runtime 6C portable Vulkan 1.2 attention and GPU KV cache compute shaders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionShader {
+    KvAppend,
+    DecodeGqa,
+    PrefillTokenMajor,
+    PrefillHeadMajor,
+}
+
+impl AttentionShader {
+    pub const ALL: [Self; 4] = [
+        Self::KvAppend,
+        Self::DecodeGqa,
+        Self::PrefillTokenMajor,
+        Self::PrefillHeadMajor,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::KvAppend => "attn_kv_append",
+            Self::DecodeGqa => "attn_decode_gqa",
+            Self::PrefillTokenMajor => "attn_prefill_token_major",
+            Self::PrefillHeadMajor => "attn_prefill_head_major",
+        }
+    }
+
+    pub const fn spv_bytes(self) -> &'static [u8] {
+        match self {
+            Self::KvAppend => ATTN_KV_APPEND_SPV,
+            Self::DecodeGqa => ATTN_DECODE_GQA_SPV,
+            Self::PrefillTokenMajor => ATTN_PREFILL_TOKEN_MAJOR_SPV,
+            Self::PrefillHeadMajor => ATTN_PREFILL_HEAD_MAJOR_SPV,
+        }
+    }
+
+    pub const fn storage_buffer_count(self) -> u32 {
+        match self {
+            Self::KvAppend => 4,
+            Self::DecodeGqa | Self::PrefillTokenMajor | Self::PrefillHeadMajor => 5,
+        }
+    }
+
+    pub const fn push_constant_bytes(self) -> u32 {
+        match self {
+            Self::KvAppend => 32,
+            Self::DecodeGqa => 44,
+            Self::PrefillTokenMajor | Self::PrefillHeadMajor => 48,
+        }
+    }
+
+    pub const fn workgroup_size(self) -> [u32; 3] {
+        match self {
+            Self::KvAppend => [FOUNDATION_WORKGROUP_SIZE_X, 1, 1],
+            Self::DecodeGqa | Self::PrefillTokenMajor | Self::PrefillHeadMajor => [64, 1, 1],
+        }
+    }
+
+    pub const fn shared_memory_bytes(self) -> u32 {
+        match self {
+            Self::KvAppend => 0,
+            Self::DecodeGqa => 9_552,
+            Self::PrefillTokenMajor | Self::PrefillHeadMajor => 12_720,
+        }
+    }
+
+    pub const fn spv_sha256(self) -> &'static str {
+        match self {
+            Self::KvAppend => "7bda5c0fe5432412b2cc88e85ce7a8b8395ce0578598dc7796834c879ee45144",
+            Self::DecodeGqa => "5d29ca2679ce53a30a3ca3a10a6f32e5887756ebd8892dcda465196505d426a3",
+            Self::PrefillTokenMajor => {
+                "e55d6e94a91af6b55679eab6e373b0842bf9c5ad378b7d10cb91e800ef882204"
+            }
+            Self::PrefillHeadMajor => {
+                "3830345236294e5554303db8771fc4ccf24227523c5d167cc6724d586488bce1"
+            }
+        }
+    }
+}
+
 /// Embedded Runtime 6B dense tensor compute shaders (portable Vulkan 1.2 baseline
 /// plus explicitly capability-gated optional subgroup-assisted matvec kernels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -637,6 +725,21 @@ mod tests {
             assert!(shader.storage_buffer_count() >= 2);
             assert!(shader.push_constant_bytes() >= 16);
             assert_eq!(shader.push_constant_bytes() % 4, 0);
+        }
+    }
+
+    #[test]
+    fn embedded_attention_shaders_pass_spirv_framing_validation() {
+        for shader in AttentionShader::ALL {
+            let (words, hdr) =
+                validate_spirv_bytes(shader.spv_bytes(), VkApiVersion::new(1, 2, 0)).unwrap();
+            assert_eq!(words[0], SPIRV_MAGIC);
+            assert_eq!((hdr.spv_major, hdr.spv_minor), (1, 5));
+            assert!(hdr.instruction_count > 10);
+            assert!(shader.storage_buffer_count() >= 4);
+            assert!(shader.push_constant_bytes() >= 32);
+            assert_eq!(shader.push_constant_bytes() % 4, 0);
+            assert!(shader.shared_memory_bytes() <= 16_384);
         }
     }
 

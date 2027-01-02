@@ -1,4 +1,4 @@
-# Native Vulkan Backend Architecture (Runtime Milestones 6A & 6B)
+# Native Vulkan Backend Architecture (Runtime Milestones 6A, 6B & 6C)
 
 **Crate:** `backend-vk/` (`engine-backend-vk`)  
 **Dependency Footprint:** `ash 0.38.0+1.3.281` (`MIT OR Apache-2.0`, dynamic loader feature `loaded` + `debug`) and `libloading 0.8.9` (`ISC`). Zero external inference runtime dependencies; zero runtime shader compiler dependencies; zero Vulkan SDK requirement for CPU-only builds or CPU inference.
@@ -7,17 +7,18 @@
 
 ## 1. Architectural Scope & Hardware-Neutral Boundary
 
-Runtime Milestones 6A and 6B build the vendor-neutral Vulkan 1.2 headless compute foundation and native dense tensor operators (`F32`/`F16`/`BF16` weights, `FP32` activations and accumulation) beneath the existing hardware-neutral `engine-backend` contract:
+Runtime Milestones 6A, 6B, and 6C build the vendor-neutral Vulkan 1.2 headless compute foundation, native dense tensor operators, portable bounded-memory online-softmax causal GQA attention, device-resident FP32 KV cache, and end-to-end native dense LLM inference (`F32`/`F16`/`BF16` weights, `FP32` activations, attention, accumulation, and KV storage) directly beneath the shared hardware-neutral `engine-backend` and `DecoderModel<B: Backend>` abstractions:
 
 ```mermaid
 flowchart TB
-    CLI["engine-cli (#![forbid(unsafe_code)])<br/>devices | gpu inspect | gpu self-test | gpu benchmark | generate"]
-    MOD["engine-models (#![forbid(unsafe_code)])<br/>DecoderModel, DecoderPreflight, WeightResidencyManager"]
+    CLI["engine-cli (#![forbid(unsafe_code)])<br/>devices | gpu inspect | gpu self-test | gpu benchmark | generate --backend vulkan"]
+    MOD["engine-models (#![forbid(unsafe_code)])<br/>DecoderModel&lt;VkBackend&gt;, DecoderPreflight, generate_streaming"]
     BE["engine-backend (#![forbid(unsafe_code)])<br/>Backend trait, ExecutionCapabilities, BackendError"]
     CPU["engine-backend-cpu + engine-cpu-kernels<br/>Existing Qualified CPU Default (Unchanged)"]
 
     subgraph VK["engine-backend-vk (#![deny(unsafe_code)], audited private FFI)"]
-        VKB["VkBackend (Runtime 6B Dense Operators + Fail-Closed Model Gate)"]
+        VKB["VkBackend (Runtime 6C Full Dense LLM Inference + Fail-Closed Quant/MoE Gate)"]
+        KVC["VkKvCache (Head-Major FP32 Device-Local KV + Growth + Transactional Commit/Rollback)"]
         TEN["VkTensor (FP32 Device Activations) + VkWeight (F32/F16/BF16) + VkActivationPool"]
         SCP["VkExecutionScopeManager + VkExecutionScopeGuard (Bounded Command Batching)"]
         CTX["VkDeviceContext (Safe RAII Facade)"]
@@ -26,7 +27,7 @@ flowchart TB
         MEM["VkMemoryManager + VkBudgetLedger + Slab Suballocator"]
         BUF["VkBuffer (RAII, Arc-shared, Recorded & In-Flight Retention)"]
         STG["VkStagingPool + VkTransferEngine (Chunked H2D / D2H / D2D)"]
-        SHD["VkShaderModule (25 Validated Embedded SPIR-V 1.5 Shaders)"]
+        SHD["VkShaderModule (29 Validated Embedded SPIR-V 1.5 Shaders)"]
         PIP["VkPipelineRegistry + VkDescriptorManager (Canonical Set Layouts)"]
         CMD["VkCommandExecutor + VkCommandBatch + VkSubmission + Barriers"]
         PRF["VkProfiler + GPU Timestamp Query Pools"]
@@ -34,13 +35,14 @@ flowchart TB
 
     CLI --> MOD
     CLI -. optional vulkan feature .-> VKB
-    CLI -. fail-closed --backend vulkan .-> VKB
     MOD --> BE
     BE --> CPU
     BE --> VKB
+    VKB --> KVC
     VKB --> TEN
     VKB --> SCP
     VKB --> CTX
+    KVC --> CTX
     SCP --> CMD
     TEN --> BUF
     CTX --> DEV
@@ -58,11 +60,12 @@ flowchart TB
 ```
 
 ### Preserved Invariants
-- **RIF 1.1 unchanged**: No GPU-specific container format or persistent weight repacking; F16 and BF16 weights stay stored in their original 2-byte dense format (with bounded 0- or 2-byte physical tail padding for 32-bit storage words).
+- **RIF 1.1 unchanged**: No GPU-specific container format or persistent weight repacking; F16 and BF16 weights stay stored in their original 2-byte dense format (with bounded 0- or 2-byte physical tail padding for 32-bit storage words), and tied `token_embedding.weight` / `output.weight` share a single `Arc<VkBufferInner>`.
+- **Single hardware-neutral model runtime**: `DecoderModel<VkBackend>` reuses the exact same transformer orchestration, tokenizer, and CPU sampler as CPU execution—no Vulkan-specific model fork or graph interpreter.
 - **CPU independence**: `engine-cli` supports `--no-default-features` (removing `engine-backend-vk` and `ash` entirely), and default CPU commands (`engine generate --model ...`) never load `vulkan-1.dll` / `libvulkan.so.1`.
-- **Device-resident intermediates & explicit readback**: Chained dense GPU tensor operations execute entirely in device-local VRAM inside bounded command batches without intermediate host readbacks; `Backend::tensor_to_f32_vec` is the explicit synchronization and D2H readback boundary.
-- **Fail-closed GPU full-model execution**: `VkBackend::capabilities()` continues to advertise empty supported full-model dtype slices (`&[]`) and `max_context_len = 0` (`supports_full_model_execution() == false`) so `DecoderPreflight` rejects premature full LLM GPU inference until Runtime 6C implements GPU `causal_gqa` and GPU `KvCache`.
-- **Out of scope in 6B**: GPU attention, GPU KV cache, full end-to-end GPU text generation (Runtime 6C); quantized block shaders (`Q4_0`..`Q6_K`, Runtime 6D+); GPU MoE routing/experts and streaming GPU weight residency (Runtime 6E+).
+- **Device-resident intermediates & explicit readback**: Uncached forward, prompt prefill, and incremental decode execute completely device-resident with zero intermediate activation readbacks (`1` final logits readback + `4 B` numerical status check per step).
+- **Scoped dense admission (fail-closed elsewhere)**: `VkBackend::capabilities()` admits qualified dense resident models (`LlamaV1`, `LlamaV2`, `DhirV1`, `Qwen2V1`) with `F32`/`F16`/`BF16` weights and `head_dim <= 256`, while keeping packed quantized block encodings (`Q4_0`..`Q6_K`, Runtime 6D), GPU weight streaming/hybrid residency (Runtime 6F), and sparse GPU MoE (Runtime 6G) explicitly fail-closed with zero silent CPU fallback.
+- **Detailed Runtime 6C Design Docs**: See [Vulkan Attention](VULKAN_ATTENTION.md), [Vulkan KV Cache](VULKAN_KV_CACHE.md), [Vulkan KV Cache Transactions](VULKAN_KV_CACHE_TRANSACTIONS.md), and [Vulkan Dense Model Execution](VULKAN_DENSE_MODEL_EXECUTION.md).
 
 ---
 

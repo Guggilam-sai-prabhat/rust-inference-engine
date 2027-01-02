@@ -371,6 +371,43 @@ impl VkImplementedCapabilities {
             full_llm_inference: false,
         }
     }
+
+    /// Exact Runtime Milestone 6C implementation matrix: native Vulkan 1.2 dense
+    /// transformer inference (F32/F16/BF16 resident weights, FP32 activations,
+    /// bounded-memory online-softmax causal GQA, device-local FP32 GPU KV cache,
+    /// transactional commit/rollback). Packed quantized block shaders, GPU MoE,
+    /// and GPU streaming residency remain explicitly fail-closed (`false`).
+    pub const fn runtime_6c() -> Self {
+        Self {
+            foundation_vector_add_f32: true,
+            foundation_vector_scale_f32: true,
+            foundation_copy_words_u32: true,
+            dense_weight_upload: true,
+            dense_embedding_lookup: true,
+            dense_matvec: true,
+            dense_matmul: true,
+            dense_linear_f32: true,
+            dense_linear_f16: true,
+            dense_linear_bf16: true,
+            dense_linear_grouped: true,
+            dense_linear_batch: true,
+            rms_norm: true,
+            rope_split_half: true,
+            swiglu: true,
+            residual_add: true,
+            metadata_reshape: true,
+            slice_last_row: true,
+            zeros_fill: true,
+            explicit_host_readback: true,
+            optional_subgroup_matvec: true,
+            quantized_linear: false,
+            attention_gqa: true,
+            gpu_kv_cache: true,
+            moe_routing_and_experts: false,
+            streaming_weight_residency: false,
+            full_llm_inference: true,
+        }
+    }
 }
 
 /// Explicit qualification status vocabulary matching Runtime 6A reporting rules.

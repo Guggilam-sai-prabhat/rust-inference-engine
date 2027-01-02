@@ -973,20 +973,30 @@ impl VkCommandBatch {
         // Reclaim completed submissions before checking in-flight budget pressure.
         let _ = self.executor.reclaim_completed()?;
 
-        // Compute deduplicated new transient & resident-weight bytes introduced by this batch.
+        // Compute deduplicated new transient, resident-weight, and KV cache bytes introduced by this batch.
         let mut seen_keys: HashSet<usize> = HashSet::new();
         let mut new_transient_bytes = 0u64;
         let mut new_weight_bytes = 0u64;
+        let mut new_kv_bytes = 0u64;
         let mut has_resident_weight = false;
+        let mut max_single_weight_bytes = 0u64;
         for ret in &self.retained_buffers {
             let key = ret.buffer_ptr_key();
             if seen_keys.insert(key) && !ret.is_already_in_flight() {
                 let b = ret.tracked_bytes();
-                if ret.role() == VkBufferRole::ResidentWeight {
-                    has_resident_weight = true;
-                    new_weight_bytes = new_weight_bytes.saturating_add(b);
-                } else {
-                    new_transient_bytes = new_transient_bytes.saturating_add(b);
+                match ret.role() {
+                    VkBufferRole::ResidentWeight => {
+                        has_resident_weight = true;
+                        new_weight_bytes = new_weight_bytes.saturating_add(b);
+                        max_single_weight_bytes = max_single_weight_bytes.max(b);
+                    }
+                    VkBufferRole::KvCache => {
+                        // Persistent device-local KV cache already admitted under KV & device-local budgets.
+                        new_kv_bytes = new_kv_bytes.saturating_add(b);
+                    }
+                    _ => {
+                        new_transient_bytes = new_transient_bytes.saturating_add(b);
+                    }
                 }
             }
         }
@@ -1003,23 +1013,27 @@ impl VkCommandBatch {
         }
 
         let mut allow_isolated_oversized_weight = false;
-        let cur_in_flight = self.executor.memory.stats().in_flight_bytes;
-        let projected = cur_in_flight
-            .saturating_add(new_transient_bytes)
-            .saturating_add(new_weight_bytes);
-        if projected > in_flight_budget && has_resident_weight {
-            // Drain all prior in-flight submissions so this batch runs in isolation.
+        let mut cur_stats = self.executor.memory.stats();
+        let mut projected_transient = cur_stats
+            .in_flight_transient_bytes
+            .saturating_add(new_transient_bytes);
+        if max_single_weight_bytes > in_flight_budget || projected_transient > in_flight_budget {
+            // Drain prior in-flight submissions whenever a single resident weight exceeds
+            // `max_in_flight_bytes` OR cumulative pipelined transient bytes from earlier
+            // batches would exceed `max_in_flight_bytes`.
             self.executor.wait_all_idle()?;
-            let after_drain = self.executor.memory.stats().in_flight_bytes;
-            if after_drain
+            cur_stats = self.executor.memory.stats();
+            projected_transient = cur_stats
+                .in_flight_transient_bytes
+                .saturating_add(new_transient_bytes);
+        }
+        if projected_transient <= in_flight_budget && has_resident_weight {
+            let projected_total = cur_stats
+                .in_flight_bytes
                 .saturating_add(new_transient_bytes)
                 .saturating_add(new_weight_bytes)
-                > in_flight_budget
-                && after_drain.saturating_add(new_transient_bytes) <= in_flight_budget
-            {
-                // Documented isolated-weight admission policy: an immutable resident weight
-                // already admitted under `max_device_local_bytes` exceeds `max_in_flight_bytes`
-                // on its own while transient resources remain strictly within `max_in_flight_bytes`.
+                .saturating_add(new_kv_bytes);
+            if max_single_weight_bytes > in_flight_budget || projected_total > in_flight_budget {
                 allow_isolated_oversized_weight = true;
             }
         }

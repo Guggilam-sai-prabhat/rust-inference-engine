@@ -1086,6 +1086,10 @@ impl Backend for CpuBackend {
             max_weight_bytes: self.config.max_weight_bytes,
             max_context_len: self.config.max_context_len,
             max_kv_cache_bytes: self.config.max_kv_cache_bytes,
+            supports_moe: true,
+            supports_streaming_residency: true,
+            max_head_dim: usize::MAX,
+            max_storage_buffer_bytes: u64::MAX,
         }
     }
 

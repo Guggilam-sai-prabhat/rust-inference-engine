@@ -1,0 +1,62 @@
+#version 450
+// Native Vulkan 1.2 GPU KV cache append shader (Runtime Milestone 6C).
+//
+// Scatters token-major post-QK-norm, post-RoPE K and V tensors:
+//   K_in[q_seq, kv_heads, head_dim], V_in[q_seq, kv_heads, head_dim]
+// into private head-major device-local FP32 cache buffers:
+//   K_cache[kv_heads, capacity_tokens, head_dim]
+//   V_cache[kv_heads, capacity_tokens, head_dim]
+// strictly inside uncommitted token positions [start_pos, start_pos + q_seq).
+//
+// Workgroup: 256x1x1, 0 bytes shared memory, 0 barriers, 100% portable Vulkan 1.2.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer KIn {
+    float k_in[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer VIn {
+    float v_in[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer KCache {
+    float k_cache[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer VCache {
+    float v_cache[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint q_seq;
+    uint kv_heads;
+    uint head_dim;
+    uint start_pos;
+    uint capacity_tokens;
+    uint k_in_offset;
+    uint v_in_offset;
+    uint grid_x;
+} pc;
+
+void main() {
+    uint total = pc.q_seq * pc.kv_heads * pc.head_dim;
+    uint wg = gl_WorkGroupID.y * pc.grid_x + gl_WorkGroupID.x;
+    uint idx = wg * 256u + gl_LocalInvocationID.x;
+    if (idx >= total) {
+        return;
+    }
+
+    uint d = idx % pc.head_dim;
+    uint rem = idx / pc.head_dim;
+    uint kvh = rem % pc.kv_heads;
+    uint t = rem / pc.kv_heads;
+    uint pos = pc.start_pos + t;
+    if (pos >= pc.capacity_tokens) {
+        return;
+    }
+
+    uint dst_idx = (kvh * pc.capacity_tokens + pos) * pc.head_dim + d;
+    k_cache[dst_idx] = k_in[pc.k_in_offset + idx];
+    v_cache[dst_idx] = v_in[pc.v_in_offset + idx];
+}

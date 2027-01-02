@@ -30,7 +30,8 @@ $SharedIncludes = @(
     "dense_matvec_common.glsl",
     "dense_matmul_common.glsl",
     "dense_rmsnorm_common.glsl",
-    "opt_matvec_subgroup_common.glsl"
+    "opt_matvec_subgroup_common.glsl",
+    "attn_prefill_common.glsl"
 )
 
 $IncludeEntries = @()
@@ -71,7 +72,12 @@ $ShaderSpecs = @(
     # Runtime 6B optional hardware-specific subgroup-assisted matvec shaders
     @{ name = "opt_matvec_subgroup_f32";    wg = @(64, 4, 1);  category = "optional_subgroup"; capability = "subgroup_arithmetic_compute" },
     @{ name = "opt_matvec_subgroup_f16";    wg = @(64, 4, 1);  category = "optional_subgroup"; capability = "subgroup_arithmetic_compute" },
-    @{ name = "opt_matvec_subgroup_bf16";   wg = @(64, 4, 1);  category = "optional_subgroup"; capability = "subgroup_arithmetic_compute" }
+    @{ name = "opt_matvec_subgroup_bf16";   wg = @(64, 4, 1);  category = "optional_subgroup"; capability = "subgroup_arithmetic_compute" },
+    # Runtime 6C portable Vulkan 1.2 attention & GPU KV cache shaders
+    @{ name = "attn_kv_append";             wg = @(256, 1, 1); category = "attention_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "attn_decode_gqa";            wg = @(64, 1, 1);  category = "attention_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "attn_prefill_token_major";   wg = @(64, 1, 1);  category = "attention_baseline"; capability = "vulkan_1_2_baseline" },
+    @{ name = "attn_prefill_head_major";    wg = @(64, 1, 1);  category = "attention_baseline"; capability = "vulkan_1_2_baseline" }
 )
 
 $Entries = @()

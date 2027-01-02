@@ -62,6 +62,7 @@ Command recording order alone does NOT guarantee memory visibility across stages
 | Fill/Copy -> Subsequent Compute or Transfer (batch boundary) | `FillToComputeAndTransfer` | `TRANSFER` / `TRANSFER_WRITE` | `COMPUTE_SHADER \| TRANSFER` / `SHADER_READ \| TRANSFER_READ` |
 | Compute -> Subsequent Compute or Transfer (batch boundary) | `ComputeToComputeAndTransfer` | `COMPUTE_SHADER` / `SHADER_WRITE` | `COMPUTE_SHADER \| TRANSFER` / `SHADER_READ \| SHADER_WRITE \| TRANSFER_READ` |
 | Readback staging transfer -> Host read | `TransferToHost` | `TRANSFER` / `TRANSFER_WRITE` | `HOST` / `HOST_READ` (+ fence wait + non-coherent invalidate) |
+| Compute shader -> Host-visible status buffer read (Runtime 6C) | `ComputeToHost` | `COMPUTE_SHADER` / `SHADER_WRITE` | `HOST` / `HOST_READ` (+ fence wait + non-coherent invalidate) |
 
 ### Runtime 6B Execution Scope Batching & Cross-Submission Synchronization
 - `VkExecutionScopeManager` (`backend-vk/src/scope.rs`) tracks per-batch `pending_writes` keyed by `VkBuffer::identity_key()`.
@@ -101,14 +102,10 @@ Drop VkBufferInner -> destroy VkBuffer -> release VkAllocation
 
 ---
 
-## 5. Future GPU KV Cache Transactional Contract (Runtime 6C+ Design)
+## 5. Runtime 6C GPU KV Cache Transactional Synchronization (Implemented & Qualified)
 
-`engine_kvcache::KvCache` and `Backend::{create_kv_cache, reserve_kv_cache, cached_causal_gqa, commit_kv_cache, rollback_kv_cache}` will map cleanly to a device-private `VkKvCache` in later milestones without exposing GPU layouts to `engine-models`:
+`VkKvCache` (`backend-vk/src/kvcache.rs`) implements the hardware-neutral `KvCache` contract using private head-major device-local storage `[kv_heads, capacity_tokens, head_dim]` per layer:
 
-- **Private GPU Layout**: `VkKvCache` may store K/V in GPU-coalesced `[layer][kv_head, capacity_tokens, head_dim]` or FlashAttention-tiled buffers inside device-local VRAM, accounted strictly against `KvCacheConfig::max_memory_bytes` and `VkMemoryBudgetConfig::max_device_local_bytes`.
-- **Sequence & Layer Isolation**: Each `VkKvCache` owns independent device buffers keyed by `SequenceId` and tracks per-layer written lengths `layer_written_len[L]` alongside `committed_seq_len`.
-- **Asynchronous Writes vs Rollback**:
-  - `cached_causal_gqa` records GPU writes strictly into tail slots `[committed_seq_len .. committed_seq_len + q_seq)` and advances only `layer_written_len[layer]`, never mutating committed prefix `[0 .. committed_seq_len)`.
-  - On `rollback_kv_cache`: any pending/in-flight command batch touching the uncommitted tail MUST be discarded (if still recording) or synchronized (via barrier/wait) before future writes reuse `[committed_seq_len ..)` to eliminate WAW hazards; all `layer_written_len[L]` reset atomically to `committed_seq_len`.
-  - On `commit_kv_cache`: verifies every layer reached `new_seq_len`, checks `core.ensure_usable()`, and advances `committed_seq_len = new_seq_len`.
-- **Status in Runtime 6B**: Documented contract only; GPU attention (`causal_gqa`) and GPU KV cache execution/rollback remain unimplemented and fail closed until Runtime 6C.
+- **Per-layer append -> attention barrier**: `cached_causal_gqa` emits explicit `VkBarrierKind::ComputeToCompute` buffer barriers on both `K[layer]` and `V[layer]` between `attn_kv_append` and `attn_decode_gqa`/`attn_prefill_head_major`.
+- **Cross-layer numerical status synchronization**: `VkExecutionScopeManager::register_host_status_write` tracks the 4-byte `status_buf` in both `pending_writes` (inserting intra-batch `ComputeToCompute` barriers between layers sharing a batch to avoid SyncVal WAW hazards) and `pending_host_status_buffers` (emitting `ComputeToHost` on batch flush).
+- **Completion-verified commit & safe rollback**: `commit_kv_cache` verifies all layers, ensures every submission in `pending_tx_syncs` completed (reusing the single completion boundary established by `tensor_to_f32_vec(&logits)` during normal generation), validates `status_flags == 0`, and publishes `committed_seq_len`. `rollback_kv_cache` discards unsubmitted batches, drains submitted tail writes, and quarantines (`Invalidated`) the cache if completion cannot be established safely after a timeout or device loss. See [Vulkan KV Cache Transactions](VULKAN_KV_CACHE_TRANSACTIONS.md).

@@ -1,0 +1,55 @@
+{
+  "records": [
+    {
+      "byte_exact_prefix_preserved": true,
+      "details": {
+        "actual_vulkan_buffer_bytes": 147456,
+        "allocated_capacity_tokens": 48,
+        "backing_allocation_bytes": 147456,
+        "committed_tokens": 30,
+        "deferred_release_bytes": 0,
+        "growth_count": 3,
+        "growth_migration_bytes": 89088,
+        "growth_migration_time_ns": 1252100,
+        "logical_capacity_bytes": 147456,
+        "logical_committed_bytes": 92160,
+        "max_capacity_tokens": 128,
+        "peak_growth_transient_bytes": 221184,
+        "pending_transaction_bytes": 0,
+        "sequence_id": 10,
+        "status_readback_bytes": 16,
+        "status_readback_count": 4
+      },
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "final_capacity": 48,
+      "final_seq_len": 30
+    },
+    {
+      "byte_exact_prefix_preserved": true,
+      "details": {
+        "actual_vulkan_buffer_bytes": 147456,
+        "allocated_capacity_tokens": 48,
+        "backing_allocation_bytes": 147456,
+        "committed_tokens": 30,
+        "deferred_release_bytes": 0,
+        "growth_count": 3,
+        "growth_migration_bytes": 89088,
+        "growth_migration_time_ns": 1830700,
+        "logical_capacity_bytes": 147456,
+        "logical_committed_bytes": 92160,
+        "max_capacity_tokens": 128,
+        "peak_growth_transient_bytes": 221184,
+        "pending_transaction_bytes": 0,
+        "sequence_id": 10,
+        "status_readback_bytes": 16,
+        "status_readback_count": 4
+      },
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "final_capacity": 48,
+      "final_seq_len": 30
+    }
+  ],
+  "status": "PASS"
+}

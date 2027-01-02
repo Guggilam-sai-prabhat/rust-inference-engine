@@ -1,6 +1,7 @@
-//! Runtime Milestones 6A & 6B: Native Vulkan 1.2 headless compute backend foundation
-//! and native dense tensor operators (`F32`/`F16`/`BF16` weights, `FP32` activations
-//! and accumulation).
+//! Runtime Milestones 6A, 6B & 6C: Native Vulkan 1.2 headless compute backend
+//! foundation, dense tensor operators, portable online-softmax causal GQA
+//! attention, device-resident FP32 KV cache, and end-to-end dense LLM inference
+//! (`F32`/`F16`/`BF16` weights, `FP32` activations, accumulation, and KV storage).
 //!
 //! # Safety Boundary
 //! - This crate enforces `#![deny(unsafe_code)]`, `unsafe_op_in_unsafe_fn = "deny"`,
@@ -13,9 +14,9 @@
 //! - Public APIs expose safe RAII Rust handles only; no raw Vulkan handles leak
 //!   into `engine-backend`, `engine-models`, `engine-format`, `engine-kvcache`,
 //!   or `engine-cli`.
-//! - Full LLM GPU inference (GPU attention + GPU KV cache) is explicitly NOT
-//!   implemented in Runtime 6B and remains fail-closed through [`VkBackend`] until
-//!   Runtime 6C.
+//! - Native packed quantized GPU operators (Runtime 6D), GPU weight streaming
+//!   (Runtime 6F), and sparse GPU MoE execution (Runtime 6G) remain fail-closed
+//!   through [`VkBackend`].
 #![deny(unsafe_code)]
 
 pub mod allocator;
@@ -30,6 +31,7 @@ pub mod device;
 pub mod diagnostics;
 pub mod error;
 pub mod instance;
+pub mod kvcache;
 pub mod memory;
 pub mod pipeline;
 pub mod profiler;
@@ -42,7 +44,9 @@ pub mod tensor;
 pub mod transfer;
 
 pub use allocator::{VkAllocation, VkMemoryManager};
-pub use backend::{VkBackend, VkDenseSelfTestReport, VkKvCache};
+pub use backend::{
+    VkAttentionDispatchStats, VkBackend, VkDenseSelfTestReport, VkModelMemoryEstimate,
+};
 pub use benchmark::{VkBenchmarkOperator, VkDenseBenchmarkConfig, VkDenseBenchmarkReport};
 pub use buffer::{
     validate_byte_range, validate_device_match, validate_storage_descriptor_range, VkBuffer,
@@ -61,10 +65,11 @@ pub use command::{VkCommandBatch, VkCommandExecutor, VkCommandExecutorStats, VkS
 pub use config::{
     VkBackendConfig, VkDeviceSelector, VkMemoryBudgetConfig, VkValidationConfig,
     DEFAULT_DESCRIPTOR_POOL_SETS, DEFAULT_MAX_ACTIVATION_POOL_BYTES, DEFAULT_MAX_ALLOCATION_COUNT,
-    DEFAULT_MAX_BATCH_DISPATCHES, DEFAULT_MAX_CACHED_PIPELINES, DEFAULT_MAX_DEVICE_LOCAL_BYTES,
-    DEFAULT_MAX_HOST_VISIBLE_BYTES, DEFAULT_MAX_IN_FLIGHT_BYTES, DEFAULT_MAX_IN_FLIGHT_SUBMISSIONS,
-    DEFAULT_MAX_SCRATCH_BYTES, DEFAULT_MAX_STAGING_BYTES, DEFAULT_SLAB_SIZE_BYTES,
-    DEFAULT_STAGING_CHUNK_BYTES, DEFAULT_SUBMISSION_TIMEOUT,
+    DEFAULT_MAX_BATCH_DISPATCHES, DEFAULT_MAX_CACHED_PIPELINES, DEFAULT_MAX_CONTEXT_LEN,
+    DEFAULT_MAX_DEVICE_LOCAL_BYTES, DEFAULT_MAX_HOST_VISIBLE_BYTES, DEFAULT_MAX_IN_FLIGHT_BYTES,
+    DEFAULT_MAX_IN_FLIGHT_SUBMISSIONS, DEFAULT_MAX_KV_CACHE_BYTES_VK, DEFAULT_MAX_SCRATCH_BYTES,
+    DEFAULT_MAX_STAGING_BYTES, DEFAULT_SLAB_SIZE_BYTES, DEFAULT_STAGING_CHUNK_BYTES,
+    DEFAULT_SUBMISSION_TIMEOUT,
 };
 pub use descriptor::{VkDescriptorManager, VkDescriptorStats, VkStorageBinding};
 pub use device::VkDeviceId;
@@ -76,6 +81,11 @@ pub use error::{VkBackendError, VkResult};
 pub use instance::{
     VkInstanceContext, VkValidationLog, VkValidationMessage, VkValidationSeverity,
     KHRONOS_VALIDATION_LAYER,
+};
+pub use kvcache::{
+    checked_kv_head_byte_offset, checked_kv_layer_buffer_bytes, VkKvCache, VkKvCacheMemoryDetails,
+    VkKvTransactionState, ATTN_PREFILL_TILE_BQ, ATTN_STATUS_FLAG_BOUNDS,
+    ATTN_STATUS_FLAG_INVALID_DENOM, ATTN_STATUS_FLAG_NON_FINITE, ATTN_TILE_BC, MAX_ATTN_HEAD_DIM,
 };
 pub use memory::{
     align_non_coherent_range, align_up, lcm_alignment, select_memory_type, AlignedNonCoherentRange,
@@ -93,8 +103,8 @@ pub use profiler::{
 pub use resource::DeferredReleaseQueue;
 pub use scope::{VkExecutionScopeGuard, VkExecutionScopeStats};
 pub use shader::{
-    validate_spirv_bytes, DenseShader, FoundationShader, ShaderArtifactInfo, SpirvHeaderInfo,
-    VkShaderModule, SPIRV_MAGIC,
+    validate_spirv_bytes, AttentionShader, DenseShader, FoundationShader, ShaderArtifactInfo,
+    SpirvHeaderInfo, VkShaderModule, SPIRV_MAGIC,
 };
 pub use staging::{VkStagingBuffer, VkStagingKind, VkStagingPool, VkStagingStats};
 pub use sync::{VkBarrierKind, VkCommandState, VkSubmissionState};

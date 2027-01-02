@@ -20,7 +20,7 @@ use crate::pipeline::{
     VkPushConstants,
 };
 use crate::profiler::{VkExecutionStats, VkProfiler};
-use crate::shader::{DenseShader, FoundationShader, ShaderArtifactInfo};
+use crate::shader::{AttentionShader, DenseShader, FoundationShader, ShaderArtifactInfo};
 use crate::staging::{VkStagingPool, VkStagingStats};
 use crate::sync::VkBarrierKind;
 use crate::transfer::{VkTransferEngine, VkTransferReceipt};
@@ -321,6 +321,10 @@ impl VkDeviceContext {
 
     pub fn dense_pipeline(&self, shader: DenseShader) -> VkResult<VkComputePipeline> {
         self.pipelines.get_dense_pipeline(shader)
+    }
+
+    pub fn attention_pipeline(&self, shader: AttentionShader) -> VkResult<VkComputePipeline> {
+        self.pipelines.get_attention_pipeline(shader)
     }
 
     pub fn begin_batch(&self) -> VkResult<VkCommandBatch> {

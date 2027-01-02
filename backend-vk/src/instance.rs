@@ -772,7 +772,7 @@ impl VkInstanceContext {
             limits,
             hardware_supported: opt_hw,
             runtime_enabled: VkEnabledRuntimeFeatures::default(),
-            engine_implemented: VkImplementedCapabilities::runtime_6b(),
+            engine_implemented: VkImplementedCapabilities::runtime_6c(),
             hardware_qualification_note:
                 "Hardware enumeration only; run `engine gpu self-test --suite dense-ops` or conformance suites for execution qualification."
                     .into(),

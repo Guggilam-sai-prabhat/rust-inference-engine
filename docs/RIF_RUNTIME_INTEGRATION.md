@@ -178,6 +178,20 @@ Runtime Milestone 6B implements the native dense GPU tensor operator suite insid
    - `ExecutionCapabilities::supports_full_model_execution()` (`max_context_len > 0`) is enforced at `DecoderPreflight::check_model`; `VkBackend::capabilities()` remains fail-closed (`max_context_len = 0`) until Runtime Milestone 6C implements and qualifies native GPU `causal_gqa` and GPU `KvCache`.
    - Extended CLI diagnostics expose `engine gpu self-test --suite dense-ops` and `engine gpu benchmark --operator <OP> --dtype <DTYPE>` while `engine generate --backend vulkan` continues to fail closed without CPU fallback.
 
+## Runtime 6C native Vulkan attention, GPU KV cache & end-to-end dense LLM inference (RIF 1.1 unchanged)
+
+Runtime Milestone 6C completes end-to-end native dense transformer inference on Vulkan 1.2 directly through the existing hardware-neutral `DecoderModel<VkBackend>`, `Tokenizer`, `Sampler`, and `generate_streaming` APIs without changing RIF 1.1 or introducing a Vulkan-specific model fork ([Vulkan Attention](VULKAN_ATTENTION.md), [Vulkan KV Cache](VULKAN_KV_CACHE.md), [Vulkan KV Cache Transactions](VULKAN_KV_CACHE_TRANSACTIONS.md), [Vulkan Dense Model Execution](VULKAN_DENSE_MODEL_EXECUTION.md)):
+
+1. **Portable bounded-memory online-softmax causal GQA (`VkBackend::causal_gqa`, `cached_causal_gqa`)**:
+   - Embeds 4 additional offline-validated (`spirv-val --target-env vulkan1.2`) SPIR-V 1.5 shaders (`attn_kv_append`, `attn_decode_gqa`, `attn_prefill_token_major`, `attn_prefill_head_major`, bringing the embedded set to 29 validated modules), requiring `< 16 KiB` shared memory and `0 B` global score matrix scratch.
+   - Supports MHA, GQA, and MQA geometries up to `head_dim <= 256` without duplicating KV heads, enforces strict causal masking, and performs GPU-side numerical status detection (`ATTN_STATUS_FLAG_*`) verified at the existing completion boundary without extra activation readbacks.
+2. **Device-resident FP32 GPU KV cache & transactional commit/rollback (`VkKvCache`)**:
+   - Stores FP32 K and V in private head-major device-local buffers `[kv_heads, capacity_tokens, head_dim]` per layer (`VkBufferRole::KvCache`) with checked memory accounting, bounded device-local `vkCmdCopyBuffer` head-major growth migration (zero host readback), completion-verified atomic commit, safe recorded/submitted rollback, and fail-closed timeout/device-lost quarantine.
+3. **Scoped dense model admission & explicit Vulkan CLI (`engine-backend`, `engine-models`, `engine-cli`)**:
+   - Extends `ExecutionCapabilities` with hardware-neutral `supports_moe`, `supports_streaming_residency`, `max_head_dim`, and `max_storage_buffer_bytes` enforced by `DecoderPreflight`.
+   - `VkBackend` admits qualified dense resident models (`LlamaV1`, `LlamaV2`, `DhirV1`, `Qwen2V1`) with `F32`/`F16`/`BF16` weights while keeping all 10 packed block encodings (Runtime 6D), GPU weight streaming/hybrid residency (Runtime 6F), and sparse GPU MoE (Runtime 6G) explicitly fail-closed.
+   - `engine generate --model <RIF> --backend vulkan [--device <auto|INDEX|UUID>] [--gpu-memory-budget <N>] [--vulkan-validation]` runs conservative peak-memory preflight (`VkModelMemoryEstimate`), executes completely device-resident with 1 final logits readback per step, streams text identically to CPU, and never silently falls back to CPU.
+
 ## Dense and encoded access
 
 | Storage | Access contract |

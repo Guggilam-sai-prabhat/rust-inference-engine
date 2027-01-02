@@ -1,0 +1,1925 @@
+{
+  "records": [
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "diagnostic_readbacks_during_observed": 32,
+      "inference_readbacks_during_observed": 0,
+      "model": "LlamaV2_F32_tied",
+      "points": [
+        {
+          "cosine": 1.0,
+          "max_abs": 0.0,
+          "non_finite": 0,
+          "point": "embedding",
+          "rmse": 0.0
+        },
+        {
+          "cosine": 0.9999999999999982,
+          "max_abs": 3.5762786865234375e-7,
+          "non_finite": 0,
+          "point": "layer_0.input_norm",
+          "rmse": 7.390334622984364e-8
+        },
+        {
+          "cosine": 0.9999999999999869,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.query_projection",
+          "rmse": 1.9667887921042426e-7
+        },
+        {
+          "cosine": 0.9999999999999878,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_projection",
+          "rmse": 1.9519732069594609e-7
+        },
+        {
+          "cosine": 0.9999999999999893,
+          "max_abs": 4.76837158203125e-7,
+          "non_finite": 0,
+          "point": "layer_0.value_projection",
+          "rmse": 1.5317791948811967e-7
+        },
+        {
+          "cosine": 0.9999999999999853,
+          "max_abs": 1.5497207641601562e-6,
+          "non_finite": 0,
+          "point": "layer_0.query_rope",
+          "rmse": 2.0532938647556222e-7
+        },
+        {
+          "cosine": 0.9999999999999866,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_rope",
+          "rmse": 2.0487350337293578e-7
+        },
+        {
+          "cosine": 0.9999999999999697,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention",
+          "rmse": 1.997480931419252e-7
+        },
+        {
+          "cosine": 0.9999999999999521,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention_projection",
+          "rmse": 2.769275856510458e-7
+        },
+        {
+          "cosine": 0.9999999999999545,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention_residual",
+          "rmse": 2.788080630670369e-7
+        },
+        {
+          "cosine": 0.9999999999999377,
+          "max_abs": 1.2069940567016602e-6,
+          "non_finite": 0,
+          "point": "layer_0.ffn_norm",
+          "rmse": 3.5471662894341274e-7
+        },
+        {
+          "cosine": 0.9999999999999094,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_0.gate",
+          "rmse": 4.807149554125784e-7
+        },
+        {
+          "cosine": 0.9999999999999123,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.up",
+          "rmse": 4.748894129552678e-7
+        },
+        {
+          "cosine": 0.9999999999997566,
+          "max_abs": 5.9604644775390625e-6,
+          "non_finite": 0,
+          "point": "layer_0.swiglu",
+          "rmse": 5.385151724380992e-7
+        },
+        {
+          "cosine": 0.999999999999725,
+          "max_abs": 5.245208740234375e-6,
+          "non_finite": 0,
+          "point": "layer_0.down",
+          "rmse": 9.084157758371527e-7
+        },
+        {
+          "cosine": 0.9999999999997998,
+          "max_abs": 5.0067901611328125e-6,
+          "non_finite": 0,
+          "point": "layer_0.output",
+          "rmse": 9.577111616704659e-7
+        },
+        {
+          "cosine": 0.9999999999997851,
+          "max_abs": 2.86102294921875e-6,
+          "non_finite": 0,
+          "point": "layer_1.input_norm",
+          "rmse": 6.548700267056864e-7
+        },
+        {
+          "cosine": 0.9999999999997665,
+          "max_abs": 3.2186508178710938e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_projection",
+          "rmse": 7.500656847243774e-7
+        },
+        {
+          "cosine": 0.9999999999997203,
+          "max_abs": 3.874301910400391e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_projection",
+          "rmse": 8.083748569815682e-7
+        },
+        {
+          "cosine": 0.9999999999997847,
+          "max_abs": 2.8014183044433594e-6,
+          "non_finite": 0,
+          "point": "layer_1.value_projection",
+          "rmse": 7.971455786240001e-7
+        },
+        {
+          "cosine": 0.999999999999764,
+          "max_abs": 3.2186508178710938e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_rope",
+          "rmse": 7.517808537430704e-7
+        },
+        {
+          "cosine": 0.9999999999997145,
+          "max_abs": 3.0994415283203125e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_rope",
+          "rmse": 8.178619902302878e-7
+        },
+        {
+          "cosine": 0.9999999999998649,
+          "max_abs": 3.337860107421875e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention",
+          "rmse": 5.204247494249315e-7
+        },
+        {
+          "cosine": 0.999999999999814,
+          "max_abs": 2.1457672119140625e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_projection",
+          "rmse": 6.214469625409171e-7
+        },
+        {
+          "cosine": 0.9999999999998033,
+          "max_abs": 4.291534423828125e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_residual",
+          "rmse": 1.1588860534461608e-6
+        },
+        {
+          "cosine": 0.9999999999997677,
+          "max_abs": 2.9802322387695312e-6,
+          "non_finite": 0,
+          "point": "layer_1.ffn_norm",
+          "rmse": 6.809364412944811e-7
+        },
+        {
+          "cosine": 0.9999999999997184,
+          "max_abs": 3.5762786865234375e-6,
+          "non_finite": 0,
+          "point": "layer_1.gate",
+          "rmse": 8.442477462729982e-7
+        },
+        {
+          "cosine": 0.9999999999997397,
+          "max_abs": 3.5762786865234375e-6,
+          "non_finite": 0,
+          "point": "layer_1.up",
+          "rmse": 8.105713132750514e-7
+        },
+        {
+          "cosine": 0.9999999999993698,
+          "max_abs": 0.000010371208190917969,
+          "non_finite": 0,
+          "point": "layer_1.swiglu",
+          "rmse": 7.96115171914406e-7
+        },
+        {
+          "cosine": 0.999999999999337,
+          "max_abs": 5.602836608886719e-6,
+          "non_finite": 0,
+          "point": "layer_1.down",
+          "rmse": 1.2960383706519102e-6
+        },
+        {
+          "cosine": 0.9999999999996805,
+          "max_abs": 6.318092346191406e-6,
+          "non_finite": 0,
+          "point": "layer_1.output",
+          "rmse": 1.7125945228638317e-6
+        },
+        {
+          "cosine": 0.9999999999996773,
+          "max_abs": 2.8014183044433594e-6,
+          "non_finite": 0,
+          "point": "final_norm",
+          "rmse": 7.823867286301481e-7
+        }
+      ]
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "diagnostic_readbacks_during_observed": 32,
+      "inference_readbacks_during_observed": 0,
+      "model": "LlamaV2_F32_tied",
+      "points": [
+        {
+          "cosine": 1.0,
+          "max_abs": 0.0,
+          "non_finite": 0,
+          "point": "embedding",
+          "rmse": 0.0
+        },
+        {
+          "cosine": 0.9999999999999982,
+          "max_abs": 3.5762786865234375e-7,
+          "non_finite": 0,
+          "point": "layer_0.input_norm",
+          "rmse": 7.390334622984364e-8
+        },
+        {
+          "cosine": 0.9999999999999869,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.query_projection",
+          "rmse": 1.9667887921042426e-7
+        },
+        {
+          "cosine": 0.9999999999999878,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_projection",
+          "rmse": 1.9519732069594609e-7
+        },
+        {
+          "cosine": 0.9999999999999893,
+          "max_abs": 4.76837158203125e-7,
+          "non_finite": 0,
+          "point": "layer_0.value_projection",
+          "rmse": 1.5317791948811967e-7
+        },
+        {
+          "cosine": 0.9999999999999866,
+          "max_abs": 1.5497207641601562e-6,
+          "non_finite": 0,
+          "point": "layer_0.query_rope",
+          "rmse": 1.9952179838812306e-7
+        },
+        {
+          "cosine": 0.9999999999999869,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_rope",
+          "rmse": 2.015911584004852e-7
+        },
+        {
+          "cosine": 0.9999999999999725,
+          "max_abs": 1.0728836059570312e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention",
+          "rmse": 1.8654257830601144e-7
+        },
+        {
+          "cosine": 0.9999999999999543,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_projection",
+          "rmse": 2.680467891134076e-7
+        },
+        {
+          "cosine": 0.9999999999999571,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_residual",
+          "rmse": 2.6981683533040746e-7
+        },
+        {
+          "cosine": 0.9999999999999474,
+          "max_abs": 1.4454126358032227e-6,
+          "non_finite": 0,
+          "point": "layer_0.ffn_norm",
+          "rmse": 3.2323374863986717e-7
+        },
+        {
+          "cosine": 0.999999999999921,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.gate",
+          "rmse": 4.445843315682948e-7
+        },
+        {
+          "cosine": 0.9999999999999194,
+          "max_abs": 1.4901161193847656e-6,
+          "non_finite": 0,
+          "point": "layer_0.up",
+          "rmse": 4.494706436162357e-7
+        },
+        {
+          "cosine": 0.9999999999998137,
+          "max_abs": 5.245208740234375e-6,
+          "non_finite": 0,
+          "point": "layer_0.swiglu",
+          "rmse": 4.742104755514181e-7
+        },
+        {
+          "cosine": 0.9999999999997821,
+          "max_abs": 3.814697265625e-6,
+          "non_finite": 0,
+          "point": "layer_0.down",
+          "rmse": 8.087072304967858e-7
+        },
+        {
+          "cosine": 0.9999999999998406,
+          "max_abs": 3.814697265625e-6,
+          "non_finite": 0,
+          "point": "layer_0.output",
+          "rmse": 8.620536266092895e-7
+        },
+        {
+          "cosine": 0.9999999999998181,
+          "max_abs": 2.4437904357910156e-6,
+          "non_finite": 0,
+          "point": "layer_1.input_norm",
+          "rmse": 6.04424789878506e-7
+        },
+        {
+          "cosine": 0.9999999999997808,
+          "max_abs": 3.814697265625e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_projection",
+          "rmse": 7.276170192107996e-7
+        },
+        {
+          "cosine": 0.9999999999997713,
+          "max_abs": 2.682209014892578e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_projection",
+          "rmse": 7.31284959932079e-7
+        },
+        {
+          "cosine": 0.9999999999998394,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_1.value_projection",
+          "rmse": 6.926254301672344e-7
+        },
+        {
+          "cosine": 0.9999999999997801,
+          "max_abs": 3.814697265625e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_rope",
+          "rmse": 7.291230194372633e-7
+        },
+        {
+          "cosine": 0.9999999999997674,
+          "max_abs": 2.5033950805664062e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_rope",
+          "rmse": 7.389639125774219e-7
+        },
+        {
+          "cosine": 0.9999999999998826,
+          "max_abs": 2.1457672119140625e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention",
+          "rmse": 4.907667723661181e-7
+        },
+        {
+          "cosine": 0.9999999999998513,
+          "max_abs": 1.9073486328125e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_projection",
+          "rmse": 5.652421025846776e-7
+        },
+        {
+          "cosine": 0.9999999999998453,
+          "max_abs": 4.649162292480469e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_residual",
+          "rmse": 1.024328430501062e-6
+        },
+        {
+          "cosine": 0.9999999999998178,
+          "max_abs": 3.337860107421875e-6,
+          "non_finite": 0,
+          "point": "layer_1.ffn_norm",
+          "rmse": 6.002853300084213e-7
+        },
+        {
+          "cosine": 0.9999999999997776,
+          "max_abs": 3.337860107421875e-6,
+          "non_finite": 0,
+          "point": "layer_1.gate",
+          "rmse": 7.454283714281612e-7
+        },
+        {
+          "cosine": 0.9999999999997852,
+          "max_abs": 2.86102294921875e-6,
+          "non_finite": 0,
+          "point": "layer_1.up",
+          "rmse": 7.379169954176581e-7
+        },
+        {
+          "cosine": 0.9999999999995656,
+          "max_abs": 8.463859558105469e-6,
+          "non_finite": 0,
+          "point": "layer_1.swiglu",
+          "rmse": 6.487507402748781e-7
+        },
+        {
+          "cosine": 0.9999999999995323,
+          "max_abs": 4.410743713378906e-6,
+          "non_finite": 0,
+          "point": "layer_1.down",
+          "rmse": 1.0727943525222733e-6
+        },
+        {
+          "cosine": 0.9999999999997617,
+          "max_abs": 6.079673767089844e-6,
+          "non_finite": 0,
+          "point": "layer_1.output",
+          "rmse": 1.4647871816360128e-6
+        },
+        {
+          "cosine": 0.9999999999997493,
+          "max_abs": 2.771615982055664e-6,
+          "non_finite": 0,
+          "point": "final_norm",
+          "rmse": 6.904171431736842e-7
+        }
+      ]
+    },
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "diagnostic_readbacks_during_observed": 32,
+      "inference_readbacks_during_observed": 0,
+      "model": "LlamaV2_F16_F32_untied",
+      "points": [
+        {
+          "cosine": 1.0000000000000002,
+          "max_abs": 0.0,
+          "non_finite": 0,
+          "point": "embedding",
+          "rmse": 0.0
+        },
+        {
+          "cosine": 0.9999999999999976,
+          "max_abs": 4.76837158203125e-7,
+          "non_finite": 0,
+          "point": "layer_0.input_norm",
+          "rmse": 8.572553416617264e-8
+        },
+        {
+          "cosine": 0.999999999999988,
+          "max_abs": 8.344650268554688e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_projection",
+          "rmse": 1.9966124470562057e-7
+        },
+        {
+          "cosine": 0.9999999999999852,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.key_projection",
+          "rmse": 2.086332585836786e-7
+        },
+        {
+          "cosine": 0.9999999999999825,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.value_projection",
+          "rmse": 1.9495175887459136e-7
+        },
+        {
+          "cosine": 0.9999999999999852,
+          "max_abs": 8.344650268554688e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_rope",
+          "rmse": 2.035600277907963e-7
+        },
+        {
+          "cosine": 0.999999999999984,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.key_rope",
+          "rmse": 2.2042083657502242e-7
+        },
+        {
+          "cosine": 0.999999999999964,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention",
+          "rmse": 2.4468376008346136e-7
+        },
+        {
+          "cosine": 0.9999999999999356,
+          "max_abs": 1.9073486328125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_projection",
+          "rmse": 3.427587273158727e-7
+        },
+        {
+          "cosine": 0.9999999999999364,
+          "max_abs": 1.9073486328125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_residual",
+          "rmse": 3.4286755792701883e-7
+        },
+        {
+          "cosine": 0.9999999999999327,
+          "max_abs": 1.430511474609375e-6,
+          "non_finite": 0,
+          "point": "layer_0.ffn_norm",
+          "rmse": 3.629980446033094e-7
+        },
+        {
+          "cosine": 0.9999999999999092,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_0.gate",
+          "rmse": 4.688687133707179e-7
+        },
+        {
+          "cosine": 0.9999999999999123,
+          "max_abs": 2.1457672119140625e-6,
+          "non_finite": 0,
+          "point": "layer_0.up",
+          "rmse": 4.7098610942625745e-7
+        },
+        {
+          "cosine": 0.9999999999997946,
+          "max_abs": 4.291534423828125e-6,
+          "non_finite": 0,
+          "point": "layer_0.swiglu",
+          "rmse": 4.6904151811881577e-7
+        },
+        {
+          "cosine": 0.9999999999997378,
+          "max_abs": 2.8014183044433594e-6,
+          "non_finite": 0,
+          "point": "layer_0.down",
+          "rmse": 8.565953068757833e-7
+        },
+        {
+          "cosine": 0.9999999999997784,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_0.output",
+          "rmse": 9.403684846545936e-7
+        },
+        {
+          "cosine": 0.9999999999997828,
+          "max_abs": 2.2351741790771484e-6,
+          "non_finite": 0,
+          "point": "layer_1.input_norm",
+          "rmse": 6.606725873027382e-7
+        },
+        {
+          "cosine": 0.9999999999997394,
+          "max_abs": 2.86102294921875e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_projection",
+          "rmse": 7.522595189099645e-7
+        },
+        {
+          "cosine": 0.9999999999997635,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_projection",
+          "rmse": 8.192546694881657e-7
+        },
+        {
+          "cosine": 0.9999999999997883,
+          "max_abs": 2.5033950805664062e-6,
+          "non_finite": 0,
+          "point": "layer_1.value_projection",
+          "rmse": 8.124557574045721e-7
+        },
+        {
+          "cosine": 0.9999999999997392,
+          "max_abs": 2.86102294921875e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_rope",
+          "rmse": 7.538245227902001e-7
+        },
+        {
+          "cosine": 0.999999999999763,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_rope",
+          "rmse": 8.195519307291114e-7
+        },
+        {
+          "cosine": 0.9999999999998198,
+          "max_abs": 2.9802322387695312e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention",
+          "rmse": 7.40011141081062e-7
+        },
+        {
+          "cosine": 0.9999999999998014,
+          "max_abs": 3.4570693969726562e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_projection",
+          "rmse": 9.073725847534864e-7
+        },
+        {
+          "cosine": 0.9999999999997827,
+          "max_abs": 4.76837158203125e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_residual",
+          "rmse": 1.3161417397619543e-6
+        },
+        {
+          "cosine": 0.9999999999997812,
+          "max_abs": 2.302229404449463e-6,
+          "non_finite": 0,
+          "point": "layer_1.ffn_norm",
+          "rmse": 6.522061576952629e-7
+        },
+        {
+          "cosine": 0.9999999999997438,
+          "max_abs": 3.5762786865234375e-6,
+          "non_finite": 0,
+          "point": "layer_1.gate",
+          "rmse": 8.031562874082745e-7
+        },
+        {
+          "cosine": 0.9999999999997289,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_1.up",
+          "rmse": 7.894742974448745e-7
+        },
+        {
+          "cosine": 0.999999999999322,
+          "max_abs": 8.106231689453125e-6,
+          "non_finite": 0,
+          "point": "layer_1.swiglu",
+          "rmse": 8.083982446074135e-7
+        },
+        {
+          "cosine": 0.9999999999993234,
+          "max_abs": 4.172325134277344e-6,
+          "non_finite": 0,
+          "point": "layer_1.down",
+          "rmse": 1.2951394701859275e-6
+        },
+        {
+          "cosine": 0.9999999999996676,
+          "max_abs": 7.3909759521484375e-6,
+          "non_finite": 0,
+          "point": "layer_1.output",
+          "rmse": 1.8391428545220153e-6
+        },
+        {
+          "cosine": 0.9999999999996696,
+          "max_abs": 2.6226043701171875e-6,
+          "non_finite": 0,
+          "point": "final_norm",
+          "rmse": 7.99260443239622e-7
+        }
+      ]
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "diagnostic_readbacks_during_observed": 32,
+      "inference_readbacks_during_observed": 0,
+      "model": "LlamaV2_F16_F32_untied",
+      "points": [
+        {
+          "cosine": 1.0000000000000002,
+          "max_abs": 0.0,
+          "non_finite": 0,
+          "point": "embedding",
+          "rmse": 0.0
+        },
+        {
+          "cosine": 0.9999999999999969,
+          "max_abs": 4.76837158203125e-7,
+          "non_finite": 0,
+          "point": "layer_0.input_norm",
+          "rmse": 9.691688494095147e-8
+        },
+        {
+          "cosine": 0.9999999999999856,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_projection",
+          "rmse": 2.1095561007157546e-7
+        },
+        {
+          "cosine": 0.9999999999999835,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.key_projection",
+          "rmse": 2.19371517130244e-7
+        },
+        {
+          "cosine": 0.9999999999999782,
+          "max_abs": 8.344650268554688e-7,
+          "non_finite": 0,
+          "point": "layer_0.value_projection",
+          "rmse": 2.117913078243809e-7
+        },
+        {
+          "cosine": 0.9999999999999827,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_rope",
+          "rmse": 2.1348856423201693e-7
+        },
+        {
+          "cosine": 0.9999999999999828,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.key_rope",
+          "rmse": 2.2673124794200423e-7
+        },
+        {
+          "cosine": 0.9999999999999636,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention",
+          "rmse": 2.472898758309365e-7
+        },
+        {
+          "cosine": 0.9999999999999375,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_projection",
+          "rmse": 3.417269726969607e-7
+        },
+        {
+          "cosine": 0.9999999999999383,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_residual",
+          "rmse": 3.424443879656486e-7
+        },
+        {
+          "cosine": 0.9999999999999307,
+          "max_abs": 1.430511474609375e-6,
+          "non_finite": 0,
+          "point": "layer_0.ffn_norm",
+          "rmse": 3.716268349799606e-7
+        },
+        {
+          "cosine": 0.9999999999999022,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_0.gate",
+          "rmse": 4.896009030801896e-7
+        },
+        {
+          "cosine": 0.9999999999999104,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_0.up",
+          "rmse": 4.846902020409226e-7
+        },
+        {
+          "cosine": 0.9999999999997623,
+          "max_abs": 5.0067901611328125e-6,
+          "non_finite": 0,
+          "point": "layer_0.swiglu",
+          "rmse": 5.112825033397832e-7
+        },
+        {
+          "cosine": 0.9999999999997127,
+          "max_abs": 3.0994415283203125e-6,
+          "non_finite": 0,
+          "point": "layer_0.down",
+          "rmse": 9.052287419375449e-7
+        },
+        {
+          "cosine": 0.9999999999997533,
+          "max_abs": 3.5762786865234375e-6,
+          "non_finite": 0,
+          "point": "layer_0.output",
+          "rmse": 9.95843315058402e-7
+        },
+        {
+          "cosine": 0.9999999999997706,
+          "max_abs": 2.4437904357910156e-6,
+          "non_finite": 0,
+          "point": "layer_1.input_norm",
+          "rmse": 6.763880849818026e-7
+        },
+        {
+          "cosine": 0.999999999999725,
+          "max_abs": 2.4437904357910156e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_projection",
+          "rmse": 7.714921885076091e-7
+        },
+        {
+          "cosine": 0.9999999999997873,
+          "max_abs": 2.3245811462402344e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_projection",
+          "rmse": 7.698144771386441e-7
+        },
+        {
+          "cosine": 0.9999999999997935,
+          "max_abs": 2.562999725341797e-6,
+          "non_finite": 0,
+          "point": "layer_1.value_projection",
+          "rmse": 7.964792768188155e-7
+        },
+        {
+          "cosine": 0.9999999999997249,
+          "max_abs": 2.4437904357910156e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_rope",
+          "rmse": 7.716095083400325e-7
+        },
+        {
+          "cosine": 0.9999999999997841,
+          "max_abs": 2.294778823852539e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_rope",
+          "rmse": 7.736930664835012e-7
+        },
+        {
+          "cosine": 0.9999999999998319,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention",
+          "rmse": 6.997852392139562e-7
+        },
+        {
+          "cosine": 0.9999999999998318,
+          "max_abs": 3.5762786865234375e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_projection",
+          "rmse": 8.234707113796292e-7
+        },
+        {
+          "cosine": 0.9999999999997911,
+          "max_abs": 5.245208740234375e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_residual",
+          "rmse": 1.2856002464075135e-6
+        },
+        {
+          "cosine": 0.999999999999788,
+          "max_abs": 3.0994415283203125e-6,
+          "non_finite": 0,
+          "point": "layer_1.ffn_norm",
+          "rmse": 6.40183059053502e-7
+        },
+        {
+          "cosine": 0.9999999999997651,
+          "max_abs": 3.0994415283203125e-6,
+          "non_finite": 0,
+          "point": "layer_1.gate",
+          "rmse": 7.678741647061585e-7
+        },
+        {
+          "cosine": 0.9999999999997375,
+          "max_abs": 2.6226043701171875e-6,
+          "non_finite": 0,
+          "point": "layer_1.up",
+          "rmse": 7.758958964394186e-7
+        },
+        {
+          "cosine": 0.9999999999993892,
+          "max_abs": 9.775161743164062e-6,
+          "non_finite": 0,
+          "point": "layer_1.swiglu",
+          "rmse": 7.682561255377406e-7
+        },
+        {
+          "cosine": 0.9999999999993548,
+          "max_abs": 4.291534423828125e-6,
+          "non_finite": 0,
+          "point": "layer_1.down",
+          "rmse": 1.2638742244252978e-6
+        },
+        {
+          "cosine": 0.9999999999996919,
+          "max_abs": 6.9141387939453125e-6,
+          "non_finite": 0,
+          "point": "layer_1.output",
+          "rmse": 1.7757758414268848e-6
+        },
+        {
+          "cosine": 0.999999999999693,
+          "max_abs": 2.8014183044433594e-6,
+          "non_finite": 0,
+          "point": "final_norm",
+          "rmse": 7.717375651853368e-7
+        }
+      ]
+    },
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "diagnostic_readbacks_during_observed": 36,
+      "inference_readbacks_during_observed": 0,
+      "model": "DhirV1_QkNorm_BF16_tied",
+      "points": [
+        {
+          "cosine": 0.9999999999999999,
+          "max_abs": 0.0,
+          "non_finite": 0,
+          "point": "embedding",
+          "rmse": 0.0
+        },
+        {
+          "cosine": 0.999999999999997,
+          "max_abs": 3.5762786865234375e-7,
+          "non_finite": 0,
+          "point": "layer_0.input_norm",
+          "rmse": 9.645391928317405e-8
+        },
+        {
+          "cosine": 0.9999999999999847,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_projection",
+          "rmse": 2.1446354750573233e-7
+        },
+        {
+          "cosine": 0.999999999999983,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_projection",
+          "rmse": 2.2173476983616152e-7
+        },
+        {
+          "cosine": 0.9999999999999851,
+          "max_abs": 5.280598998069763e-7,
+          "non_finite": 0,
+          "point": "layer_0.value_projection",
+          "rmse": 1.8193222144830812e-7
+        },
+        {
+          "cosine": 0.9999999999999833,
+          "max_abs": 1.5497207641601562e-6,
+          "non_finite": 0,
+          "point": "layer_0.query_norm",
+          "rmse": 1.914169369167379e-7
+        },
+        {
+          "cosine": 0.9999999999999833,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_norm",
+          "rmse": 1.8281084478385718e-7
+        },
+        {
+          "cosine": 0.9999999999999837,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.query_rope",
+          "rmse": 1.97213068120041e-7
+        },
+        {
+          "cosine": 0.9999999999999812,
+          "max_abs": 8.344650268554688e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_rope",
+          "rmse": 1.918892227254004e-7
+        },
+        {
+          "cosine": 0.9999999999999741,
+          "max_abs": 8.344650268554688e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention",
+          "rmse": 1.7903021544510697e-7
+        },
+        {
+          "cosine": 0.999999999999955,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_projection",
+          "rmse": 2.6209565188865403e-7
+        },
+        {
+          "cosine": 0.9999999999999566,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_residual",
+          "rmse": 2.622732318332977e-7
+        },
+        {
+          "cosine": 0.9999999999999437,
+          "max_abs": 1.9073486328125e-6,
+          "non_finite": 0,
+          "point": "layer_0.ffn_norm",
+          "rmse": 3.250070704016209e-7
+        },
+        {
+          "cosine": 0.9999999999999258,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.gate",
+          "rmse": 4.2577718441123036e-7
+        },
+        {
+          "cosine": 0.9999999999999202,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_0.up",
+          "rmse": 4.398331213413253e-7
+        },
+        {
+          "cosine": 0.9999999999997927,
+          "max_abs": 3.0994415283203125e-6,
+          "non_finite": 0,
+          "point": "layer_0.swiglu",
+          "rmse": 4.325089762546576e-7
+        },
+        {
+          "cosine": 0.999999999999722,
+          "max_abs": 3.0994415283203125e-6,
+          "non_finite": 0,
+          "point": "layer_0.down",
+          "rmse": 7.416521168255659e-7
+        },
+        {
+          "cosine": 0.9999999999998481,
+          "max_abs": 2.86102294921875e-6,
+          "non_finite": 0,
+          "point": "layer_0.output",
+          "rmse": 7.808283245452757e-7
+        },
+        {
+          "cosine": 0.9999999999998405,
+          "max_abs": 2.3245811462402344e-6,
+          "non_finite": 0,
+          "point": "layer_1.input_norm",
+          "rmse": 5.695798170224889e-7
+        },
+        {
+          "cosine": 0.9999999999998322,
+          "max_abs": 2.5033950805664062e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_projection",
+          "rmse": 6.774847401152265e-7
+        },
+        {
+          "cosine": 0.9999999999998546,
+          "max_abs": 2.2649765014648438e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_projection",
+          "rmse": 6.634107971542814e-7
+        },
+        {
+          "cosine": 0.9999999999998035,
+          "max_abs": 1.9818544387817383e-6,
+          "non_finite": 0,
+          "point": "layer_1.value_projection",
+          "rmse": 7.004562552134529e-7
+        },
+        {
+          "cosine": 0.9999999999998032,
+          "max_abs": 3.2335519790649414e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_norm",
+          "rmse": 6.06482609072833e-7
+        },
+        {
+          "cosine": 0.9999999999998344,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_norm",
+          "rmse": 5.399944426948579e-7
+        },
+        {
+          "cosine": 0.9999999999998024,
+          "max_abs": 3.248453140258789e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_rope",
+          "rmse": 6.090232219285397e-7
+        },
+        {
+          "cosine": 0.9999999999998369,
+          "max_abs": 1.7881393432617188e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_rope",
+          "rmse": 5.35121208278388e-7
+        },
+        {
+          "cosine": 0.9999999999999118,
+          "max_abs": 1.3113021850585938e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention",
+          "rmse": 4.2672751297672686e-7
+        },
+        {
+          "cosine": 0.9999999999998626,
+          "max_abs": 2.115964889526367e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_projection",
+          "rmse": 5.521789596335104e-7
+        },
+        {
+          "cosine": 0.9999999999998808,
+          "max_abs": 4.5299530029296875e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_residual",
+          "rmse": 9.676333345665846e-7
+        },
+        {
+          "cosine": 0.9999999999998735,
+          "max_abs": 2.086162567138672e-6,
+          "non_finite": 0,
+          "point": "layer_1.ffn_norm",
+          "rmse": 4.93714832896408e-7
+        },
+        {
+          "cosine": 0.9999999999998491,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_1.gate",
+          "rmse": 5.957087632458045e-7
+        },
+        {
+          "cosine": 0.9999999999998359,
+          "max_abs": 2.205371856689453e-6,
+          "non_finite": 0,
+          "point": "layer_1.up",
+          "rmse": 6.107603056315313e-7
+        },
+        {
+          "cosine": 0.9999999999996311,
+          "max_abs": 4.76837158203125e-6,
+          "non_finite": 0,
+          "point": "layer_1.swiglu",
+          "rmse": 6.037090785873424e-7
+        },
+        {
+          "cosine": 0.9999999999996224,
+          "max_abs": 3.337860107421875e-6,
+          "non_finite": 0,
+          "point": "layer_1.down",
+          "rmse": 9.796161511701684e-7
+        },
+        {
+          "cosine": 0.9999999999998249,
+          "max_abs": 5.4836273193359375e-6,
+          "non_finite": 0,
+          "point": "layer_1.output",
+          "rmse": 1.3278884603594387e-6
+        },
+        {
+          "cosine": 0.9999999999997954,
+          "max_abs": 2.2649765014648438e-6,
+          "non_finite": 0,
+          "point": "final_norm",
+          "rmse": 6.185467309198924e-7
+        }
+      ]
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "diagnostic_readbacks_during_observed": 36,
+      "inference_readbacks_during_observed": 0,
+      "model": "DhirV1_QkNorm_BF16_tied",
+      "points": [
+        {
+          "cosine": 0.9999999999999999,
+          "max_abs": 0.0,
+          "non_finite": 0,
+          "point": "embedding",
+          "rmse": 0.0
+        },
+        {
+          "cosine": 0.9999999999999972,
+          "max_abs": 3.5762786865234375e-7,
+          "non_finite": 0,
+          "point": "layer_0.input_norm",
+          "rmse": 9.121441651691091e-8
+        },
+        {
+          "cosine": 0.999999999999985,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_projection",
+          "rmse": 2.0876288769122496e-7
+        },
+        {
+          "cosine": 0.9999999999999838,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_projection",
+          "rmse": 2.1508057806663221e-7
+        },
+        {
+          "cosine": 0.9999999999999861,
+          "max_abs": 5.280598998069763e-7,
+          "non_finite": 0,
+          "point": "layer_0.value_projection",
+          "rmse": 1.7282273930080418e-7
+        },
+        {
+          "cosine": 0.9999999999999838,
+          "max_abs": 1.5497207641601562e-6,
+          "non_finite": 0,
+          "point": "layer_0.query_norm",
+          "rmse": 1.8921133906430565e-7
+        },
+        {
+          "cosine": 0.9999999999999848,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_norm",
+          "rmse": 1.726996005451805e-7
+        },
+        {
+          "cosine": 0.999999999999985,
+          "max_abs": 1.5497207641601562e-6,
+          "non_finite": 0,
+          "point": "layer_0.query_rope",
+          "rmse": 1.901236510232704e-7
+        },
+        {
+          "cosine": 0.9999999999999841,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_rope",
+          "rmse": 1.7777509970809117e-7
+        },
+        {
+          "cosine": 0.9999999999999766,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention",
+          "rmse": 1.69660033711573e-7
+        },
+        {
+          "cosine": 0.9999999999999583,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention_projection",
+          "rmse": 2.53471306859637e-7
+        },
+        {
+          "cosine": 0.9999999999999584,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention_residual",
+          "rmse": 2.5413801354709023e-7
+        },
+        {
+          "cosine": 0.9999999999999487,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.ffn_norm",
+          "rmse": 3.0868789477150766e-7
+        },
+        {
+          "cosine": 0.9999999999999315,
+          "max_abs": 1.9073486328125e-6,
+          "non_finite": 0,
+          "point": "layer_0.gate",
+          "rmse": 4.050809338363171e-7
+        },
+        {
+          "cosine": 0.9999999999999251,
+          "max_abs": 2.2649765014648438e-6,
+          "non_finite": 0,
+          "point": "layer_0.up",
+          "rmse": 4.2691698341783095e-7
+        },
+        {
+          "cosine": 0.9999999999997924,
+          "max_abs": 2.86102294921875e-6,
+          "non_finite": 0,
+          "point": "layer_0.swiglu",
+          "rmse": 4.3197633297314717e-7
+        },
+        {
+          "cosine": 0.9999999999997068,
+          "max_abs": 3.0994415283203125e-6,
+          "non_finite": 0,
+          "point": "layer_0.down",
+          "rmse": 7.553325571557443e-7
+        },
+        {
+          "cosine": 0.9999999999998452,
+          "max_abs": 3.2186508178710938e-6,
+          "non_finite": 0,
+          "point": "layer_0.output",
+          "rmse": 7.802735492869158e-7
+        },
+        {
+          "cosine": 0.9999999999998345,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_1.input_norm",
+          "rmse": 5.789117870511026e-7
+        },
+        {
+          "cosine": 0.9999999999998174,
+          "max_abs": 2.682209014892578e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_projection",
+          "rmse": 7.051922796074047e-7
+        },
+        {
+          "cosine": 0.9999999999998072,
+          "max_abs": 3.814697265625e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_projection",
+          "rmse": 7.63692730342321e-7
+        },
+        {
+          "cosine": 0.9999999999997616,
+          "max_abs": 4.0531158447265625e-6,
+          "non_finite": 0,
+          "point": "layer_1.value_projection",
+          "rmse": 7.699369370354247e-7
+        },
+        {
+          "cosine": 0.9999999999998049,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_norm",
+          "rmse": 6.046060572563656e-7
+        },
+        {
+          "cosine": 0.9999999999997912,
+          "max_abs": 2.255663275718689e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_norm",
+          "rmse": 6.041873394304636e-7
+        },
+        {
+          "cosine": 0.9999999999998043,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_rope",
+          "rmse": 6.051093215944966e-7
+        },
+        {
+          "cosine": 0.9999999999997897,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_rope",
+          "rmse": 6.06825030091148e-7
+        },
+        {
+          "cosine": 0.9999999999999061,
+          "max_abs": 1.5497207641601562e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention",
+          "rmse": 4.4257882523419345e-7
+        },
+        {
+          "cosine": 0.9999999999998599,
+          "max_abs": 1.9073486328125e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_projection",
+          "rmse": 5.61552379602627e-7
+        },
+        {
+          "cosine": 0.9999999999998769,
+          "max_abs": 4.0531158447265625e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_residual",
+          "rmse": 9.794018926604472e-7
+        },
+        {
+          "cosine": 0.9999999999998661,
+          "max_abs": 2.1010637283325195e-6,
+          "non_finite": 0,
+          "point": "layer_1.ffn_norm",
+          "rmse": 5.087816732283614e-7
+        },
+        {
+          "cosine": 0.9999999999998377,
+          "max_abs": 2.562999725341797e-6,
+          "non_finite": 0,
+          "point": "layer_1.gate",
+          "rmse": 6.214421290080654e-7
+        },
+        {
+          "cosine": 0.9999999999998277,
+          "max_abs": 2.5033950805664062e-6,
+          "non_finite": 0,
+          "point": "layer_1.up",
+          "rmse": 6.252987778883957e-7
+        },
+        {
+          "cosine": 0.9999999999996667,
+          "max_abs": 4.887580871582031e-6,
+          "non_finite": 0,
+          "point": "layer_1.swiglu",
+          "rmse": 5.86371827005884e-7
+        },
+        {
+          "cosine": 0.9999999999996623,
+          "max_abs": 3.337860107421875e-6,
+          "non_finite": 0,
+          "point": "layer_1.down",
+          "rmse": 9.502027993604085e-7
+        },
+        {
+          "cosine": 0.9999999999998184,
+          "max_abs": 5.9604644775390625e-6,
+          "non_finite": 0,
+          "point": "layer_1.output",
+          "rmse": 1.3577555514880913e-6
+        },
+        {
+          "cosine": 0.9999999999997847,
+          "max_abs": 2.9206275939941406e-6,
+          "non_finite": 0,
+          "point": "final_norm",
+          "rmse": 6.375186572133373e-7
+        }
+      ]
+    },
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "diagnostic_readbacks_during_observed": 32,
+      "inference_readbacks_during_observed": 0,
+      "model": "Qwen2V1_QkvBias_BF16_tied",
+      "points": [
+        {
+          "cosine": 1.0,
+          "max_abs": 0.0,
+          "non_finite": 0,
+          "point": "embedding",
+          "rmse": 0.0
+        },
+        {
+          "cosine": 0.9999999999999997,
+          "max_abs": 3.5762786865234375e-7,
+          "non_finite": 0,
+          "point": "layer_0.input_norm",
+          "rmse": 7.913958901665207e-8
+        },
+        {
+          "cosine": 0.9999999999999892,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_projection",
+          "rmse": 1.8553880386290333e-7
+        },
+        {
+          "cosine": 0.9999999999999888,
+          "max_abs": 8.344650268554688e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_projection",
+          "rmse": 1.8700046891074642e-7
+        },
+        {
+          "cosine": 0.9999999999999879,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.value_projection",
+          "rmse": 1.7339097614277448e-7
+        },
+        {
+          "cosine": 0.9999999999999881,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_rope",
+          "rmse": 1.8572048760119624e-7
+        },
+        {
+          "cosine": 0.9999999999999866,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.key_rope",
+          "rmse": 1.9735306064886e-7
+        },
+        {
+          "cosine": 0.9999999999999852,
+          "max_abs": 5.960464477539062e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention",
+          "rmse": 1.548398731528323e-7
+        },
+        {
+          "cosine": 0.999999999999963,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_projection",
+          "rmse": 2.472803696351511e-7
+        },
+        {
+          "cosine": 0.9999999999999624,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_residual",
+          "rmse": 2.4721292827513587e-7
+        },
+        {
+          "cosine": 0.9999999999999496,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.ffn_norm",
+          "rmse": 3.1136995471628267e-7
+        },
+        {
+          "cosine": 0.9999999999999234,
+          "max_abs": 1.7881393432617188e-6,
+          "non_finite": 0,
+          "point": "layer_0.gate",
+          "rmse": 4.169976887242775e-7
+        },
+        {
+          "cosine": 0.9999999999999358,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.up",
+          "rmse": 4.1619279890006463e-7
+        },
+        {
+          "cosine": 0.9999999999998191,
+          "max_abs": 4.0531158447265625e-6,
+          "non_finite": 0,
+          "point": "layer_0.swiglu",
+          "rmse": 4.1225154054853857e-7
+        },
+        {
+          "cosine": 0.9999999999998045,
+          "max_abs": 2.950429916381836e-6,
+          "non_finite": 0,
+          "point": "layer_0.down",
+          "rmse": 7.269158481367155e-7
+        },
+        {
+          "cosine": 0.9999999999998656,
+          "max_abs": 3.0100345611572266e-6,
+          "non_finite": 0,
+          "point": "layer_0.output",
+          "rmse": 7.755699860685562e-7
+        },
+        {
+          "cosine": 0.9999999999998603,
+          "max_abs": 2.2649765014648438e-6,
+          "non_finite": 0,
+          "point": "layer_1.input_norm",
+          "rmse": 5.257765431736513e-7
+        },
+        {
+          "cosine": 0.9999999999998085,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_projection",
+          "rmse": 6.762389137397618e-7
+        },
+        {
+          "cosine": 0.9999999999998435,
+          "max_abs": 2.0265579223632812e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_projection",
+          "rmse": 6.636205390426891e-7
+        },
+        {
+          "cosine": 0.9999999999998332,
+          "max_abs": 2.2649765014648438e-6,
+          "non_finite": 0,
+          "point": "layer_1.value_projection",
+          "rmse": 6.681660210547803e-7
+        },
+        {
+          "cosine": 0.9999999999998066,
+          "max_abs": 2.4437904357910156e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_rope",
+          "rmse": 6.802794285289693e-7
+        },
+        {
+          "cosine": 0.9999999999998412,
+          "max_abs": 2.1457672119140625e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_rope",
+          "rmse": 6.648482771529054e-7
+        },
+        {
+          "cosine": 0.9999999999998683,
+          "max_abs": 2.0265579223632812e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention",
+          "rmse": 4.787256116963577e-7
+        },
+        {
+          "cosine": 0.9999999999998389,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_projection",
+          "rmse": 6.498906252447871e-7
+        },
+        {
+          "cosine": 0.9999999999998508,
+          "max_abs": 3.993511199951172e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_residual",
+          "rmse": 9.92399594209322e-7
+        },
+        {
+          "cosine": 0.9999999999998311,
+          "max_abs": 2.592802047729492e-6,
+          "non_finite": 0,
+          "point": "layer_1.ffn_norm",
+          "rmse": 5.642066077356059e-7
+        },
+        {
+          "cosine": 0.9999999999997968,
+          "max_abs": 2.8014183044433594e-6,
+          "non_finite": 0,
+          "point": "layer_1.gate",
+          "rmse": 6.604432140936018e-7
+        },
+        {
+          "cosine": 0.999999999999798,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_1.up",
+          "rmse": 6.583555326486005e-7
+        },
+        {
+          "cosine": 0.9999999999995896,
+          "max_abs": 6.198883056640625e-6,
+          "non_finite": 0,
+          "point": "layer_1.swiglu",
+          "rmse": 6.229769942628671e-7
+        },
+        {
+          "cosine": 0.999999999999577,
+          "max_abs": 4.291534423828125e-6,
+          "non_finite": 0,
+          "point": "layer_1.down",
+          "rmse": 1.0596908277393669e-6
+        },
+        {
+          "cosine": 0.9999999999997439,
+          "max_abs": 6.645917892456055e-6,
+          "non_finite": 0,
+          "point": "layer_1.output",
+          "rmse": 1.4597529968804812e-6
+        },
+        {
+          "cosine": 0.9999999999997292,
+          "max_abs": 3.4570693969726562e-6,
+          "non_finite": 0,
+          "point": "final_norm",
+          "rmse": 7.136149569627438e-7
+        }
+      ]
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "diagnostic_readbacks_during_observed": 32,
+      "inference_readbacks_during_observed": 0,
+      "model": "Qwen2V1_QkvBias_BF16_tied",
+      "points": [
+        {
+          "cosine": 1.0,
+          "max_abs": 0.0,
+          "non_finite": 0,
+          "point": "embedding",
+          "rmse": 0.0
+        },
+        {
+          "cosine": 0.9999999999999998,
+          "max_abs": 2.384185791015625e-7,
+          "non_finite": 0,
+          "point": "layer_0.input_norm",
+          "rmse": 6.549586131847382e-8
+        },
+        {
+          "cosine": 0.9999999999999895,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_projection",
+          "rmse": 1.7553376196264262e-7
+        },
+        {
+          "cosine": 0.9999999999999886,
+          "max_abs": 5.960464477539062e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_projection",
+          "rmse": 1.8157826276373643e-7
+        },
+        {
+          "cosine": 0.9999999999999881,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.value_projection",
+          "rmse": 1.6668504512863687e-7
+        },
+        {
+          "cosine": 0.9999999999999876,
+          "max_abs": 9.5367431640625e-7,
+          "non_finite": 0,
+          "point": "layer_0.query_rope",
+          "rmse": 1.7896197631554074e-7
+        },
+        {
+          "cosine": 0.999999999999987,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.key_rope",
+          "rmse": 1.860943460905129e-7
+        },
+        {
+          "cosine": 0.9999999999999759,
+          "max_abs": 7.152557373046875e-7,
+          "non_finite": 0,
+          "point": "layer_0.attention",
+          "rmse": 1.8013331566135916e-7
+        },
+        {
+          "cosine": 0.9999999999999533,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_projection",
+          "rmse": 2.7660211466449716e-7
+        },
+        {
+          "cosine": 0.999999999999954,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.attention_residual",
+          "rmse": 2.773949259755238e-7
+        },
+        {
+          "cosine": 0.9999999999999498,
+          "max_abs": 1.1920928955078125e-6,
+          "non_finite": 0,
+          "point": "layer_0.ffn_norm",
+          "rmse": 3.159788119816717e-7
+        },
+        {
+          "cosine": 0.9999999999999276,
+          "max_abs": 1.5497207641601562e-6,
+          "non_finite": 0,
+          "point": "layer_0.gate",
+          "rmse": 4.1262097823192667e-7
+        },
+        {
+          "cosine": 0.9999999999999316,
+          "max_abs": 1.6689300537109375e-6,
+          "non_finite": 0,
+          "point": "layer_0.up",
+          "rmse": 4.329018660046171e-7
+        },
+        {
+          "cosine": 0.9999999999998325,
+          "max_abs": 3.814697265625e-6,
+          "non_finite": 0,
+          "point": "layer_0.swiglu",
+          "rmse": 4.02501516413632e-7
+        },
+        {
+          "cosine": 0.999999999999809,
+          "max_abs": 2.7418136596679688e-6,
+          "non_finite": 0,
+          "point": "layer_0.down",
+          "rmse": 7.262082708755753e-7
+        },
+        {
+          "cosine": 0.9999999999998692,
+          "max_abs": 2.562999725341797e-6,
+          "non_finite": 0,
+          "point": "layer_0.output",
+          "rmse": 7.681033253428092e-7
+        },
+        {
+          "cosine": 0.9999999999998724,
+          "max_abs": 1.5497207641601562e-6,
+          "non_finite": 0,
+          "point": "layer_1.input_norm",
+          "rmse": 5.011004497110958e-7
+        },
+        {
+          "cosine": 0.9999999999998372,
+          "max_abs": 1.9073486328125e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_projection",
+          "rmse": 6.249727529312249e-7
+        },
+        {
+          "cosine": 0.9999999999998588,
+          "max_abs": 1.9818544387817383e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_projection",
+          "rmse": 6.306787538925601e-7
+        },
+        {
+          "cosine": 0.9999999999998437,
+          "max_abs": 1.8943101167678833e-6,
+          "non_finite": 0,
+          "point": "layer_1.value_projection",
+          "rmse": 6.47880159213983e-7
+        },
+        {
+          "cosine": 0.9999999999998355,
+          "max_abs": 1.9073486328125e-6,
+          "non_finite": 0,
+          "point": "layer_1.query_rope",
+          "rmse": 6.26219150224057e-7
+        },
+        {
+          "cosine": 0.9999999999998589,
+          "max_abs": 1.9818544387817383e-6,
+          "non_finite": 0,
+          "point": "layer_1.key_rope",
+          "rmse": 6.283195992167906e-7
+        },
+        {
+          "cosine": 0.9999999999998623,
+          "max_abs": 1.7434358596801758e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention",
+          "rmse": 4.911968838653824e-7
+        },
+        {
+          "cosine": 0.9999999999998574,
+          "max_abs": 1.8477439880371094e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_projection",
+          "rmse": 6.126504058292533e-7
+        },
+        {
+          "cosine": 0.9999999999998631,
+          "max_abs": 3.0994415283203125e-6,
+          "non_finite": 0,
+          "point": "layer_1.attention_residual",
+          "rmse": 9.501049728814221e-7
+        },
+        {
+          "cosine": 0.9999999999998489,
+          "max_abs": 1.7881393432617188e-6,
+          "non_finite": 0,
+          "point": "layer_1.ffn_norm",
+          "rmse": 5.337511654052672e-7
+        },
+        {
+          "cosine": 0.9999999999998052,
+          "max_abs": 2.115964889526367e-6,
+          "non_finite": 0,
+          "point": "layer_1.gate",
+          "rmse": 6.436629336271943e-7
+        },
+        {
+          "cosine": 0.9999999999997918,
+          "max_abs": 2.384185791015625e-6,
+          "non_finite": 0,
+          "point": "layer_1.up",
+          "rmse": 6.719990538548299e-7
+        },
+        {
+          "cosine": 0.9999999999996025,
+          "max_abs": 5.245208740234375e-6,
+          "non_finite": 0,
+          "point": "layer_1.swiglu",
+          "rmse": 6.106504411124908e-7
+        },
+        {
+          "cosine": 0.9999999999996186,
+          "max_abs": 3.5762786865234375e-6,
+          "non_finite": 0,
+          "point": "layer_1.down",
+          "rmse": 1.00114574281451e-6
+        },
+        {
+          "cosine": 0.9999999999997544,
+          "max_abs": 5.245208740234375e-6,
+          "non_finite": 0,
+          "point": "layer_1.output",
+          "rmse": 1.4231463399596475e-6
+        },
+        {
+          "cosine": 0.9999999999997372,
+          "max_abs": 2.6226043701171875e-6,
+          "non_finite": 0,
+          "point": "final_norm",
+          "rmse": 7.06388877691622e-7
+        }
+      ]
+    }
+  ],
+  "status": "PASS"
+}

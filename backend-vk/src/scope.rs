@@ -32,6 +32,12 @@ pub struct VkExecutionScopeStats {
     pub host_readback_bytes: u64,
     pub host_readback_wait_ns: u64,
     pub host_readback_transfer_ns: u64,
+    /// Separate accounting for small GPU numerical-validation status word transfers (never hidden).
+    pub status_readback_count: u64,
+    pub status_readback_bytes: u64,
+    /// Separate accounting for qualification-only diagnostic/layerwise activation readbacks.
+    pub diagnostic_readback_count: u64,
+    pub diagnostic_readback_bytes: u64,
     pub last_readback_cause: Option<String>,
 }
 
@@ -58,6 +64,8 @@ struct ActiveBatch {
     batch: VkCommandBatch,
     /// Buffers written in THIS batch that have not yet had a visibility barrier for compute reads.
     pending_writes: HashMap<usize, PendingWrite>,
+    /// Host-visible status buffers written by compute shaders in THIS batch needing ComputeToHost barrier.
+    pending_host_status_buffers: HashMap<usize, VkBuffer>,
     /// Output tensor sync states produced inside THIS batch.
     produced_tensors: Vec<Arc<VkTensorSyncState>>,
     /// Estimated transient bytes recorded into this batch (deduplicated by buffer key).
@@ -73,6 +81,7 @@ impl ActiveBatch {
             batch_id,
             batch,
             pending_writes: HashMap::new(),
+            pending_host_status_buffers: HashMap::new(),
             produced_tensors: Vec::new(),
             recorded_transient_keys: HashSet::new(),
             recorded_transient_bytes: 0,
@@ -127,7 +136,8 @@ impl VkExecutionScopeManager {
         let max_batch_dispatches = context.config().max_batch_dispatches.max(1);
         let max_batch_descriptors =
             (context.config().descriptor_pool_sets as usize / 2).clamp(1, 128);
-        let max_batch_transient_bytes = context.config().memory_budget.max_in_flight_bytes;
+        let max_batch_transient_bytes =
+            (context.config().memory_budget.max_in_flight_bytes / 2).max(1);
         Arc::new(Self {
             context,
             inner: Mutex::new(ScopeManagerInner {
@@ -245,6 +255,37 @@ impl VkExecutionScopeManager {
             }
         }
 
+        // If prior in-flight batches occupy too many descriptor sets for `incoming_dispatches`,
+        // first reclaim completed submissions and, if still pressured, flush & drain cleanly
+        // so deep multi-layer models never exhaust bounded descriptor pools without prematurely
+        // polling tiny submissions on every ordinary dispatch.
+        if incoming_dispatches > 0 {
+            let max_sets = self.context.config().descriptor_pool_sets as usize;
+            if self
+                .context
+                .descriptor_stats()
+                .sets_currently_in_use
+                .saturating_add(incoming_dispatches)
+                > max_sets
+            {
+                let _ = self.context.reclaim_completed();
+                if self
+                    .context
+                    .descriptor_stats()
+                    .sets_currently_in_use
+                    .saturating_add(incoming_dispatches)
+                    > max_sets
+                {
+                    let _ = Self::flush_locked(
+                        &self.context,
+                        &mut guard,
+                        BatchFlushReason::DescriptorPressure,
+                    )?;
+                    self.context.wait_all_idle()?;
+                }
+            }
+        }
+
         // Ensure an active command batch is open.
         if guard.active_batch.is_none() {
             let batch_id = guard.next_batch_id;
@@ -261,6 +302,8 @@ impl VkExecutionScopeManager {
         let barriers_before = active.batch.barrier_count();
 
         // Emit minimal dependency barriers ONLY for input buffers written earlier in THIS batch!
+        // Also track any transient input buffers toward `recorded_transient_bytes` so batch
+        // memory-pressure auto-flushes always stay well inside `max_in_flight_bytes`.
         let mut checked_keys: HashSet<usize> = HashSet::new();
         let mut avoided = 0u64;
         for &buf in read_buffers {
@@ -270,6 +313,15 @@ impl VkExecutionScopeManager {
             let key = buf.identity_key();
             if !checked_keys.insert(key) {
                 continue;
+            }
+            if !matches!(
+                buf.role(),
+                crate::memory::VkBufferRole::ResidentWeight | crate::memory::VkBufferRole::KvCache
+            ) && active.recorded_transient_keys.insert(key)
+            {
+                active.recorded_transient_bytes = active
+                    .recorded_transient_bytes
+                    .saturating_add(buf.aligned_allocation_bytes());
             }
             if let Some(pw) = active.pending_writes.remove(&key) {
                 let kind = if pw.is_transfer_write {
@@ -329,6 +381,79 @@ impl VkExecutionScopeManager {
             .lock()
             .map_err(|_| VkBackendError::InternalState("scope manager mutex poisoned".into()))?;
         Self::flush_locked(&self.context, &mut guard, BatchFlushReason::ExplicitFinish)
+    }
+
+    /// Submit the active batch ONLY if its `batch_id` matches `target_batch_id`.
+    pub(crate) fn flush_if_batch_active(
+        &self,
+        target_batch_id: u64,
+    ) -> VkResult<Option<VkSubmission>> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| VkBackendError::InternalState("scope manager mutex poisoned".into()))?;
+        if guard
+            .active_batch
+            .as_ref()
+            .is_some_and(|b| b.batch_id == target_batch_id)
+        {
+            Self::flush_locked(&self.context, &mut guard, BatchFlushReason::ExplicitFinish)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Discard the active unsubmitted batch if its `batch_id` matches `target_batch_id`,
+    /// atomically invalidating all unpublished output tensors recorded into that batch.
+    pub(crate) fn discard_unsubmitted_batch_if_matches(&self, target_batch_id: u64) -> bool {
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard
+                .active_batch
+                .as_ref()
+                .is_some_and(|b| b.batch_id == target_batch_id)
+            {
+                if let Some(mut active) = guard.active_batch.take() {
+                    let inv = active.invalidate_produced();
+                    guard.stats.tensors_invalidated_on_abort += inv;
+                    drop(active);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Return the timeline semaphore value of the most recent incomplete submission, if any.
+    pub(crate) fn last_pending_timeline(&self) -> Option<u64> {
+        self.inner.lock().ok().and_then(|guard| {
+            if guard
+                .last_submission
+                .as_ref()
+                .is_some_and(|s| !matches!(s.state(), crate::sync::VkSubmissionState::Completed))
+            {
+                guard.last_submitted_timeline
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Record a small GPU numerical-validation status readback separately from activation readbacks.
+    pub(crate) fn record_status_readback(&self, bytes: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.stats.status_readback_count += 1;
+            guard.stats.status_readback_bytes =
+                guard.stats.status_readback_bytes.saturating_add(bytes);
+        }
+    }
+
+    /// Record a qualification-only diagnostic readback separately from normal inference readbacks.
+    pub(crate) fn record_diagnostic_readback(&self, bytes: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.stats.diagnostic_readback_count += 1;
+            guard.stats.diagnostic_readback_bytes =
+                guard.stats.diagnostic_readback_bytes.saturating_add(bytes);
+        }
     }
 
     /// Flush all pending commands and wait until all submitted GPU work has completed.
@@ -522,6 +647,31 @@ impl VkExecutionScopeManager {
             }
         }
 
+        // Make compute writes to host-visible numerical status buffers visible to the host
+        // at the existing submission completion boundary (zero extra fence waits).
+        if !active.pending_host_status_buffers.is_empty() {
+            let status_bufs: Vec<VkBuffer> = active
+                .pending_host_status_buffers
+                .drain()
+                .map(|(_, b)| b)
+                .collect();
+            for sb in status_bufs {
+                if !sb.is_empty() {
+                    if let Err(err) = active.batch.buffer_barrier(
+                        &sb,
+                        0,
+                        sb.len_bytes(),
+                        VkBarrierKind::ComputeToHost,
+                    ) {
+                        let inv = active.invalidate_produced();
+                        guard.stats.tensors_invalidated_on_abort += inv;
+                        return Err(err);
+                    }
+                    guard.stats.dependency_barriers_inserted += 1;
+                }
+            }
+        }
+
         let wait_timeline = if guard
             .last_submission
             .as_ref()
@@ -666,6 +816,27 @@ impl<'a> VkBatchRecorder<'a> {
                     .recorded_transient_bytes
                     .saturating_add(buffer.aligned_allocation_bytes());
             }
+        }
+    }
+
+    /// Register a host-visible GPU status buffer written via compute shader atomics in this batch
+    /// so `flush_locked` emits a `ComputeToHost` visibility barrier before submission AND any
+    /// subsequent attention dispatch in the same batch gets a `ComputeToCompute` barrier on it.
+    pub(crate) fn register_host_status_write(&mut self, status_buf: &VkBuffer) {
+        if !status_buf.is_empty() {
+            let key = status_buf.identity_key();
+            self.active
+                .pending_host_status_buffers
+                .insert(key, status_buf.clone());
+            self.active.pending_writes.insert(
+                key,
+                PendingWrite {
+                    buffer: status_buf.clone(),
+                    offset: 0,
+                    len: status_buf.len_bytes(),
+                    is_transfer_write: false,
+                },
+            );
         }
     }
 }

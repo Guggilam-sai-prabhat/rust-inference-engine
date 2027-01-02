@@ -1,0 +1,167 @@
+{
+  "records": [
+    {
+      "decode_step1_vs_cpu_simd": {
+        "cosine_similarity": 0.9999999999998823,
+        "max_abs": 0.000030517578125,
+        "mean_abs": 6.007520520749192e-6,
+        "non_finite_count": 0,
+        "rmse": 7.430629868809124e-6,
+        "top1_actual": 198,
+        "top1_agree": true,
+        "top1_ref": 198,
+        "top1_top2_margin_actual": 4.432979583740234,
+        "top1_top2_margin_ref": 4.432975769042969,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      },
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "model": "SmolLM2-135M-Instruct-f16",
+      "prefill_vs_cpu_simd": {
+        "cosine_similarity": 0.9999999999970923,
+        "max_abs": 0.0000400543212890625,
+        "mean_abs": 8.488357101062624e-6,
+        "non_finite_count": 0,
+        "rmse": 0.000010201359749314981,
+        "top1_actual": 198,
+        "top1_agree": true,
+        "top1_ref": 198,
+        "top1_top2_margin_actual": 1.4203948974609375,
+        "top1_top2_margin_ref": 1.4204063415527344,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      },
+      "prefill_vs_scalar_ref": {
+        "cosine_similarity": 0.999999999987132,
+        "max_abs": 0.000060558319091796875,
+        "mean_abs": 0.00001921322288230461,
+        "non_finite_count": 0,
+        "rmse": 0.000020935200844226106,
+        "top1_actual": 198,
+        "top1_agree": true,
+        "top1_ref": 198,
+        "top1_top2_margin_actual": 1.4203948974609375,
+        "top1_top2_margin_ref": 1.4203968048095703,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      }
+    },
+    {
+      "decode_step1_vs_cpu_simd": {
+        "cosine_similarity": 0.9999999999998732,
+        "max_abs": 0.0000362396240234375,
+        "mean_abs": 9.560787778658172e-6,
+        "non_finite_count": 0,
+        "rmse": 0.000011123657206857196,
+        "top1_actual": 198,
+        "top1_agree": true,
+        "top1_ref": 198,
+        "top1_top2_margin_actual": 4.432979583740234,
+        "top1_top2_margin_ref": 4.432975769042969,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      },
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "model": "SmolLM2-135M-Instruct-f16",
+      "prefill_vs_cpu_simd": {
+        "cosine_similarity": 0.9999999999978769,
+        "max_abs": 0.00003719329833984375,
+        "mean_abs": 5.873888464217695e-6,
+        "non_finite_count": 0,
+        "rmse": 7.345262840391222e-6,
+        "top1_actual": 198,
+        "top1_agree": true,
+        "top1_ref": 198,
+        "top1_top2_margin_actual": 1.4203948974609375,
+        "top1_top2_margin_ref": 1.4204063415527344,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      },
+      "prefill_vs_scalar_ref": {
+        "cosine_similarity": 0.9999999999957566,
+        "max_abs": 0.00004291534423828125,
+        "mean_abs": 9.139302209841086e-6,
+        "non_finite_count": 0,
+        "rmse": 0.000011093138520346534,
+        "top1_actual": 198,
+        "top1_agree": true,
+        "top1_ref": 198,
+        "top1_top2_margin_actual": 1.4203948974609375,
+        "top1_top2_margin_ref": 1.4203968048095703,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      }
+    },
+    {
+      "decode_step1_vs_cpu_simd": {
+        "cosine_similarity": 0.9999999999979439,
+        "max_abs": 0.000046253204345703125,
+        "mean_abs": 6.566163099103347e-6,
+        "non_finite_count": 0,
+        "rmse": 8.302697891798884e-6,
+        "top1_actual": 14155,
+        "top1_agree": true,
+        "top1_ref": 14155,
+        "top1_top2_margin_actual": 6.442775726318359,
+        "top1_top2_margin_ref": 6.442787170410156,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      },
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "prefill_vs_cpu_simd": {
+        "cosine_similarity": 0.9999999999949717,
+        "max_abs": 0.00009298324584960938,
+        "mean_abs": 0.000010770434480734804,
+        "non_finite_count": 0,
+        "rmse": 0.000013584427608338336,
+        "top1_actual": 60477,
+        "top1_agree": true,
+        "top1_ref": 60477,
+        "top1_top2_margin_actual": 2.696474075317383,
+        "top1_top2_margin_ref": 2.696493148803711,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      },
+      "prefill_vs_scalar_ref": null
+    },
+    {
+      "decode_step1_vs_cpu_simd": {
+        "cosine_similarity": 0.9999999999982427,
+        "max_abs": 0.000042438507080078125,
+        "mean_abs": 5.647282252635841e-6,
+        "non_finite_count": 0,
+        "rmse": 7.248009887536425e-6,
+        "top1_actual": 14155,
+        "top1_agree": true,
+        "top1_ref": 14155,
+        "top1_top2_margin_actual": 6.442777633666992,
+        "top1_top2_margin_ref": 6.442787170410156,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      },
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "prefill_vs_cpu_simd": {
+        "cosine_similarity": 0.9999999999945476,
+        "max_abs": 0.00008368492126464844,
+        "mean_abs": 0.0000124115353880141,
+        "non_finite_count": 0,
+        "rmse": 0.000015405619943032726,
+        "top1_actual": 60477,
+        "top1_agree": true,
+        "top1_ref": 60477,
+        "top1_top2_margin_actual": 2.69647216796875,
+        "top1_top2_margin_ref": 2.696493148803711,
+        "top5_ordered_agree": true,
+        "top5_set_overlap": 5
+      },
+      "prefill_vs_scalar_ref": null
+    }
+  ],
+  "status": "PASS"
+}

@@ -43,6 +43,26 @@ impl BackendCapabilities for DecoderPreflight {
             );
         }
         let config = DecoderConfig::from_index(profile, index)?;
+        if config.is_moe() && !self.capabilities.supports_moe {
+            return Err(format!(
+                "sparse Mixture-of-Experts profile {profile:?} is not supported by this backend \
+                 (only qualified dense decoder profiles are admitted; GPU MoE execution is out of scope for Runtime 6C)"
+            ));
+        }
+        if config.head_dim > self.capabilities.max_head_dim {
+            return Err(format!(
+                "model attention head_dim ({}) exceeds backend maximum supported head_dim ({})",
+                config.head_dim, self.capabilities.max_head_dim
+            ));
+        }
+        if self.residency.policy != WeightResidencyPolicy::Resident
+            && !self.capabilities.supports_streaming_residency
+        {
+            return Err(format!(
+                "weight residency policy {} is not supported by this backend (only resident loading is supported in Runtime 6C)",
+                self.residency.policy
+            ));
+        }
         let expected = config.expected_roles();
 
         let mut present = BTreeSet::new();
@@ -162,6 +182,17 @@ impl BackendCapabilities for DecoderPreflight {
                     return Err(format!(
                         "dense dtype {} is not supported for {op} by this backend",
                         tensor.owner.dtype
+                    ));
+                }
+                let actual_bytes = tensor
+                    .owner
+                    .payload
+                    .end
+                    .saturating_sub(tensor.owner.payload.start);
+                if actual_bytes > self.capabilities.max_storage_buffer_bytes {
+                    return Err(format!(
+                        "dense tensor payload ({actual_bytes} bytes) exceeds backend max storage buffer size ({} bytes)",
+                        self.capabilities.max_storage_buffer_bytes
                     ));
                 }
             }

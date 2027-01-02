@@ -1,0 +1,284 @@
+#version 450
+// Native Vulkan 1.2 single-token causal grouped-query attention shader
+// with numerically stable bounded-memory FP32 online softmax (Runtime 6C).
+//
+// Inputs:
+//   Q   : [1, q_heads, head_dim]                    (contiguous FP32 + q_offset)
+//   K   : [kv_heads, kv_stride_tokens, head_dim]    (head-major FP32 + k_offset)
+//   V   : [kv_heads, kv_stride_tokens, head_dim]    (head-major FP32 + v_offset)
+// Output:
+//   Out : [1, q_heads, head_dim]                    (contiguous FP32)
+//   Status : uint[4] atomic numerical status flags (bit 0: non-finite, bit 1: bad denom, bit 2: bounds)
+//
+// Notes:
+//   - For uncached q_seq == 1, kv_stride_tokens == 1 makes token-major [1, kv_heads, head_dim]
+//     identical in memory layout to head-major [kv_heads, 1, head_dim].
+//   - Supports MHA, GQA, and MQA (kv_head = q_head / (q_heads / kv_heads)) without KV duplication.
+//   - Supports any admitted head_dim in 1..=256 and arbitrary attend_len >= 1 with 0 B global score scratch.
+//   - Workgroup: 64x1x1 (1 WG per query head), 9,552 B shared memory (< 16 KiB Vulkan 1.2 minimum).
+//   - All workgroup barriers are strictly uniform.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer QBuf {
+    float q_data[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer KBuf {
+    float k_data[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer VBuf {
+    float v_data[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer OutBuf {
+    float out_data[];
+};
+
+layout(std430, set = 0, binding = 4) buffer StatusBuf {
+    uint status_flags[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint q_heads;
+    uint kv_heads;
+    uint head_dim;
+    uint attend_len;
+    uint kv_stride_tokens;
+    float scale;
+    uint q_offset;
+    uint k_offset;
+    uint v_offset;
+    uint grid_x;
+    uint _pad;
+} pc;
+
+const uint MAX_HEAD_DIM = 256u;
+const uint TILE_BC = 8u;
+const float EXP_UNDERFLOW_LIMIT = -88.722839;
+
+shared float s_q[MAX_HEAD_DIM];
+shared float s_kv[TILE_BC * MAX_HEAD_DIM];
+shared float s_part[TILE_BC][8];
+shared float s_weights[TILE_BC];
+shared float s_alpha;
+shared float s_inv_sum;
+shared uint s_tile_valid;
+
+float safe_exp_nonpos(float diff) {
+    if (diff < EXP_UNDERFLOW_LIMIT) {
+        return 0.0;
+    }
+    return exp(diff);
+}
+
+void main() {
+    uint qh = gl_WorkGroupID.y * pc.grid_x + gl_WorkGroupID.x;
+    // Uniform across the entire workgroup.
+    if (qh >= pc.q_heads) {
+        return;
+    }
+
+    uint tid = gl_LocalInvocationID.x;
+    if (pc.head_dim == 0u || pc.head_dim > MAX_HEAD_DIM || pc.kv_heads == 0u || pc.attend_len == 0u) {
+        if (tid == 0u) {
+            atomicOr(status_flags[0], 4u);
+        }
+        return;
+    }
+
+    uint group_size = pc.q_heads / pc.kv_heads;
+    uint kvh = qh / group_size;
+    uint q_base = pc.q_offset + qh * pc.head_dim;
+    uint kv_head_base = kvh * pc.kv_stride_tokens * pc.head_dim;
+
+    // Load Q[0, qh, 0..head_dim) into shared memory.
+    for (uint d = tid; d < pc.head_dim; d += 64u) {
+        s_q[d] = q_data[q_base + d];
+    }
+    barrier();
+
+    // Per-thread FP32 output accumulators for strided head_dim lanes (covers up to 256).
+    float acc0 = 0.0;
+    float acc1 = 0.0;
+    float acc2 = 0.0;
+    float acc3 = 0.0;
+
+    // Online softmax state owned solely by thread 0.
+    float running_max = 0.0;
+    float running_sum = 0.0;
+    bool has_valid = false;
+
+    uint k_local = tid >> 3u; // 0..7
+    uint lane = tid & 7u;     // 0..7
+
+    for (uint k0 = 0u; k0 < pc.attend_len; k0 += TILE_BC) {
+        uint tile_len = min(TILE_BC, pc.attend_len - k0);
+        uint tile_elems = tile_len * pc.head_dim;
+        uint k_tile_base = pc.k_offset + kv_head_base + k0 * pc.head_dim;
+
+        // 1. Cooperatively load K tile [k0..k0+tile_len, head_dim] (coalesced).
+        for (uint e = tid; e < tile_elems; e += 64u) {
+            s_kv[e] = k_data[k_tile_base + e];
+        }
+        barrier();
+
+        // 2. Compute partial Q*K^T dot products (8 threads per key position).
+        float partial = 0.0;
+        if (k_local < tile_len) {
+            uint row_off = k_local * pc.head_dim;
+            for (uint d = lane; d < pc.head_dim; d += 8u) {
+                partial += s_q[d] * s_kv[row_off + d];
+            }
+        }
+        s_part[k_local][lane] = partial;
+        barrier();
+
+        // 3. Thread 0 reduces the <= 8 tile scores and updates online softmax state.
+        if (tid == 0u) {
+            float scores[TILE_BC];
+            bool found_finite_or_pos = false;
+            float tile_max = 0.0;
+            for (uint j = 0u; j < tile_len; ++j) {
+                float dot =
+                    ((s_part[j][0] + s_part[j][1]) + (s_part[j][2] + s_part[j][3]))
+                    + ((s_part[j][4] + s_part[j][5]) + (s_part[j][6] + s_part[j][7]));
+                float sc = dot * pc.scale;
+                if (isnan(sc) || isinf(sc)) {
+                    atomicOr(status_flags[0], 1u);
+                }
+                scores[j] = sc;
+                if (!(isinf(sc) && sc < 0.0)) {
+                    if (!found_finite_or_pos || sc > tile_max) {
+                        tile_max = sc;
+                        found_finite_or_pos = true;
+                    }
+                }
+            }
+
+            if (!found_finite_or_pos) {
+                // All scores in this tile were -Inf: preserve existing running state without NaN.
+                s_alpha = 1.0;
+                s_tile_valid = 0u;
+                for (uint j = 0u; j < TILE_BC; ++j) {
+                    s_weights[j] = 0.0;
+                }
+            } else {
+                float new_max = has_valid ? max(running_max, tile_max) : tile_max;
+                float alpha = has_valid ? safe_exp_nonpos(running_max - new_max) : 0.0;
+                float tile_sum = 0.0;
+                for (uint j = 0u; j < tile_len; ++j) {
+                    float sc = scores[j];
+                    float w = (isinf(sc) && sc < 0.0) ? 0.0 : safe_exp_nonpos(sc - new_max);
+                    s_weights[j] = w;
+                    tile_sum += w;
+                }
+                for (uint j = tile_len; j < TILE_BC; ++j) {
+                    s_weights[j] = 0.0;
+                }
+                running_sum = has_valid ? (running_sum * alpha + tile_sum) : tile_sum;
+                running_max = new_max;
+                has_valid = true;
+                s_alpha = alpha;
+                s_tile_valid = tile_len;
+            }
+        }
+        barrier();
+
+        // 4. Cooperatively load V tile [k0..k0+tile_len, head_dim] into shared memory.
+        uint valid_v = s_tile_valid;
+        uint v_tile_base = pc.v_offset + kv_head_base + k0 * pc.head_dim;
+        if (valid_v > 0u) {
+            for (uint e = tid; e < tile_elems; e += 64u) {
+                s_kv[e] = v_data[v_tile_base + e];
+            }
+        }
+        barrier();
+
+        // 5. Rescale running weighted value accumulators and fold in current V tile.
+        float alpha = s_alpha;
+        if (valid_v > 0u) {
+            uint d0 = tid;
+            if (d0 < pc.head_dim) {
+                float v = acc0 * alpha;
+                for (uint j = 0u; j < valid_v; ++j) {
+                    v += s_weights[j] * s_kv[j * pc.head_dim + d0];
+                }
+                acc0 = v;
+            }
+            uint d1 = tid + 64u;
+            if (d1 < pc.head_dim) {
+                float v = acc1 * alpha;
+                for (uint j = 0u; j < valid_v; ++j) {
+                    v += s_weights[j] * s_kv[j * pc.head_dim + d1];
+                }
+                acc1 = v;
+            }
+            uint d2 = tid + 128u;
+            if (d2 < pc.head_dim) {
+                float v = acc2 * alpha;
+                for (uint j = 0u; j < valid_v; ++j) {
+                    v += s_weights[j] * s_kv[j * pc.head_dim + d2];
+                }
+                acc2 = v;
+            }
+            uint d3 = tid + 192u;
+            if (d3 < pc.head_dim) {
+                float v = acc3 * alpha;
+                for (uint j = 0u; j < valid_v; ++j) {
+                    v += s_weights[j] * s_kv[j * pc.head_dim + d3];
+                }
+                acc3 = v;
+            }
+        }
+        barrier();
+    }
+
+    // 6. Final normalization by running_sum.
+    if (tid == 0u) {
+        if (!has_valid || !(running_sum > 0.0) || isnan(running_sum) || isinf(running_sum)) {
+            s_inv_sum = 0.0;
+            atomicOr(status_flags[0], 2u);
+        } else {
+            s_inv_sum = 1.0 / running_sum;
+        }
+    }
+    barrier();
+
+    float inv_sum = s_inv_sum;
+    uint out_base = qh * pc.head_dim;
+
+    uint d0 = tid;
+    if (d0 < pc.head_dim) {
+        float val = acc0 * inv_sum;
+        if (isnan(val) || isinf(val)) {
+            atomicOr(status_flags[0], 1u);
+        }
+        out_data[out_base + d0] = val;
+    }
+    uint d1 = tid + 64u;
+    if (d1 < pc.head_dim) {
+        float val = acc1 * inv_sum;
+        if (isnan(val) || isinf(val)) {
+            atomicOr(status_flags[0], 1u);
+        }
+        out_data[out_base + d1] = val;
+    }
+    uint d2 = tid + 128u;
+    if (d2 < pc.head_dim) {
+        float val = acc2 * inv_sum;
+        if (isnan(val) || isinf(val)) {
+            atomicOr(status_flags[0], 1u);
+        }
+        out_data[out_base + d2] = val;
+    }
+    uint d3 = tid + 192u;
+    if (d3 < pc.head_dim) {
+        float val = acc3 * inv_sum;
+        if (isnan(val) || isinf(val)) {
+            atomicOr(status_flags[0], 1u);
+        }
+        out_data[out_base + d3] = val;
+    }
+}

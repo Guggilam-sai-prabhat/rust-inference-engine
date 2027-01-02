@@ -1,0 +1,67 @@
+{
+  "records": [
+    {
+      "cpu_simd_4t": {
+        "workload_a_decode_tok_per_s": 49.73650083180287,
+        "workload_a_prefill_tok_per_s": 358.1758105966314,
+        "workload_b_decode_tok_per_s": 49.18949762063373,
+        "workload_b_prefill_tok_per_s": 431.6615665402933
+      },
+      "dtype": "F16+F32",
+      "intel_portable": {
+        "device_name": "Intel(R) UHD Graphics",
+        "peak_live_bytes": 744446272,
+        "workload_a_decode_tok_per_s": 27.935760007670623,
+        "workload_a_prefill_tok_per_s": 93.55778625905099,
+        "workload_b_decode_tok_per_s": 23.46105706585593,
+        "workload_b_prefill_tok_per_s": 156.07723286771918
+      },
+      "model": "SmolLM2-135M-Instruct-f16",
+      "nvidia_portable": {
+        "device_name": "GeForce GTX 1650 Ti",
+        "peak_live_bytes": 744446976,
+        "workload_a_decode_tok_per_s": 188.82853820519082,
+        "workload_a_prefill_tok_per_s": 1411.7314886708548,
+        "workload_b_decode_tok_per_s": 145.42711366190784,
+        "workload_b_prefill_tok_per_s": 2991.597817068468
+      },
+      "nvidia_subgroup_workload_a": {
+        "decode_tok_per_s": 183.79181486116897,
+        "prefill_tok_per_s": 1067.9339482852986,
+        "total_ms": 268.34839999999997
+      }
+    },
+    {
+      "cpu_simd_4t": {
+        "workload_a_decode_tok_per_s": 13.506282294719105,
+        "workload_a_prefill_tok_per_s": 134.34325878122115,
+        "workload_b_decode_tok_per_s": 13.614616202456517,
+        "workload_b_prefill_tok_per_s": 130.6636970619349
+      },
+      "dtype": "BF16",
+      "intel_portable": {
+        "device_name": "Intel(R) UHD Graphics",
+        "peak_live_bytes": 1381554240,
+        "workload_a_decode_tok_per_s": 8.713975231734116,
+        "workload_a_prefill_tok_per_s": 28.136706408592104,
+        "workload_b_decode_tok_per_s": 7.215797400933917,
+        "workload_b_prefill_tok_per_s": 50.298830064931074
+      },
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "nvidia_portable": {
+        "device_name": "GeForce GTX 1650 Ti",
+        "peak_live_bytes": 1388106496,
+        "workload_a_decode_tok_per_s": 103.26648549505617,
+        "workload_a_prefill_tok_per_s": 572.2327628291903,
+        "workload_b_decode_tok_per_s": 90.98566065988003,
+        "workload_b_prefill_tok_per_s": 743.6162289594369
+      },
+      "nvidia_subgroup_workload_a": {
+        "decode_tok_per_s": 110.00674589754682,
+        "prefill_tok_per_s": 505.74414719683404,
+        "total_ms": 638.3077999999999
+      }
+    }
+  ],
+  "status": "PASS"
+}

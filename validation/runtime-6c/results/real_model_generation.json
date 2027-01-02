@@ -1,0 +1,345 @@
+{
+  "records": [
+    {
+      "categories": [
+        {
+          "category": "general_explanation",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": "\n\nNeural networks are a type of machine learning algorithm that uses a set",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "instruction_following",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " Mercury, Venus, Earth, and Mars. Mercury is the closest planet to the",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "chat_conversation",
+          "chat_template": true,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": "Two and two is a delightful combination, but I'd like to add that ",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "creative_writing",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " a young girl named Aria lived. She was a curious and adventurous girl,",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "math_explanation",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " in a right-angled triangle, the square of the length of the hypoten",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "code_oriented",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " fibonacci(n) = fibonacci(n-1) + fibonacci",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "multilingual",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": "\n\nBonjour, je suis le débutant de l'é",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        }
+      ],
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "model": "SmolLM2-135M-Instruct-f16",
+      "seeded_stochastic_deterministic_same_device": true
+    },
+    {
+      "categories": [
+        {
+          "category": "general_explanation",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": "\n\nNeural networks are a type of machine learning algorithm that uses a set",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "instruction_following",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " Mercury, Venus, Earth, and Mars. Mercury is the closest planet to the",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "chat_conversation",
+          "chat_template": true,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": "Two and two is a delightful combination, but I'd like to add that ",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "creative_writing",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " a young girl named Aria lived. She was a curious and adventurous girl,",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "math_explanation",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " in a right-angled triangle, the square of the length of the hypoten",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "code_oriented",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " fibonacci(n) = fibonacci(n-1) + fibonacci",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "multilingual",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": "\n\nBonjour, je suis le débutant de l'é",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        }
+      ],
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "model": "SmolLM2-135M-Instruct-f16",
+      "seeded_stochastic_deterministic_same_device": true
+    },
+    {
+      "categories": [
+        {
+          "category": "general_explanation",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " Neural networks are a type of machine learning algorithm that are used to model complex relationshi",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "instruction_following",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " Mercury, Venus, and Earth. Mercury, Venus, and Earth are the three",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "chat_conversation",
+          "chat_template": true,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 8,
+          "readbacks_per_step": 1.125,
+          "sample_text_preview": "2 + 2 equals 4.",
+          "stop_reason": "EosToken(151645)",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "creative_writing",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " there lived a young man named John. John was a kind-hearted and honest man",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "math_explanation",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " in a right triangle, the square of the length of the hypotenuse (",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "code_oriented",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " if n <= 1:\n         return n\n     else:\n         return fibonacci",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "multilingual",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " Je suis un robot de IA qui a été créé par Anthropic pour aider les",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        }
+      ],
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "seeded_stochastic_deterministic_same_device": true
+    },
+    {
+      "categories": [
+        {
+          "category": "general_explanation",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " Neural networks are a type of machine learning algorithm that are used to model complex relationshi",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "instruction_following",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " Mercury, Venus, and Earth. Mercury, Venus, and Earth are the three",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "chat_conversation",
+          "chat_template": true,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 8,
+          "readbacks_per_step": 1.125,
+          "sample_text_preview": "2 + 2 equals 4.",
+          "stop_reason": "EosToken(151645)",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "creative_writing",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " there lived a young man named John. John was a kind-hearted and honest man",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "math_explanation",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " in a right triangle, the square of the length of the hypotenuse (",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "code_oriented",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " if n <= 1:\n         return n\n     else:\n         return fibonacci",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        },
+        {
+          "category": "multilingual",
+          "chat_template": false,
+          "exact_greedy_match_vs_cpu": true,
+          "first_divergence_pos": null,
+          "generated_tokens_count": 16,
+          "readbacks_per_step": 1.0,
+          "sample_text_preview": " Je suis un robot de IA qui a été créé par Anthropic pour aider les",
+          "stop_reason": "MaxNewTokens",
+          "streaming_matches_text": true
+        }
+      ],
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "seeded_stochastic_deterministic_same_device": true
+    }
+  ],
+  "status": "PASS"
+}

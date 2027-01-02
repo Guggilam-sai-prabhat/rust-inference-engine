@@ -30,6 +30,10 @@
                             {
                                 "file":  "backend-vk/shaders/opt_matvec_subgroup_common.glsl",
                                 "sha256":  "28e3147198e9429c329b6bdc2cdbfd33308acae14fe32924ba5ec3da63bb5daf"
+                            },
+                            {
+                                "file":  "backend-vk/shaders/attn_prefill_common.glsl",
+                                "sha256":  "cee358ac3e8021bb5f0223b3cd554689cd89dffc6aba6b7a9b5be634aa3aeffc"
                             }
                         ],
     "shaders":  [
@@ -456,6 +460,74 @@
                         "spv_file":  "backend-vk/shaders/spv/opt_matvec_subgroup_bf16.comp.spv",
                         "spv_bytes":  5944,
                         "spv_sha256":  "228fe0b230263eaaa2bf27dff15216b7c924d8ddecc21fb5cccdb42d4f80fc28",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "attn_kv_append",
+                        "category":  "attention_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               256,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/attn_kv_append.comp",
+                        "source_sha256":  "a8a44b8ee1c070204b2d8edd67831e3e36bdf6d2a6f103800c505f450e5784fa",
+                        "spv_file":  "backend-vk/shaders/spv/attn_kv_append.comp.spv",
+                        "spv_bytes":  2584,
+                        "spv_sha256":  "7bda5c0fe5432412b2cc88e85ce7a8b8395ce0578598dc7796834c879ee45144",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "attn_decode_gqa",
+                        "category":  "attention_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/attn_decode_gqa.comp",
+                        "source_sha256":  "e2a182289bd1f906f2b5951a00bb65484444b92aafddf18b8c2c6f29e60951d9",
+                        "spv_file":  "backend-vk/shaders/spv/attn_decode_gqa.comp.spv",
+                        "spv_bytes":  12924,
+                        "spv_sha256":  "5d29ca2679ce53a30a3ca3a10a6f32e5887756ebd8892dcda465196505d426a3",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "attn_prefill_token_major",
+                        "category":  "attention_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/attn_prefill_token_major.comp",
+                        "source_sha256":  "2f660d44912b1231d284848534da06691d81248a2ecde66b5ecff851be990431",
+                        "spv_file":  "backend-vk/shaders/spv/attn_prefill_token_major.comp.spv",
+                        "spv_bytes":  15164,
+                        "spv_sha256":  "e55d6e94a91af6b55679eab6e373b0842bf9c5ad378b7d10cb91e800ef882204",
+                        "validated_with":  "spirv-val --target-env vulkan1.2"
+                    },
+                    {
+                        "name":  "attn_prefill_head_major",
+                        "category":  "attention_baseline",
+                        "required_capability":  "vulkan_1_2_baseline",
+                        "entry_point":  "main",
+                        "workgroup_size":  [
+                                               64,
+                                               1,
+                                               1
+                                           ],
+                        "source_file":  "backend-vk/shaders/attn_prefill_head_major.comp",
+                        "source_sha256":  "023572e340ec3c18130a6309d728cb74fb994fec342accc5c0aa77e786d098e5",
+                        "spv_file":  "backend-vk/shaders/spv/attn_prefill_head_major.comp.spv",
+                        "spv_bytes":  15036,
+                        "spv_sha256":  "3830345236294e5554303db8771fc4ccf24227523c5d167cc6724d586488bce1",
                         "validated_with":  "spirv-val --target-env vulkan1.2"
                     }
                 ]

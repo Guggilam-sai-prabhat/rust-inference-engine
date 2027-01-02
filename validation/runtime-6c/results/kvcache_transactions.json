@@ -1,0 +1,21 @@
+{
+  "records": [
+    {
+      "conformance_suite_status": "PASS (vulkan_kvcache_transactions: all Section 28 scenarios verified)",
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "nan_commit_rejected": true,
+      "post_rollback_seq_len": 30,
+      "status_flags": 3
+    },
+    {
+      "conformance_suite_status": "PASS (vulkan_kvcache_transactions: all Section 28 scenarios verified)",
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "nan_commit_rejected": true,
+      "post_rollback_seq_len": 30,
+      "status_flags": 3
+    }
+  ],
+  "status": "PASS"
+}

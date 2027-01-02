@@ -1,0 +1,35 @@
+{
+  "existing_6a_6b_conformance_tests_passed": 26,
+  "failed": 0,
+  "new_6c_conformance_tests_passed": 13,
+  "self_tests": [
+    {
+      "dense_ops_chain_max_abs": 0.0000133514404296875,
+      "dense_ops_rope_max_abs": 1.7881393432617188e-7,
+      "dense_ops_self_test_passed": true,
+      "dense_ops_val_errors": 0,
+      "dense_ops_val_warnings": 0,
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "foundation_max_abs_err": 0.0,
+      "foundation_self_test_passed": true,
+      "foundation_val_errors": 0,
+      "post_live_bytes": 0
+    },
+    {
+      "dense_ops_chain_max_abs": 0.0000133514404296875,
+      "dense_ops_rope_max_abs": 1.4901161193847656e-7,
+      "dense_ops_self_test_passed": true,
+      "dense_ops_val_errors": 0,
+      "dense_ops_val_warnings": 0,
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "foundation_max_abs_err": 0.0,
+      "foundation_self_test_passed": true,
+      "foundation_val_errors": 0,
+      "post_live_bytes": 0
+    }
+  ],
+  "status": "PASS",
+  "total_physical_gpu_conformance_tests_passed": 39
+}

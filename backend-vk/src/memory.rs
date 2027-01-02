@@ -22,6 +22,8 @@ pub enum VkBufferRole {
     Scratch,
     /// Bounded host-visible staging buffer (`VkStagingPool`).
     Staging,
+    /// Device-resident FP32 KV cache buffer (`VkKvCache`).
+    KvCache,
 }
 
 /// Logical memory placement category requested by an engine buffer.
@@ -282,6 +284,12 @@ pub struct VkMemoryStats {
     pub unique_resident_weight_logical_bytes: u64,
     /// Sum of physical aligned allocation bytes of unique resident `VkWeight` allocations.
     pub unique_resident_weight_physical_bytes: u64,
+    /// Sum of logical bytes of currently allocated device-local KV cache buffers.
+    pub kv_cache_logical_bytes: u64,
+    /// Sum of physical aligned allocation bytes of currently allocated KV cache buffers.
+    pub kv_cache_physical_bytes: u64,
+    /// Peak `kv_cache_physical_bytes` observed (including growth migration overlap).
+    pub peak_kv_cache_physical_bytes: u64,
     /// Sum of logical bytes of currently live activation (`VkTensor`) buffers.
     pub logical_activation_bytes: u64,
     /// Sum of physical aligned allocation bytes of currently live activation (`VkTensor`) buffers.
@@ -302,6 +310,8 @@ pub struct VkMemoryStats {
     pub in_flight_transient_bytes: u64,
     /// Deduplicated already-resident weight bytes referenced by uncompleted GPU submissions.
     pub in_flight_resident_weight_bytes: u64,
+    /// Deduplicated persistent KV cache bytes referenced by uncompleted GPU submissions.
+    pub in_flight_kv_cache_bytes: u64,
     /// Number of times a single resident weight exceeding `max_in_flight_bytes` was admitted
     /// via the documented drain-and-isolate policy.
     pub isolated_oversized_weight_admissions: u64,
@@ -371,6 +381,9 @@ pub struct VkBudgetLedger {
 
     unique_resident_weight_logical_bytes: u64,
     unique_resident_weight_physical_bytes: u64,
+    kv_cache_logical_bytes: u64,
+    kv_cache_physical_bytes: u64,
+    peak_kv_cache_physical_bytes: u64,
     logical_activation_bytes: u64,
     physical_activation_allocation_bytes: u64,
     peak_activation_allocation_bytes: u64,
@@ -382,6 +395,7 @@ pub struct VkBudgetLedger {
 
     in_flight_transient_bytes: u64,
     in_flight_resident_weight_bytes: u64,
+    in_flight_kv_cache_bytes: u64,
     isolated_oversized_weight_admissions: u64,
     in_flight_bytes: u64,
     peak_in_flight_bytes: u64,
@@ -446,6 +460,9 @@ impl VkBudgetLedger {
             live_staging_bytes: 0,
             unique_resident_weight_logical_bytes: 0,
             unique_resident_weight_physical_bytes: 0,
+            kv_cache_logical_bytes: 0,
+            kv_cache_physical_bytes: 0,
+            peak_kv_cache_physical_bytes: 0,
             logical_activation_bytes: 0,
             physical_activation_allocation_bytes: 0,
             peak_activation_allocation_bytes: 0,
@@ -455,6 +472,7 @@ impl VkBudgetLedger {
             peak_recorded_unsubmitted_bytes: 0,
             in_flight_transient_bytes: 0,
             in_flight_resident_weight_bytes: 0,
+            in_flight_kv_cache_bytes: 0,
             isolated_oversized_weight_admissions: 0,
             in_flight_bytes: 0,
             peak_in_flight_bytes: 0,
@@ -663,6 +681,15 @@ impl VkBudgetLedger {
                     .unique_resident_weight_physical_bytes
                     .saturating_add(aligned_bytes);
             }
+            VkBufferRole::KvCache => {
+                self.kv_cache_logical_bytes =
+                    self.kv_cache_logical_bytes.saturating_add(logical_bytes);
+                self.kv_cache_physical_bytes =
+                    self.kv_cache_physical_bytes.saturating_add(aligned_bytes);
+                self.peak_kv_cache_physical_bytes = self
+                    .peak_kv_cache_physical_bytes
+                    .max(self.kv_cache_physical_bytes);
+            }
             VkBufferRole::Activation => {
                 self.logical_activation_bytes =
                     self.logical_activation_bytes.saturating_add(logical_bytes);
@@ -738,6 +765,12 @@ impl VkBudgetLedger {
                 self.unique_resident_weight_physical_bytes = self
                     .unique_resident_weight_physical_bytes
                     .saturating_sub(aligned_bytes);
+            }
+            VkBufferRole::KvCache => {
+                self.kv_cache_logical_bytes =
+                    self.kv_cache_logical_bytes.saturating_sub(logical_bytes);
+                self.kv_cache_physical_bytes =
+                    self.kv_cache_physical_bytes.saturating_sub(aligned_bytes);
             }
             VkBufferRole::Activation => {
                 self.logical_activation_bytes =
@@ -819,7 +852,9 @@ impl VkBudgetLedger {
                     if allow_isolated_oversized_weight
                         && self.in_flight_transient_bytes <= self.config.max_in_flight_bytes
                     {
-                        self.isolated_oversized_weight_admissions += 1;
+                        if bytes > self.config.max_in_flight_bytes {
+                            self.isolated_oversized_weight_admissions += 1;
+                        }
                     } else {
                         return Err(VkBackendError::BudgetExceeded {
                             category: "in_flight",
@@ -832,14 +867,31 @@ impl VkBudgetLedger {
                 self.in_flight_resident_weight_bytes =
                     self.in_flight_resident_weight_bytes.saturating_add(bytes);
             }
+            VkBufferRole::KvCache => {
+                // Persistent device-local KV cache buffers are already admitted against both
+                // `max_kv_cache_bytes` and `max_device_local_bytes`; do not conflate them with
+                // transient activation/staging pressure while still tracking exact in-flight bytes.
+                if self.in_flight_transient_bytes > self.config.max_in_flight_bytes {
+                    return Err(VkBackendError::BudgetExceeded {
+                        category: "in_flight",
+                        requested_bytes: bytes,
+                        current_bytes: self.in_flight_transient_bytes,
+                        budget_bytes: self.config.max_in_flight_bytes,
+                    });
+                }
+                self.in_flight_kv_cache_bytes = self.in_flight_kv_cache_bytes.saturating_add(bytes);
+            }
             _ => {
                 let next_transient = self.in_flight_transient_bytes.checked_add(bytes).ok_or(
                     VkBackendError::ArithmeticOverflow {
                         op: "add_in_flight.transient",
                     },
                 )?;
+                let has_persistent =
+                    self.in_flight_resident_weight_bytes > 0 || self.in_flight_kv_cache_bytes > 0;
                 if next_transient > self.config.max_in_flight_bytes
                     || (!allow_isolated_oversized_weight
+                        && !has_persistent
                         && next_total > self.config.max_in_flight_bytes)
                 {
                     return Err(VkBackendError::BudgetExceeded {
@@ -868,6 +920,9 @@ impl VkBudgetLedger {
                 self.in_flight_resident_weight_bytes =
                     self.in_flight_resident_weight_bytes.saturating_sub(bytes);
             }
+            VkBufferRole::KvCache => {
+                self.in_flight_kv_cache_bytes = self.in_flight_kv_cache_bytes.saturating_sub(bytes);
+            }
             _ => {
                 self.in_flight_transient_bytes =
                     self.in_flight_transient_bytes.saturating_sub(bytes);
@@ -875,7 +930,8 @@ impl VkBudgetLedger {
         }
         self.in_flight_bytes = self
             .in_flight_transient_bytes
-            .saturating_add(self.in_flight_resident_weight_bytes);
+            .saturating_add(self.in_flight_resident_weight_bytes)
+            .saturating_add(self.in_flight_kv_cache_bytes);
     }
 
     /// Record bytes whose external handles dropped while retained in flight.
@@ -944,6 +1000,9 @@ impl VkBudgetLedger {
             staging_bytes: self.live_staging_bytes,
             unique_resident_weight_logical_bytes: self.unique_resident_weight_logical_bytes,
             unique_resident_weight_physical_bytes: self.unique_resident_weight_physical_bytes,
+            kv_cache_logical_bytes: self.kv_cache_logical_bytes,
+            kv_cache_physical_bytes: self.kv_cache_physical_bytes,
+            peak_kv_cache_physical_bytes: self.peak_kv_cache_physical_bytes,
             logical_activation_bytes: self.logical_activation_bytes,
             physical_activation_allocation_bytes: self.physical_activation_allocation_bytes,
             peak_activation_allocation_bytes: self.peak_activation_allocation_bytes,
@@ -954,6 +1013,7 @@ impl VkBudgetLedger {
             peak_recorded_unsubmitted_bytes: self.peak_recorded_unsubmitted_bytes,
             in_flight_transient_bytes: self.in_flight_transient_bytes,
             in_flight_resident_weight_bytes: self.in_flight_resident_weight_bytes,
+            in_flight_kv_cache_bytes: self.in_flight_kv_cache_bytes,
             isolated_oversized_weight_admissions: self.isolated_oversized_weight_admissions,
             in_flight_bytes: self.in_flight_bytes,
             peak_in_flight_bytes: self.peak_in_flight_bytes,

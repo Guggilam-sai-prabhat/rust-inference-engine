@@ -1,0 +1,397 @@
+{
+  "records": [
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "dtype": "F16+F32",
+      "model": "SmolLM2-135M-Instruct-f16",
+      "model_open_ms": 2049.4347,
+      "profile": "LlamaV2",
+      "vk_init_ms": 45.6078,
+      "weight_upload_ms": 623.3414,
+      "workload_a_32_32": {
+        "cold_total_ms": 282.811,
+        "dispatches_per_run": 15456,
+        "gpu_exec_ms": {
+          "max": 137.943744,
+          "mean": 137.89778133333334,
+          "median": 137.904256,
+          "min": 137.845344,
+          "n": 3,
+          "p95": 137.943744,
+          "stdev": 0.040431678844961766
+        },
+        "inter_token_latency_ms": {
+          "max": 7.605899999999999,
+          "mean": 5.346534408602151,
+          "median": 5.2734000000000005,
+          "min": 4.7709,
+          "n": 93,
+          "p95": 5.6726,
+          "stdev": 0.4112778461977223
+        },
+        "submissions_per_run": 160,
+        "warmed_decode_tok_per_s": {
+          "max": 188.93372509655424,
+          "mean": 187.0723735611157,
+          "median": 188.82853820519082,
+          "min": 183.45485738160207,
+          "n": 3,
+          "p95": 188.93372509655424,
+          "stdev": 2.558330647422379
+        },
+        "warmed_prefill_tok_per_s": {
+          "max": 1412.2112138396699,
+          "mean": 1407.8246198576362,
+          "median": 1411.7314886708548,
+          "min": 1399.531157062384,
+          "n": 3,
+          "p95": 1412.2112138396699,
+          "stdev": 5.86763313506526
+        },
+        "warmed_total_ms": {
+          "max": 285.4792,
+          "mean": 269.44956666666667,
+          "median": 261.8999,
+          "min": 260.9696,
+          "n": 3,
+          "p95": 285.4792,
+          "stdev": 11.341023561193909
+        }
+      },
+      "workload_b_128_64": {
+        "decode_tok_per_s": 145.42711366190784,
+        "itl_ms": {
+          "max": 7.5217,
+          "mean": 6.876296825396824,
+          "median": 6.8533,
+          "min": 6.3425,
+          "n": 63,
+          "p95": 7.2925,
+          "stdev": 0.24891407580283414
+        },
+        "prefill_ms": 42.7865,
+        "prefill_tok_per_s": 2991.597817068468,
+        "total_ms": 623.7954
+      },
+      "workload_c_512": {
+        "decode_tok_per_s": 78.1701825193745,
+        "generated_tokens": 128,
+        "itl_ms": {
+          "max": 13.9139,
+          "mean": 12.79260157480315,
+          "median": 12.893699999999999,
+          "min": 11.7695,
+          "n": 127,
+          "p95": 13.556099999999999,
+          "stdev": 0.5384066506042091
+        },
+        "prefill_ms": 244.1687,
+        "prefill_tok_per_s": 2096.910865315661,
+        "total_ms": 2218.4022
+      },
+      "workload_e_cache_growth": {
+        "growth_count": 3,
+        "growth_migration_bytes": 6635520,
+        "growth_migration_ms": 1.0624,
+        "peak_growth_transient_bytes": 13271040,
+        "wall_ms": 569.9108
+      }
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "dtype": "F16+F32",
+      "model": "SmolLM2-135M-Instruct-f16",
+      "model_open_ms": 2080.8354,
+      "profile": "LlamaV2",
+      "vk_init_ms": 18.1452,
+      "weight_upload_ms": 456.298,
+      "workload_a_32_32": {
+        "cold_total_ms": 1542.3291,
+        "dispatches_per_run": 15456,
+        "gpu_exec_ms": {
+          "max": 1356.11875,
+          "mean": 1351.182821,
+          "median": 1351.517178,
+          "min": 1345.912535,
+          "n": 3,
+          "p95": 1356.11875,
+          "stdev": 4.173372106514013
+        },
+        "inter_token_latency_ms": {
+          "max": 39.4064,
+          "mean": 35.82670215053763,
+          "median": 35.6589,
+          "min": 34.4054,
+          "n": 93,
+          "p95": 37.6173,
+          "stdev": 0.9696692816080643
+        },
+        "submissions_per_run": 160,
+        "warmed_decode_tok_per_s": {
+          "max": 28.07291568562392,
+          "mean": 27.912854915932485,
+          "median": 27.935760007670623,
+          "min": 27.729889054502916,
+          "n": 3,
+          "p95": 28.07291568562392,
+          "stdev": 0.14097351958247448
+        },
+        "warmed_prefill_tok_per_s": {
+          "max": 93.71607368309148,
+          "mean": 93.2344278594175,
+          "median": 93.55778625905099,
+          "min": 92.42942363610997,
+          "n": 3,
+          "p95": 93.71607368309148,
+          "stdev": 0.5728801950434516
+        },
+        "warmed_total_ms": {
+          "max": 1566.2564,
+          "mean": 1554.1162333333334,
+          "median": 1553.1899,
+          "min": 1542.9024,
+          "n": 3,
+          "p95": 1566.2564,
+          "stdev": 9.556704420922996
+        }
+      },
+      "workload_b_128_64": {
+        "decode_tok_per_s": 23.46105706585593,
+        "itl_ms": {
+          "max": 45.2112,
+          "mean": 42.623825396825396,
+          "median": 42.562200000000004,
+          "min": 40.0651,
+          "n": 63,
+          "p95": 44.8131,
+          "stdev": 1.4124307595298649
+        },
+        "prefill_ms": 820.1068,
+        "prefill_tok_per_s": 156.07723286771918,
+        "total_ms": 3756.5381
+      },
+      "workload_c_512": {
+        "decode_tok_per_s": 15.176870019263367,
+        "generated_tokens": 32,
+        "itl_ms": {
+          "max": 70.55699999999999,
+          "mean": 65.8897387096774,
+          "median": 65.46000000000001,
+          "min": 63.040299999999995,
+          "n": 31,
+          "p95": 68.7291,
+          "stdev": 1.5768534067070068
+        },
+        "prefill_ms": 4687.9574,
+        "prefill_tok_per_s": 109.21600951407963,
+        "total_ms": 6963.7315
+      },
+      "workload_e_cache_growth": {
+        "growth_count": 3,
+        "growth_migration_bytes": 6635520,
+        "growth_migration_ms": 4.2249,
+        "peak_growth_transient_bytes": 13271040,
+        "wall_ms": 3169.8383
+      }
+    },
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "dtype": "BF16",
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "model_open_ms": 19857.401199999997,
+      "profile": "Qwen2V1",
+      "vk_init_ms": 714.3715000000001,
+      "weight_upload_ms": 1566.0486,
+      "workload_a_32_32": {
+        "cold_total_ms": 620.0985,
+        "dispatches_per_run": 12384,
+        "gpu_exec_ms": {
+          "max": 298.489536,
+          "mean": 298.441664,
+          "median": 298.483584,
+          "min": 298.351872,
+          "n": 3,
+          "p95": 298.489536,
+          "stdev": 0.06353901176441865
+        },
+        "inter_token_latency_ms": {
+          "max": 10.3023,
+          "mean": 9.685234408602149,
+          "median": 9.6624,
+          "min": 9.262400000000001,
+          "n": 93,
+          "p95": 10.0679,
+          "stdev": 0.21281536421545233
+        },
+        "submissions_per_run": 160,
+        "warmed_decode_tok_per_s": {
+          "max": 103.63324795290903,
+          "mean": 103.25093715854267,
+          "median": 103.26648549505617,
+          "min": 102.85307802766282,
+          "n": 3,
+          "p95": 103.63324795290903,
+          "stdev": 0.3186927372260237
+        },
+        "warmed_prefill_tok_per_s": {
+          "max": 573.090533977105,
+          "mean": 570.5546348889163,
+          "median": 572.2327628291903,
+          "min": 566.3406078604537,
+          "n": 3,
+          "p95": 573.090533977105,
+          "stdev": 3.0002733967655772
+        },
+        "warmed_total_ms": {
+          "max": 625.1154,
+          "mean": 620.0517666666666,
+          "median": 623.4312,
+          "min": 611.6087,
+          "n": 3,
+          "p95": 625.1154,
+          "stdev": 6.009612492406557
+        }
+      },
+      "workload_b_128_64": {
+        "decode_tok_per_s": 90.98566065988003,
+        "itl_ms": {
+          "max": 11.9049,
+          "mean": 10.990742857142855,
+          "median": 10.982099999999999,
+          "min": 10.4572,
+          "n": 63,
+          "p95": 11.323500000000001,
+          "stdev": 0.2606148783740713
+        },
+        "prefill_ms": 172.1318,
+        "prefill_tok_per_s": 743.6162289594369,
+        "total_ms": 1406.8449
+      },
+      "workload_c_512": {
+        "decode_tok_per_s": 63.90621023945557,
+        "generated_tokens": 128,
+        "itl_ms": {
+          "max": 16.4341,
+          "mean": 15.64793149606299,
+          "median": 15.632,
+          "min": 14.775500000000001,
+          "n": 127,
+          "p95": 16.3308,
+          "stdev": 0.4186827509429208
+        },
+        "prefill_ms": 551.862,
+        "prefill_tok_per_s": 927.7681739275399,
+        "total_ms": 3696.1595
+      },
+      "workload_e_cache_growth": {
+        "growth_count": 3,
+        "growth_migration_bytes": 3538944,
+        "growth_migration_ms": 0.9786,
+        "peak_growth_transient_bytes": 7077888,
+        "wall_ms": 1379.3026
+      }
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "dtype": "BF16",
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "model_open_ms": 11551.772700000001,
+      "profile": "Qwen2V1",
+      "vk_init_ms": 31.1189,
+      "weight_upload_ms": 1740.1679,
+      "workload_a_32_32": {
+        "cold_total_ms": 5109.9012999999995,
+        "dispatches_per_run": 12384,
+        "gpu_exec_ms": {
+          "max": 4715.245071,
+          "mean": 4623.239105000001,
+          "median": 4587.602414,
+          "min": 4566.86983,
+          "n": 3,
+          "p95": 4715.245071,
+          "stdev": 65.60631750334302
+        },
+        "inter_token_latency_ms": {
+          "max": 139.22809999999998,
+          "mean": 116.05637741935482,
+          "median": 115.36059999999999,
+          "min": 107.431,
+          "n": 93,
+          "p95": 126.60479999999998,
+          "stdev": 6.316928596285173
+        },
+        "submissions_per_run": 160,
+        "warmed_decode_tok_per_s": {
+          "max": 8.754075622279935,
+          "mean": 8.619610116977741,
+          "median": 8.713975231734116,
+          "min": 8.390779496919176,
+          "n": 3,
+          "p95": 8.754075622279935,
+          "stdev": 0.16263373950438992
+        },
+        "warmed_prefill_tok_per_s": {
+          "max": 28.142249220019977,
+          "mean": 28.092925126590814,
+          "median": 28.136706408592104,
+          "min": 27.999819751160352,
+          "n": 3,
+          "p95": 28.142249220019977,
+          "stdev": 0.0658743191750588
+        },
+        "warmed_total_ms": {
+          "max": 5258.2175,
+          "mean": 5137.561333333332,
+          "median": 5092.422799999999,
+          "min": 5062.0437,
+          "n": 3,
+          "p95": 5258.2175,
+          "stdev": 86.21351535663581
+        }
+      },
+      "workload_b_128_64": {
+        "decode_tok_per_s": 7.215797400933917,
+        "itl_ms": {
+          "max": 156.0204,
+          "mean": 138.5848222222222,
+          "median": 138.4718,
+          "min": 123.7699,
+          "n": 63,
+          "p95": 149.9912,
+          "stdev": 6.907119404113466
+        },
+        "prefill_ms": 2544.7907999999998,
+        "prefill_tok_per_s": 50.298830064931074,
+        "total_ms": 12071.1083
+      },
+      "workload_c_512": {
+        "decode_tok_per_s": 6.155157828670784,
+        "generated_tokens": 32,
+        "itl_ms": {
+          "max": 172.5101,
+          "mean": 162.465370967742,
+          "median": 162.8667,
+          "min": 152.34210000000002,
+          "n": 31,
+          "p95": 172.097,
+          "stdev": 5.4151249222890385
+        },
+        "prefill_ms": 12142.2098,
+        "prefill_tok_per_s": 42.166953827465576,
+        "total_ms": 17601.5615
+      },
+      "workload_e_cache_growth": {
+        "growth_count": 3,
+        "growth_migration_bytes": 3538944,
+        "growth_migration_ms": 2.6324,
+        "peak_growth_transient_bytes": 7077888,
+        "wall_ms": 10328.815999999999
+      }
+    }
+  ],
+  "status": "PASS"
+}

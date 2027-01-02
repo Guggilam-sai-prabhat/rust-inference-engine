@@ -67,9 +67,10 @@ Unbounded pending command state is explicitly prevented. Before recording each o
 |---|---|---|
 | Explicit scope completion | `scope.finish()` / `scope.finish_and_wait()` | Emits submission-boundary visibility barrier and submits batch |
 | Explicit host readback | `Backend::tensor_to_f32_vec(&tensor)` | Emits `ComputeToReadback` barrier on target if recorded, submits batch, waits producer submission, performs D2H transfer |
-| Dispatch count watermark | `VkBackendConfig::max_batch_dispatches` (default `64`) | Auto-flushes batch before exceeding cap (`auto_flushes_dispatch_watermark`) |
-| Descriptor pressure | `descriptor_pool_sets / 2` (default `128`, clamped `[1, 128]`) | Auto-flushes batch before exhausting bounded descriptor pool (`auto_flushes_descriptor_pressure`) |
+| Dispatch count watermark | `VkBackendConfig::max_batch_dispatches` (default `128`) | Auto-flushes batch before exceeding cap (`auto_flushes_dispatch_watermark`) |
+| Descriptor pressure | `descriptor_pool_sets` (default `2048`) | Auto-flushes at batch cap and proactively reclaims/drains in-flight descriptor sets before deep multi-layer models can exhaust the bounded pool (`auto_flushes_descriptor_pressure`) |
 | Transient memory pressure | `max_in_flight_bytes / 2` | Auto-flushes batch to bound recorded transient activations (`auto_flushes_memory_pressure`) |
+| GPU status readback & diagnostic separation (Runtime 6C) | `status_readback_{count,bytes}` vs `diagnostic_readback_{count,bytes}` | Tracks 4-byte numerical status checks and qualification-only layerwise observer readbacks separately from normal inference `host_readback_{count,bytes}` |
 
 ### Cross-Submission Dependency Chaining
 When an execution scope splits across multiple submissions due to a watermark:

@@ -33,6 +33,8 @@ pub enum VkBarrierKind {
     FillToComputeAndTransfer,
     /// Compute shader write -> Subsequent compute read/write OR transfer read (batch split boundary).
     ComputeToComputeAndTransfer,
+    /// Compute shader write to host-visible status buffer -> Host read after fence completion.
+    ComputeToHost,
 }
 
 impl VkBarrierKind {
@@ -95,6 +97,12 @@ impl VkBarrierKind {
                 vk::AccessFlags::SHADER_READ
                     | vk::AccessFlags::SHADER_WRITE
                     | vk::AccessFlags::TRANSFER_READ,
+            ),
+            Self::ComputeToHost => (
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::PipelineStageFlags::HOST,
+                vk::AccessFlags::SHADER_WRITE,
+                vk::AccessFlags::HOST_READ,
             ),
         }
     }

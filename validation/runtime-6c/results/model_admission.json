@@ -1,0 +1,99 @@
+{
+  "oversized_3_5gib_dense_preflight_blocked": {
+    "advisory_driver_budget_bytes": 3531289396,
+    "allocator_backing_overhead_bytes": 91939143,
+    "attention_scratch_bytes": 1088,
+    "configured_device_budget_bytes": 2147483648,
+    "configured_weight_budget_bytes": 1879048192,
+    "device_local_heap_bytes": 4412407808,
+    "estimated_peak_device_bytes": 3926142431,
+    "fits_configured_budget": false,
+    "host_staging_bytes": 4194304,
+    "in_flight_retention_bytes": 17384960,
+    "is_uma": false,
+    "kv_cache_bytes": 58720256,
+    "peak_activation_bytes": 17384960,
+    "unique_resident_weight_logical_bytes": 3758096384,
+    "weight_padding_bytes": 600
+  },
+  "real_artifact_checks": [
+    {
+      "admitted": true,
+      "artifact": "SmolLM2-135M-Instruct-f16.rif",
+      "diagnostic": null,
+      "expected_admitted": true
+    },
+    {
+      "admitted": true,
+      "artifact": "Qwen2.5-0.5B-Instruct-BF16.rif",
+      "diagnostic": null,
+      "expected_admitted": true
+    },
+    {
+      "admitted": false,
+      "artifact": "SmolLM2-135M-Instruct-Q4_K_M.rif",
+      "diagnostic": "backend rejected tensor role \"layers.0.attention.key.weight\" (Q5_0, F32): packed block encoding Q5_0 is not supported for linear_projection by this backend",
+      "expected_admitted": false
+    },
+    {
+      "admitted": false,
+      "artifact": "SmolLM2-135M-Instruct-Q8_0.rif",
+      "diagnostic": "backend rejected tensor role \"layers.0.attention.key.weight\" (Q8_0, F32): packed block encoding Q8_0 is not supported for linear_projection by this backend",
+      "expected_admitted": false
+    },
+    {
+      "admitted": false,
+      "artifact": "SmolLM2-1.7B-Instruct-Q4_K_M.rif",
+      "diagnostic": "backend rejected tensor role \"layers.0.attention.key.weight\" (Q4_K, F32): packed block encoding Q4_K is not supported for linear_projection by this backend",
+      "expected_admitted": false
+    },
+    {
+      "admitted": false,
+      "artifact": "Dhir-2B-Q8_0.rif",
+      "diagnostic": "backend rejected DhirV1: unique model weight payload (2157416448 bytes) exceeds backend budget (1879048192 bytes)",
+      "expected_admitted": false
+    },
+    {
+      "admitted": false,
+      "artifact": "Qwen2.5-0.5B-Instruct-Q4_K_M.rif",
+      "diagnostic": "backend rejected tensor role \"layers.0.attention.key.weight\" (Q5_0, F32): packed block encoding Q5_0 is not supported for linear_projection by this backend",
+      "expected_admitted": false
+    },
+    {
+      "admitted": false,
+      "artifact": "Dhir-5B-A1.7B-BF16.rif",
+      "diagnostic": "backend rejected DhirMoeV1: sparse Mixture-of-Experts profile DhirMoeV1 is not supported by this backend (only qualified dense decoder profiles are admitted; GPU MoE execution is out of scope for Runtime 6C)",
+      "expected_admitted": false
+    },
+    {
+      "admitted": false,
+      "artifact": "OLMoE-1B-7B-0125-Instruct-Q4_K_M.rif",
+      "diagnostic": "backend rejected OlmoeV1: sparse Mixture-of-Experts profile OlmoeV1 is not supported by this backend (only qualified dense decoder profiles are admitted; GPU MoE execution is out of scope for Runtime 6C)",
+      "expected_admitted": false
+    }
+  ],
+  "rejected_packed_block_encodings": [
+    "Q4_0",
+    "Q4_1",
+    "Q5_0",
+    "Q5_1",
+    "Q8_0",
+    "Q2_K",
+    "Q3_K",
+    "Q4_K",
+    "Q5_K",
+    "Q6_K"
+  ],
+  "status": "PASS",
+  "supported_dense_dtypes": [
+    "F32",
+    "F16",
+    "BF16"
+  ],
+  "supported_dense_profiles": [
+    "LlamaV1",
+    "LlamaV2",
+    "DhirV1",
+    "Qwen2V1"
+  ]
+}

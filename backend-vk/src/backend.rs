@@ -1,7 +1,7 @@
 //! Hardware-neutral [`engine_backend::Backend`] implementation for native dense
-//! Vulkan 1.2 tensor execution (Runtime Milestone 6B, `0` unsafe blocks).
+//! Vulkan 1.2 transformer execution (Runtime Milestones 6B & 6C, `0` unsafe blocks).
 //!
-//! # Implemented in Runtime 6B
+//! # Implemented in Runtime 6B & 6C
 //! - Device-resident FP32 activation tensors (`VkTensor`) and dense `F32`/`F16`/`BF16`
 //!   weights (`VkWeight`) with preserved canonical payloads (zero persistent FP32 expansion).
 //! - Explicit execution scopes (`VkExecutionScopeGuard`) and bounded command batching.
@@ -10,16 +10,19 @@
 //!   `linear_batch`, `rms_norm`, `rope_split_half`, `swiglu`, `add`, metadata-only
 //!   `reshape`, zero-copy/device-local `slice_last_row`, `zeros`, and explicit
 //!   synchronized host readback (`tensor_to_f32_vec`).
+//! - Native GPU bounded-memory online-softmax attention (`causal_gqa`, `cached_causal_gqa`)
+//!   supporting MHA, GQA, and MQA with zero global attention score matrix materialization.
+//! - Device-resident FP32 GPU KV cache (`VkKvCache`) with head-major storage, bounded
+//!   device-local `vkCmdCopyBuffer` growth migration, completion-verified commit, and
+//!   safe rollback / timeout quarantine.
+//! - Full dense `DecoderModel<VkBackend>` admission for qualified dense profiles (`F32`/`F16`/`BF16`).
 //!
-//! # Explicitly Fail-Closed Until Runtime 6C+
-//! - `VkBackend::capabilities()` continues to advertise empty full-model dtype slices
-//!   (`&[]`), `max_context_len = 0`, and `max_kv_cache_bytes = 0` so `DecoderPreflight`
-//!   cannot admit a complete transformer model prematurely before GPU attention and
-//!   GPU KV cache are implemented and qualified in Runtime 6C.
-//! - Quantized block encodings, `causal_gqa`, `KvCache` operations, and MoE row scatter/gather
-//!   return structured errors and NEVER silently fall back to CPU.
+//! # Explicitly Fail-Closed Until Runtime 6D+
+//! - Packed quantized block encodings (`Q4_0`..`Q6_K`), sparse MoE profiles (`DhirMoeV1`/`OlmoeV1`),
+//!   non-resident weight streaming/hybrid/mapped policies, and `head_dim > 256` fail closed at
+//!   preflight and runtime with zero silent CPU fallback.
 
-use crate::buffer::VkBuffer;
+use crate::buffer::{VkBuffer, VkBufferUsage};
 use crate::capabilities::{VkApiVersion, VkDeviceKind};
 use crate::command::VkSubmission;
 use crate::config::VkBackendConfig;
@@ -27,11 +30,15 @@ use crate::descriptor::VkStorageBinding;
 use crate::device::VkDeviceId;
 use crate::diagnostics::VkDeviceContext;
 use crate::error::{VkBackendError, VkResult};
-use crate::memory::{VkBufferRole, VkMemoryStats};
+use crate::kvcache::{
+    checked_kv_head_byte_offset, checked_kv_layer_buffer_bytes, VkKvCache, VkKvTransactionState,
+    ATTN_PREFILL_TILE_BQ, MAX_ATTN_HEAD_DIM,
+};
+use crate::memory::{VkBufferRole, VkMemoryLocation, VkMemoryStats};
 use crate::pipeline::{compute_dispatch_grid_2d, validate_dispatch_groups, VkPushConstants};
 use crate::profiler::VkExecutionStats;
 use crate::scope::{VkExecutionScopeGuard, VkExecutionScopeManager, VkExecutionScopeStats};
-use crate::shader::DenseShader;
+use crate::shader::{AttentionShader, DenseShader};
 use crate::staging::VkStagingKind;
 use crate::sync::VkBarrierKind;
 use crate::tensor::{
@@ -40,14 +47,18 @@ use crate::tensor::{
 };
 use engine_backend::{
     Backend, BackendError, BatchLinearOp, ExecutionCapabilities, KvCache, KvCacheConfig,
-    KvCacheMemoryStats, KvCacheSpec, LinearProjection, Result as BackendResult, SequenceId,
-    SharedWeightBytes, WeightEncoding,
+    KvCacheError, KvCacheSpec, LinearProjection, Result as BackendResult, SharedWeightBytes,
+    WeightEncoding,
 };
 use engine_tensor::{BlockEncoding, DType};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+/// Dense weight dtypes admitted natively on Vulkan in Runtime 6C.
+const SUPPORTED_VULKAN_DENSE_DTYPES: &[DType] = &[DType::F32, DType::F16, DType::BF16];
 
 /// Maximum distinct `(theta, head_dim)` device-local `inv_freq` buffers cached per backend.
 const MAX_ROPE_INV_FREQ_ENTRIES: usize = 64;
@@ -56,56 +67,34 @@ const MAX_ROPE_INV_FREQ_BYTES: u64 = 1024 * 1024;
 /// Small-M threshold switching tiled matmul from `16x64` (`m <= 24`) to `64x64` (`m > 24`).
 const MATMUL_SMALL_M_THRESHOLD: usize = 24;
 
-/// Placeholder opaque GPU KV cache handle (Runtime 6C will attach device-private GPU KV buffers).
-pub struct VkKvCache {
-    sequence_id: SequenceId,
-    spec: KvCacheSpec,
-    config: KvCacheConfig,
-    max_capacity_tokens: usize,
+/// Conservative preflight memory breakdown for loading and executing a resident dense
+/// decoder model on Vulkan (Runtime 6C Section 33).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VkModelMemoryEstimate {
+    pub unique_resident_weight_logical_bytes: u64,
+    pub weight_padding_bytes: u64,
+    pub allocator_backing_overhead_bytes: u64,
+    pub kv_cache_bytes: u64,
+    pub peak_activation_bytes: u64,
+    pub attention_scratch_bytes: u64,
+    pub in_flight_retention_bytes: u64,
+    pub host_staging_bytes: u64,
+    pub estimated_peak_device_bytes: u64,
+    pub configured_device_budget_bytes: u64,
+    pub configured_weight_budget_bytes: u64,
+    pub device_local_heap_bytes: u64,
+    pub advisory_driver_budget_bytes: Option<u64>,
+    pub is_uma: bool,
+    pub fits_configured_budget: bool,
 }
 
-impl KvCache for VkKvCache {
-    fn sequence_id(&self) -> SequenceId {
-        self.sequence_id
-    }
-
-    fn spec(&self) -> KvCacheSpec {
-        self.spec
-    }
-
-    fn config(&self) -> KvCacheConfig {
-        self.config
-    }
-
-    fn seq_len(&self) -> usize {
-        0
-    }
-
-    fn capacity_tokens(&self) -> usize {
-        0
-    }
-
-    fn max_capacity_tokens(&self) -> usize {
-        self.max_capacity_tokens
-    }
-
-    fn memory_stats(&self) -> KvCacheMemoryStats {
-        KvCacheMemoryStats {
-            seq_len: 0,
-            capacity_tokens: 0,
-            max_capacity_tokens: self.max_capacity_tokens,
-            utilized_bytes: 0,
-            allocated_bytes: 0,
-            budget_bytes: self.config.max_memory_bytes,
-            max_possible_bytes: 0,
-        }
-    }
-
-    fn reset(&mut self) {}
-
-    fn reset_for_sequence(&mut self, sequence_id: SequenceId) {
-        self.sequence_id = sequence_id;
-    }
+/// Cumulative attention kernel dispatch counters on a [`VkBackend`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VkAttentionDispatchStats {
+    pub decode_gqa_dispatches: u64,
+    pub prefill_token_major_dispatches: u64,
+    pub prefill_head_major_dispatches: u64,
+    pub kv_append_dispatches: u64,
 }
 
 #[derive(Default)]
@@ -147,17 +136,22 @@ pub struct VkDenseSelfTestReport {
     pub scope_stats_post: VkExecutionScopeStats,
 }
 
-/// Native dense Vulkan 1.2 [`Backend`] implementation (Runtime Milestone 6B).
+/// Native dense Vulkan 1.2 [`Backend`] implementation (Runtime Milestones 6B & 6C).
 pub struct VkBackend {
     context: Arc<VkDeviceContext>,
     scope_mgr: Arc<VkExecutionScopeManager>,
     activation_pool: Arc<VkActivationPool>,
     dummy_zero_buffer: Mutex<Option<VkBuffer>>,
+    uncached_attn_status_buf: Mutex<Option<VkBuffer>>,
     rope_inv_freq_cache: Mutex<RopeInvFreqCache>,
+    attn_decode_dispatches: AtomicU64,
+    attn_prefill_token_dispatches: AtomicU64,
+    attn_prefill_head_dispatches: AtomicU64,
+    attn_kv_append_dispatches: AtomicU64,
 }
 
 impl VkBackend {
-    /// Initialize Vulkan and create a Runtime 6B dense [`VkBackend`].
+    /// Initialize Vulkan and create a Runtime 6C dense [`VkBackend`].
     pub fn try_new(config: VkBackendConfig) -> VkResult<Self> {
         let context = Arc::new(VkDeviceContext::new(config)?);
         Ok(Self::from_context(context))
@@ -173,7 +167,12 @@ impl VkBackend {
             scope_mgr,
             activation_pool,
             dummy_zero_buffer: Mutex::new(None),
+            uncached_attn_status_buf: Mutex::new(None),
             rope_inv_freq_cache: Mutex::new(RopeInvFreqCache::default()),
+            attn_decode_dispatches: AtomicU64::new(0),
+            attn_prefill_token_dispatches: AtomicU64::new(0),
+            attn_prefill_head_dispatches: AtomicU64::new(0),
+            attn_kv_append_dispatches: AtomicU64::new(0),
         }
     }
 
@@ -185,6 +184,11 @@ impl VkBackend {
     #[inline]
     pub fn device_id(&self) -> VkDeviceId {
         self.context.device_id()
+    }
+
+    /// Return the hardware-neutral [`ExecutionCapabilities`] advertised by this Vulkan backend.
+    pub fn execution_capabilities(&self) -> ExecutionCapabilities {
+        <Self as Backend>::capabilities(self)
     }
 
     /// Open an explicit Vulkan execution scope.
@@ -217,7 +221,282 @@ impl VkBackend {
         if let Ok(mut guard) = self.dummy_zero_buffer.lock() {
             *guard = None;
         }
+        if let Ok(mut guard) = self.uncached_attn_status_buf.lock() {
+            *guard = None;
+        }
         self.context.reclaim_idle_memory();
+    }
+
+    pub fn attention_dispatch_stats(&self) -> VkAttentionDispatchStats {
+        VkAttentionDispatchStats {
+            decode_gqa_dispatches: self.attn_decode_dispatches.load(Ordering::Relaxed),
+            prefill_token_major_dispatches: self
+                .attn_prefill_token_dispatches
+                .load(Ordering::Relaxed),
+            prefill_head_major_dispatches: self
+                .attn_prefill_head_dispatches
+                .load(Ordering::Relaxed),
+            kv_append_dispatches: self.attn_kv_append_dispatches.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Qualification-only activation readback tracked separately from normal inference
+    /// host readback counters (for layerwise parity diagnostics).
+    pub fn diagnostic_tensor_to_f32_vec(&self, tensor: &VkTensor) -> BackendResult<Vec<f32>> {
+        let _wait_ns = self
+            .scope_mgr
+            .prepare_for_readback(tensor, "VkBackend::diagnostic_tensor_to_f32_vec")
+            .map_err(BackendError::from)?;
+        let byte_len = tensor.logical_byte_len();
+        if byte_len == 0 {
+            self.scope_mgr.record_diagnostic_readback(0);
+            return Ok(Vec::new());
+        }
+        let (values, _receipt) = self
+            .context
+            .download_f32_vec(tensor.buffer(), tensor.byte_offset(), tensor.numel())
+            .map_err(BackendError::from)?;
+        self.scope_mgr.record_diagnostic_readback(byte_len);
+        Ok(values)
+    }
+
+    /// Inspect GPU-side numerical status flags accumulated by completed uncached `causal_gqa`
+    /// dispatches since the last read/clear, resetting the status word back to `0` once read.
+    pub fn last_uncached_attention_status_flags(&self) -> VkResult<u32> {
+        self.synchronize()?;
+        let guard = self.uncached_attn_status_buf.lock().map_err(|_| {
+            VkBackendError::InternalState("uncached attention status mutex poisoned".into())
+        })?;
+        let Some(buf) = guard.as_ref() else {
+            return Ok(0);
+        };
+        let mut raw = [0u8; 4];
+        buf.read_host_bytes(0, &mut raw)?;
+        self.scope_mgr.record_status_readback(4);
+        if !buf.is_recorded() && !buf.is_in_flight() {
+            let _ = buf.write_host_bytes(0, &[0u8; 4]);
+        }
+        Ok(u32::from_le_bytes(raw))
+    }
+
+    /// Explicitly synchronize and reset the uncached attention GPU numerical status word to `0`.
+    pub fn clear_uncached_attention_status(&self) -> VkResult<()> {
+        self.synchronize()?;
+        let guard = self.uncached_attn_status_buf.lock().map_err(|_| {
+            VkBackendError::InternalState("uncached attention status mutex poisoned".into())
+        })?;
+        if let Some(buf) = guard.as_ref() {
+            if !buf.is_recorded() && !buf.is_in_flight() {
+                buf.write_host_bytes(0, &[0u8; 4])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Qualification-only inspection: read back committed logical FP32 keys for `layer`
+    /// flattened in token-major order `[seq_len, kv_heads, head_dim]` to compare directly
+    /// against `CpuKvCache::layer_keys`. Never called during ordinary inference.
+    pub fn read_kv_cache_layer_keys(&self, cache: &VkKvCache, layer: usize) -> VkResult<Vec<f32>> {
+        self.read_kv_cache_layer_tensor(cache, layer, false)
+    }
+
+    /// Qualification-only inspection: read back committed logical FP32 values for `layer`
+    /// flattened in token-major order `[seq_len, kv_heads, head_dim]`.
+    pub fn read_kv_cache_layer_values(
+        &self,
+        cache: &VkKvCache,
+        layer: usize,
+    ) -> VkResult<Vec<f32>> {
+        self.read_kv_cache_layer_tensor(cache, layer, true)
+    }
+
+    /// Qualification-only inspection: read back exact raw committed bytes for one `(layer, kv_head)`
+    /// (`[0..committed_seq_len * head_dim * 4]`) to verify byte-for-byte cache growth migration.
+    pub fn read_kv_cache_layer_head_raw_bytes(
+        &self,
+        cache: &VkKvCache,
+        layer: usize,
+        kv_head: usize,
+        is_value: bool,
+    ) -> VkResult<Vec<u8>> {
+        cache
+            .validate_usable("read_kv_cache_layer_head_raw_bytes", self.device_id())
+            .map_err(|e| VkBackendError::InternalState(e.to_string()))?;
+        let spec = cache.spec();
+        if layer >= spec.layer_count || kv_head >= spec.kv_heads {
+            return Err(VkBackendError::InvalidArgument {
+                op: "read_kv_cache_layer_head_raw_bytes",
+                message: format!(
+                    "layer {layer} / kv_head {kv_head} out of range (layers={}, kv_heads={})",
+                    spec.layer_count, spec.kv_heads
+                ),
+            });
+        }
+        let seq_len = cache.seq_len();
+        if seq_len == 0 {
+            return Ok(Vec::new());
+        }
+        self.synchronize()?;
+        let Some((k_buf, v_buf)) = cache.layer_buffers(layer) else {
+            return Ok(Vec::new());
+        };
+        let buf = if is_value { v_buf } else { k_buf };
+        let offset =
+            checked_kv_head_byte_offset(kv_head, cache.capacity_tokens(), 0, spec.head_dim)
+                .map_err(|e| VkBackendError::InvalidArgument {
+                    op: "read_kv_cache_layer_head_raw_bytes",
+                    message: e.to_string(),
+                })?;
+        let byte_len = seq_len * spec.head_dim * 4;
+        let mut raw = vec![0u8; byte_len];
+        let _ = self.context.download_bytes(buf, offset, &mut raw)?;
+        self.scope_mgr.record_diagnostic_readback(byte_len as u64);
+        Ok(raw)
+    }
+
+    fn read_kv_cache_layer_tensor(
+        &self,
+        cache: &VkKvCache,
+        layer: usize,
+        is_value: bool,
+    ) -> VkResult<Vec<f32>> {
+        cache
+            .validate_usable("read_kv_cache_layer_tensor", self.device_id())
+            .map_err(|e| VkBackendError::InternalState(e.to_string()))?;
+        let spec = cache.spec();
+        if layer >= spec.layer_count {
+            return Err(VkBackendError::InvalidArgument {
+                op: "read_kv_cache_layer_tensor",
+                message: format!("layer {layer} out of range 0..{}", spec.layer_count),
+            });
+        }
+        let seq_len = cache.seq_len();
+        if seq_len == 0 {
+            return Ok(Vec::new());
+        }
+        let kv_width = spec.kv_heads * spec.head_dim;
+        let mut out = vec![0.0f32; seq_len * kv_width];
+        for kvh in 0..spec.kv_heads {
+            let raw = self.read_kv_cache_layer_head_raw_bytes(cache, layer, kvh, is_value)?;
+            for t in 0..seq_len {
+                for d in 0..spec.head_dim {
+                    let byte_idx = (t * spec.head_dim + d) * 4;
+                    let val = f32::from_le_bytes([
+                        raw[byte_idx],
+                        raw[byte_idx + 1],
+                        raw[byte_idx + 2],
+                        raw[byte_idx + 3],
+                    ]);
+                    out[t * kv_width + kvh * spec.head_dim + d] = val;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Estimate full resident GPU memory requirements for a dense decoder model
+    /// BEFORE uploading weights (Runtime 6C Section 33).
+    #[allow(clippy::too_many_arguments)]
+    pub fn estimate_dense_model_memory(
+        &self,
+        unique_weight_logical_bytes: u64,
+        unique_owner_count: usize,
+        layer_count: usize,
+        hidden_size: usize,
+        intermediate_size: usize,
+        vocab_size: usize,
+        kv_heads: usize,
+        head_dim: usize,
+        target_context_tokens: usize,
+        prefill_tokens: usize,
+    ) -> VkModelMemoryEstimate {
+        let cfg = self.context.config();
+        let info = self.context.device_info();
+        let is_uma = info.capabilities.unified_memory_architecture;
+        let slab = cfg.memory_budget.slab_size_bytes;
+
+        // Worst-case 2 bytes of tail padding per odd 16-bit owner.
+        let weight_padding_bytes = (unique_owner_count as u64).saturating_mul(2);
+        // Conservative allocator slab + alignment overhead (~2% + 1 slab granule).
+        let allocator_backing_overhead_bytes =
+            (unique_weight_logical_bytes / 50).saturating_add(slab.min(16 * 1024 * 1024));
+
+        // Logical FP32 KV cache for `target_context_tokens`.
+        let kv_cache_bytes = (layer_count as u64)
+            .saturating_mul(kv_heads as u64)
+            .saturating_mul(head_dim as u64)
+            .saturating_mul(target_context_tokens as u64)
+            .saturating_mul(2)
+            .saturating_mul(4);
+
+        // Peak concurrent device activations during prefill/decode:
+        // residual + normed + gate + up + swiglu + vocab logits ([1, vocab_size]).
+        let seq = prefill_tokens.max(1) as u64;
+        let layer_act = seq
+            .saturating_mul(
+                (hidden_size as u64)
+                    .saturating_mul(4)
+                    .saturating_add((intermediate_size as u64).saturating_mul(3)),
+            )
+            .saturating_mul(4);
+        let logits_act = (vocab_size as u64).saturating_mul(4);
+        let peak_activation_bytes = layer_act.max(logits_act).saturating_add(logits_act);
+
+        // Bounded online softmax uses 0 B global score matrix; only tiny RoPE inv_freq + status + token IDs.
+        let attention_scratch_bytes = (head_dim as u64 * 4)
+            .saturating_add(seq.saturating_mul(4))
+            .saturating_add(64);
+        let in_flight_retention_bytes =
+            peak_activation_bytes.min(cfg.memory_budget.max_in_flight_bytes);
+        let host_staging_bytes = cfg
+            .memory_budget
+            .staging_chunk_bytes
+            .min(cfg.memory_budget.max_staging_bytes);
+
+        let base_device_bytes = unique_weight_logical_bytes
+            .saturating_add(weight_padding_bytes)
+            .saturating_add(allocator_backing_overhead_bytes)
+            .saturating_add(kv_cache_bytes)
+            .saturating_add(peak_activation_bytes)
+            .saturating_add(attention_scratch_bytes);
+        // On UMA devices, host staging shares the same physical heap as device-local memory!
+        let estimated_peak_device_bytes = if is_uma {
+            base_device_bytes.saturating_add(host_staging_bytes)
+        } else {
+            base_device_bytes
+        };
+
+        let configured_device_budget = cfg.memory_budget.max_device_local_bytes;
+        let configured_weight_budget = self.capabilities().max_weight_bytes;
+        let device_local_heap_bytes = info.total_device_local_heap_bytes();
+        let mem_stats = self.context.memory_stats();
+        let advisory_driver_budget_bytes = mem_stats
+            .per_heap
+            .iter()
+            .find(|h| h.device_local)
+            .and_then(|h| h.advisory_driver_budget_bytes);
+
+        let fits_configured_budget = unique_weight_logical_bytes <= configured_weight_budget
+            && estimated_peak_device_bytes <= configured_device_budget
+            && estimated_peak_device_bytes < device_local_heap_bytes;
+
+        VkModelMemoryEstimate {
+            unique_resident_weight_logical_bytes: unique_weight_logical_bytes,
+            weight_padding_bytes,
+            allocator_backing_overhead_bytes,
+            kv_cache_bytes,
+            peak_activation_bytes,
+            attention_scratch_bytes,
+            in_flight_retention_bytes,
+            host_staging_bytes,
+            estimated_peak_device_bytes,
+            configured_device_budget_bytes: configured_device_budget,
+            configured_weight_budget_bytes: configured_weight_budget,
+            device_local_heap_bytes,
+            advisory_driver_budget_bytes,
+            is_uma,
+            fits_configured_budget,
+        }
     }
 
     pub fn scope_stats(&self) -> VkExecutionScopeStats {
@@ -677,13 +956,31 @@ impl VkBackend {
         BackendError::Execution {
             op,
             message: format!(
-                "Vulkan dense operators (Runtime 6B) are available on device #{} ({:?}, Vulkan {}), \
-                 but operator {op:?} is not yet implemented (attention/KV cache belong to Runtime 6C; \
-                 quantized/MoE GPU shaders belong to later milestones). \
-                 Refusing silent CPU fallback; use `--backend cpu` for full model generation.",
+                "Vulkan dense LLM inference (Runtime 6C) is available on device #{} ({:?}, Vulkan {}), \
+                 but operator {op:?} is not implemented on Vulkan (packed quantized GPU operators belong \
+                 to Runtime 6D and sparse GPU MoE routing/expert execution belongs to Runtime 6G). \
+                 Refusing silent CPU fallback; use `--backend cpu` for models requiring {op:?}.",
                 info.index, info.name, info.api_version
             ),
         }
+    }
+
+    fn get_or_create_uncached_attn_status_buf(&self) -> VkResult<VkBuffer> {
+        let mut guard = self.uncached_attn_status_buf.lock().map_err(|_| {
+            VkBackendError::InternalState("uncached attention status mutex poisoned".into())
+        })?;
+        if let Some(buf) = guard.as_ref() {
+            return Ok(buf.clone());
+        }
+        let buf = self.context.create_buffer_with_role(
+            16,
+            VkBufferUsage::compute_storage(),
+            VkMemoryLocation::HostVisibleCompute,
+            VkBufferRole::Scratch,
+        )?;
+        buf.write_host_bytes(0, &[0u8; 16])?;
+        *guard = Some(buf.clone());
+        Ok(buf)
     }
 
     fn get_or_create_dummy_zero_buffer(&self) -> VkResult<VkBuffer> {
@@ -1091,61 +1388,475 @@ impl Backend for VkBackend {
     type KvCache = VkKvCache;
 
     fn capabilities(&self) -> ExecutionCapabilities {
-        // CRITICAL INVARIANT (Section 36): Dense tensor operators are implemented and
-        // qualified in Runtime 6B (advertised in `VkImplementedCapabilities::runtime_6b()`),
-        // but GPU attention and GPU KV cache belong to Runtime 6C. Keep full-model
-        // `ExecutionCapabilities` fail-closed (`&[]`, `max_context_len = 0`,
-        // `max_kv_cache_bytes = 0`) so `DecoderPreflight` cannot admit a full model prematurely.
+        let limits = &self.context.capabilities().limits;
+        let cfg = self.context.config();
+        let attn_ready = limits.max_per_stage_descriptor_storage_buffers >= 5
+            && limits.max_compute_shared_memory_size >= 16_384
+            && limits.max_push_constants_size >= 64;
+        if !attn_ready {
+            return ExecutionCapabilities {
+                supported_dense_dtypes: &[],
+                supported_embedding_block_encodings: &[],
+                supported_linear_block_encodings: &[],
+                supported_norm_block_encodings: &[],
+                max_weight_bytes: 0,
+                max_context_len: 0,
+                max_kv_cache_bytes: 0,
+                supports_moe: false,
+                supports_streaming_residency: false,
+                max_head_dim: 0,
+                max_storage_buffer_bytes: u64::from(limits.max_storage_buffer_range),
+            };
+        }
+
+        // Conservative device-local weight admission headroom: never assume 100% of
+        // configured `max_device_local_bytes` (or physical VRAM) can go to weights alone;
+        // reserve explicit execution headroom for KV cache, activations, slab overhead,
+        // and UMA shared staging.
+        let dl_budget = cfg.memory_budget.max_device_local_bytes;
+        let is_uma = self.context.capabilities().unified_memory_architecture;
+        let phys_heap = self.context.device_info().total_device_local_heap_bytes();
+        let effective_dl_cap = if is_uma {
+            dl_budget.min(phys_heap.saturating_sub(cfg.memory_budget.max_staging_bytes))
+        } else {
+            dl_budget.min(phys_heap)
+        };
+        let execution_headroom = (effective_dl_cap / 8).min(256 * 1024 * 1024);
+        let max_weight_bytes = effective_dl_cap.saturating_sub(execution_headroom);
+        let max_kv_cache_bytes = cfg.max_kv_cache_bytes.min(effective_dl_cap);
+
         ExecutionCapabilities {
-            supported_dense_dtypes: &[],
+            supported_dense_dtypes: SUPPORTED_VULKAN_DENSE_DTYPES,
             supported_embedding_block_encodings: &[],
             supported_linear_block_encodings: &[],
             supported_norm_block_encodings: &[],
-            max_weight_bytes: self.context.config().memory_budget.max_device_local_bytes,
-            max_context_len: 0,
-            max_kv_cache_bytes: 0,
+            max_weight_bytes,
+            max_context_len: cfg.max_context_len,
+            max_kv_cache_bytes,
+            supports_moe: false,
+            supports_streaming_residency: false,
+            max_head_dim: MAX_ATTN_HEAD_DIM,
+            max_storage_buffer_bytes: u64::from(limits.max_storage_buffer_range),
         }
     }
 
     fn create_kv_cache(
         &self,
-        _spec: KvCacheSpec,
-        _config: KvCacheConfig,
+        spec: KvCacheSpec,
+        config: KvCacheConfig,
     ) -> BackendResult<Self::KvCache> {
-        Err(self.unsupported("create_kv_cache"))
+        let caps = self.capabilities();
+        VkKvCache::new(
+            Arc::clone(&self.context.core),
+            Arc::clone(&self.context.memory),
+            spec,
+            config,
+            caps.max_kv_cache_bytes,
+            caps.max_context_len,
+        )
     }
 
     fn reserve_kv_cache(
         &self,
-        _cache: &mut Self::KvCache,
-        _target_tokens: usize,
+        cache: &mut Self::KvCache,
+        target_tokens: usize,
     ) -> BackendResult<()> {
-        Err(self.unsupported("reserve_kv_cache"))
+        cache.reserve_device_local(target_tokens, &self.scope_mgr, &self.context)
     }
 
     fn cached_causal_gqa(
         &self,
-        _cache: &mut Self::KvCache,
-        _layer: usize,
-        _q: &Self::Tensor,
-        _k: &Self::Tensor,
-        _v: &Self::Tensor,
-        _start_pos: usize,
-        _scale: f32,
+        cache: &mut Self::KvCache,
+        layer: usize,
+        q: &Self::Tensor,
+        k: &Self::Tensor,
+        v: &Self::Tensor,
+        start_pos: usize,
+        scale: f32,
     ) -> BackendResult<Self::Tensor> {
-        Err(self.unsupported("cached_causal_gqa"))
+        let op = "cached_causal_gqa";
+        cache.validate_usable(op, self.device_id())?;
+        q.validate_device_and_usable(op, self.device_id())
+            .map_err(BackendError::from)?;
+        k.validate_device_and_usable(op, self.device_id())
+            .map_err(BackendError::from)?;
+        v.validate_device_and_usable(op, self.device_id())
+            .map_err(BackendError::from)?;
+
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(BackendError::InvalidArgument {
+                op,
+                message: format!("scale must be positive and finite, got {scale}"),
+            });
+        }
+        let spec = cache.spec();
+        if layer >= spec.layer_count {
+            return Err(KvCacheError::InvalidLayer {
+                layer,
+                layer_count: spec.layer_count,
+            }
+            .into());
+        }
+        let [q_seq, q_heads, head_dim] = q.shape() else {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!(
+                    "expected rank-3 q [q_seq, q_heads, head_dim], got {:?}",
+                    q.shape()
+                ),
+            });
+        };
+        let [k_seq, kv_heads, k_dim] = k.shape() else {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!(
+                    "expected rank-3 k [q_seq, kv_heads, head_dim], got {:?}",
+                    k.shape()
+                ),
+            });
+        };
+        let [v_seq, v_heads, v_dim] = v.shape() else {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!(
+                    "expected rank-3 v [q_seq, kv_heads, head_dim], got {:?}",
+                    v.shape()
+                ),
+            });
+        };
+        let (q_seq, q_heads, kv_heads, head_dim) = (*q_seq, *q_heads, *kv_heads, *head_dim);
+        if q_seq == 0 || q_heads == 0 || kv_heads == 0 || head_dim == 0 {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: "attention dimensions must all be nonzero".into(),
+            });
+        }
+        if *k_seq != q_seq
+            || *v_seq != q_seq
+            || *v_heads != kv_heads
+            || *k_dim != head_dim
+            || *v_dim != head_dim
+        {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!(
+                    "incompatible q={:?}, k={:?}, v={:?} shapes",
+                    q.shape(),
+                    k.shape(),
+                    v.shape()
+                ),
+            });
+        }
+        if kv_heads != spec.kv_heads || head_dim != spec.head_dim {
+            return Err(KvCacheError::ShapeMismatch {
+                expected: format!("[*, {}, {}]", spec.kv_heads, spec.head_dim),
+                actual: format!("[{q_seq}, {kv_heads}, {head_dim}]"),
+            }
+            .into());
+        }
+        if q_heads % kv_heads != 0 {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!("q_heads ({q_heads}) must be divisible by kv_heads ({kv_heads})"),
+            });
+        }
+        if head_dim > MAX_ATTN_HEAD_DIM {
+            return Err(BackendError::InvalidArgument {
+                op,
+                message: format!(
+                    "head_dim ({head_dim}) exceeds maximum supported Vulkan attention head_dim ({MAX_ATTN_HEAD_DIM})"
+                ),
+            });
+        }
+        if start_pos != cache.seq_len() {
+            return Err(KvCacheError::InvalidPosition {
+                expected_pos: cache.seq_len(),
+                actual_pos: start_pos,
+            }
+            .into());
+        }
+        let layer_len = cache.layer_written_len(layer).expect("validated layer");
+        if layer_len != start_pos {
+            return Err(KvCacheError::InvalidPosition {
+                expected_pos: layer_len,
+                actual_pos: start_pos,
+            }
+            .into());
+        }
+
+        let end_pos = start_pos
+            .checked_add(q_seq)
+            .ok_or(KvCacheError::Overflow("cached sequence length"))?;
+        if end_pos > spec.max_seq_len {
+            return Err(KvCacheError::ContextLimitExceeded {
+                requested_tokens: end_pos,
+                max_seq_len: spec.max_seq_len,
+            }
+            .into());
+        }
+
+        // Grow automatically when invoked directly before `reserve_kv_cache` on a Ready cache.
+        if end_pos > cache.capacity_tokens() {
+            if matches!(cache.transaction_state(), VkKvTransactionState::Ready) {
+                cache.reserve_device_local(end_pos, &self.scope_mgr, &self.context)?;
+            } else {
+                return Err(KvCacheError::InconsistentState {
+                    layer,
+                    layer_len,
+                    expected_len: cache.capacity_tokens(),
+                }
+                .into());
+            }
+        }
+
+        // Validate/start transaction target length across layers.
+        let is_first_layer_in_tx = cache.ensure_transaction_target(end_pos)?;
+
+        let cap = cache.capacity_tokens();
+        let (_, kv_layer_bytes) = checked_kv_layer_buffer_bytes(kv_heads, cap, head_dim)?;
+        let (k_cache_buf, v_cache_buf) =
+            cache
+                .layer_buffers(layer)
+                .ok_or_else(|| BackendError::Execution {
+                    op,
+                    message: format!("layer {layer} KV cache buffers are not allocated"),
+                })?;
+        let k_cache_buf = k_cache_buf.clone();
+        let v_cache_buf = v_cache_buf.clone();
+        let status_buf = cache.status_buffer().clone();
+
+        // Checked 32-bit shader geometry.
+        let q_seq_u32 = u32::try_from(q_seq).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "q_seq exceeds 32-bit shader index space".into(),
+        })?;
+        let q_heads_u32 = u32::try_from(q_heads).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "q_heads exceeds 32-bit shader index space".into(),
+        })?;
+        let kv_heads_u32 = u32::try_from(kv_heads).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "kv_heads exceeds 32-bit shader index space".into(),
+        })?;
+        let head_dim_u32 = u32::try_from(head_dim).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "head_dim exceeds 32-bit shader index space".into(),
+        })?;
+        let start_pos_u32 = u32::try_from(start_pos).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "start_pos exceeds 32-bit shader index space".into(),
+        })?;
+        let end_pos_u32 = u32::try_from(end_pos).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "end_pos exceeds 32-bit shader index space".into(),
+        })?;
+        let cap_u32 = u32::try_from(cap).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "capacity_tokens exceeds 32-bit shader index space".into(),
+        })?;
+        let q_elems_u32 = q_seq_u32
+            .checked_mul(q_heads_u32)
+            .and_then(|v| v.checked_mul(head_dim_u32))
+            .ok_or_else(|| BackendError::ShapeMismatch {
+                op,
+                message: "Q element count exceeds 32-bit shader index space".into(),
+            })?;
+        let kv_in_elems_u32 = q_seq_u32
+            .checked_mul(kv_heads_u32)
+            .and_then(|v| v.checked_mul(head_dim_u32))
+            .ok_or_else(|| BackendError::ShapeMismatch {
+                op,
+                message: "K/V append element count exceeds 32-bit shader index space".into(),
+            })?;
+
+        let limits = &self.context.capabilities().limits;
+        let max_range = u64::from(limits.max_storage_buffer_range);
+        let min_align = limits.min_storage_buffer_offset_alignment;
+        let out_bytes = u64::from(q_elems_u32) * 4;
+        if out_bytes > max_range || kv_layer_bytes > max_range {
+            return Err(BackendError::ResourceLimit(format!(
+                "{op}: buffer size exceeds device maxStorageBufferRange ({max_range} bytes)"
+            )));
+        }
+
+        let (q_bind, q_off) = q
+            .aligned_storage_binding(op, 0, min_align, max_range)
+            .map_err(BackendError::from)?;
+        let (k_in_bind, k_in_off) = k
+            .aligned_storage_binding(op, 0, min_align, max_range)
+            .map_err(BackendError::from)?;
+        let (v_in_bind, v_in_off) = v
+            .aligned_storage_binding(op, 1, min_align, max_range)
+            .map_err(BackendError::from)?;
+        let _ = q_off
+            .checked_add(q_elems_u32)
+            .ok_or_else(|| BackendError::ResourceLimit("Q offset overflow".into()))?;
+        let _ = k_in_off
+            .checked_add(kv_in_elems_u32)
+            .ok_or_else(|| BackendError::ResourceLimit("K input offset overflow".into()))?;
+        let _ = v_in_off
+            .checked_add(kv_in_elems_u32)
+            .ok_or_else(|| BackendError::ResourceLimit("V input offset overflow".into()))?;
+
+        // Pipeline 1: KV append into uncommitted tail [start_pos, end_pos).
+        let append_pipe = self
+            .context
+            .attention_pipeline(AttentionShader::KvAppend)
+            .map_err(BackendError::from)?;
+        let append_wgs = u64::from(kv_in_elems_u32).div_ceil(256);
+        let append_grid = compute_dispatch_grid_2d(append_wgs, limits.max_compute_work_group_count)
+            .map_err(BackendError::from)?;
+        let mut append_pc = VkPushConstants::new();
+        append_pc
+            .push_u32(q_seq_u32)
+            .push_u32(kv_heads_u32)
+            .push_u32(head_dim_u32)
+            .push_u32(start_pos_u32)
+            .push_u32(cap_u32)
+            .push_u32(k_in_off)
+            .push_u32(v_in_off)
+            .push_u32(append_grid[0]);
+
+        // Pipeline 2: shape-aware cached causal GQA (decode q_seq==1 vs tiled prefill q_seq>1).
+        let (attn_shader, attn_grid, attn_pc) = if q_seq == 1 {
+            let grid = compute_dispatch_grid_2d(
+                u64::from(q_heads_u32),
+                limits.max_compute_work_group_count,
+            )
+            .map_err(BackendError::from)?;
+            let mut pc = VkPushConstants::new();
+            pc.push_u32(q_heads_u32)
+                .push_u32(kv_heads_u32)
+                .push_u32(head_dim_u32)
+                .push_u32(end_pos_u32)
+                .push_u32(cap_u32)
+                .push_f32(scale)
+                .push_u32(q_off)
+                .push_u32(0u32)
+                .push_u32(0u32)
+                .push_u32(grid[0])
+                .push_u32(0u32);
+            (AttentionShader::DecodeGqa, grid, pc)
+        } else {
+            let num_q_blocks = u64::from(q_seq_u32).div_ceil(ATTN_PREFILL_TILE_BQ as u64);
+            let total_wgs = u64::from(q_heads_u32)
+                .checked_mul(num_q_blocks)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op,
+                    message: "prefill workgroup count overflow".into(),
+                })?;
+            let grid = compute_dispatch_grid_2d(total_wgs, limits.max_compute_work_group_count)
+                .map_err(BackendError::from)?;
+            let mut pc = VkPushConstants::new();
+            pc.push_u32(q_seq_u32)
+                .push_u32(q_heads_u32)
+                .push_u32(kv_heads_u32)
+                .push_u32(head_dim_u32)
+                .push_u32(start_pos_u32)
+                .push_u32(cap_u32)
+                .push_f32(scale)
+                .push_u32(q_off)
+                .push_u32(0u32)
+                .push_u32(0u32)
+                .push_u32(grid[0])
+                .push_u32(0u32);
+            (AttentionShader::PrefillHeadMajor, grid, pc)
+        };
+        let attn_pipe = self
+            .context
+            .attention_pipeline(attn_shader)
+            .map_err(BackendError::from)?;
+
+        let k_cache_dst_bind = VkStorageBinding::range(2, k_cache_buf.clone(), 0, kv_layer_bytes);
+        let v_cache_dst_bind = VkStorageBinding::range(3, v_cache_buf.clone(), 0, kv_layer_bytes);
+        let k_cache_read_bind = VkStorageBinding::range(1, k_cache_buf.clone(), 0, kv_layer_bytes);
+        let v_cache_read_bind = VkStorageBinding::range(2, v_cache_buf.clone(), 0, kv_layer_bytes);
+        let status_bind = VkStorageBinding::range(4, status_buf.clone(), 0, 16);
+
+        let out_shape = vec![q_seq, q_heads, head_dim];
+        let (out_tensor, sync_state) = self
+            .scope_mgr
+            .record_with_batch(
+                2,
+                out_bytes,
+                &[q.buffer(), k.buffer(), v.buffer(), &status_buf],
+                |rec| {
+                    // Zero GPU status word on the first layer of a fresh step transaction.
+                    if is_first_layer_in_tx {
+                        rec.batch_mut().fill_buffer(&status_buf, 0, 4, 0u32)?;
+                        rec.batch_mut().buffer_barrier(
+                            &status_buf,
+                            0,
+                            4,
+                            VkBarrierKind::FillToComputeAndTransfer,
+                        )?;
+                    }
+
+                    // 1. Append new rotated K/V rows into [start_pos, end_pos).
+                    rec.batch_mut().dispatch_compute(
+                        &append_pipe,
+                        &[k_in_bind, v_in_bind, k_cache_dst_bind, v_cache_dst_bind],
+                        &append_pc,
+                        append_grid,
+                    )?;
+                    // 2. Establish strict compute visibility on this layer's K and V buffers.
+                    rec.batch_mut().buffer_barrier(
+                        &k_cache_buf,
+                        0,
+                        kv_layer_bytes,
+                        VkBarrierKind::ComputeToCompute,
+                    )?;
+                    rec.batch_mut().buffer_barrier(
+                        &v_cache_buf,
+                        0,
+                        kv_layer_bytes,
+                        VkBarrierKind::ComputeToCompute,
+                    )?;
+
+                    // 3. Execute causal grouped-query attention over [0..start_pos + q + 1).
+                    let (out_t, sync) =
+                        self.alloc_output_tensor_vk(op, out_shape, out_bytes, rec.batch_id())?;
+                    let out_bind = VkStorageBinding::range(3, out_t.buffer().clone(), 0, out_bytes);
+                    rec.batch_mut().dispatch_compute(
+                        &attn_pipe,
+                        &[
+                            q_bind,
+                            k_cache_read_bind,
+                            v_cache_read_bind,
+                            out_bind,
+                            status_bind,
+                        ],
+                        &attn_pc,
+                        attn_grid,
+                    )?;
+                    rec.register_compute_output(out_t.buffer(), 0, out_bytes, Arc::clone(&sync));
+                    rec.register_host_status_write(&status_buf);
+                    Ok((out_t, sync))
+                },
+            )
+            .map_err(BackendError::from)?;
+
+        self.attn_kv_append_dispatches
+            .fetch_add(1, Ordering::Relaxed);
+        if q_seq == 1 {
+            self.attn_decode_dispatches.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.attn_prefill_head_dispatches
+                .fetch_add(1, Ordering::Relaxed);
+        }
+
+        // Advance ONLY this layer's uncommitted length; `committed_seq_len` stays unchanged
+        // until `commit_kv_cache` verifies all layers and GPU completion!
+        cache.record_layer_write(layer, end_pos, sync_state);
+        Ok(out_tensor)
     }
 
-    fn commit_kv_cache(
-        &self,
-        _cache: &mut Self::KvCache,
-        _new_seq_len: usize,
-    ) -> BackendResult<()> {
-        Err(self.unsupported("commit_kv_cache"))
+    fn commit_kv_cache(&self, cache: &mut Self::KvCache, new_seq_len: usize) -> BackendResult<()> {
+        cache.commit_verified(new_seq_len, &self.scope_mgr, &self.context)
     }
 
-    fn rollback_kv_cache(&self, _cache: &mut Self::KvCache) {
-        // No-op while GPU KV cache execution is unimplemented (Runtime 6C).
+    fn rollback_kv_cache(&self, cache: &mut Self::KvCache) {
+        cache.rollback_safe(&self.scope_mgr, &self.context);
     }
 
     fn upload_dense_weight(
@@ -2010,12 +2721,238 @@ impl Backend for VkBackend {
 
     fn causal_gqa(
         &self,
-        _q: &Self::Tensor,
-        _k: &Self::Tensor,
-        _v: &Self::Tensor,
-        _scale: f32,
+        q: &Self::Tensor,
+        k: &Self::Tensor,
+        v: &Self::Tensor,
+        scale: f32,
     ) -> BackendResult<Self::Tensor> {
-        Err(self.unsupported("causal_gqa"))
+        let op = "causal_gqa";
+        q.validate_device_and_usable(op, self.device_id())
+            .map_err(BackendError::from)?;
+        k.validate_device_and_usable(op, self.device_id())
+            .map_err(BackendError::from)?;
+        v.validate_device_and_usable(op, self.device_id())
+            .map_err(BackendError::from)?;
+
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(BackendError::InvalidArgument {
+                op,
+                message: format!("scale must be positive and finite, got {scale}"),
+            });
+        }
+        let [seq_len, q_heads, head_dim] = q.shape() else {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!(
+                    "expected rank-3 q [seq, q_heads, head_dim], got {:?}",
+                    q.shape()
+                ),
+            });
+        };
+        let [k_seq, kv_heads, k_dim] = k.shape() else {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!(
+                    "expected rank-3 k [seq, kv_heads, head_dim], got {:?}",
+                    k.shape()
+                ),
+            });
+        };
+        let [v_seq, v_heads, v_dim] = v.shape() else {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!(
+                    "expected rank-3 v [seq, kv_heads, head_dim], got {:?}",
+                    v.shape()
+                ),
+            });
+        };
+        let (seq_len, q_heads, kv_heads, head_dim) = (*seq_len, *q_heads, *kv_heads, *head_dim);
+        if seq_len == 0 || q_heads == 0 || kv_heads == 0 || head_dim == 0 {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: "attention dimensions must all be nonzero".into(),
+            });
+        }
+        if *k_seq != seq_len
+            || *v_seq != seq_len
+            || *v_heads != kv_heads
+            || *k_dim != head_dim
+            || *v_dim != head_dim
+        {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!(
+                    "incompatible q={:?}, k={:?}, v={:?} shapes",
+                    q.shape(),
+                    k.shape(),
+                    v.shape()
+                ),
+            });
+        }
+        if q_heads % kv_heads != 0 {
+            return Err(BackendError::ShapeMismatch {
+                op,
+                message: format!("q_heads ({q_heads}) must be divisible by kv_heads ({kv_heads})"),
+            });
+        }
+        if head_dim > MAX_ATTN_HEAD_DIM {
+            return Err(BackendError::InvalidArgument {
+                op,
+                message: format!(
+                    "head_dim ({head_dim}) exceeds maximum supported Vulkan attention head_dim ({MAX_ATTN_HEAD_DIM})"
+                ),
+            });
+        }
+
+        let seq_u32 = u32::try_from(seq_len).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "seq_len exceeds 32-bit shader index space".into(),
+        })?;
+        let q_heads_u32 = u32::try_from(q_heads).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "q_heads exceeds 32-bit shader index space".into(),
+        })?;
+        let kv_heads_u32 = u32::try_from(kv_heads).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "kv_heads exceeds 32-bit shader index space".into(),
+        })?;
+        let head_dim_u32 = u32::try_from(head_dim).map_err(|_| BackendError::ShapeMismatch {
+            op,
+            message: "head_dim exceeds 32-bit shader index space".into(),
+        })?;
+        let q_elems_u32 = seq_u32
+            .checked_mul(q_heads_u32)
+            .and_then(|v| v.checked_mul(head_dim_u32))
+            .ok_or_else(|| BackendError::ShapeMismatch {
+                op,
+                message: "Q element count exceeds 32-bit shader index space".into(),
+            })?;
+        let kv_elems_u32 = seq_u32
+            .checked_mul(kv_heads_u32)
+            .and_then(|v| v.checked_mul(head_dim_u32))
+            .ok_or_else(|| BackendError::ShapeMismatch {
+                op,
+                message: "K/V element count exceeds 32-bit shader index space".into(),
+            })?;
+
+        let limits = &self.context.capabilities().limits;
+        let max_range = u64::from(limits.max_storage_buffer_range);
+        let min_align = limits.min_storage_buffer_offset_alignment;
+        let out_bytes = u64::from(q_elems_u32) * 4;
+        if out_bytes > max_range {
+            return Err(BackendError::ResourceLimit(format!(
+                "{op}: output size ({out_bytes} B) exceeds device maxStorageBufferRange ({max_range} B)"
+            )));
+        }
+
+        let (q_bind, q_off) = q
+            .aligned_storage_binding(op, 0, min_align, max_range)
+            .map_err(BackendError::from)?;
+        let (k_bind, k_off) = k
+            .aligned_storage_binding(op, 1, min_align, max_range)
+            .map_err(BackendError::from)?;
+        let (v_bind, v_off) = v
+            .aligned_storage_binding(op, 2, min_align, max_range)
+            .map_err(BackendError::from)?;
+        let _ = q_off
+            .checked_add(q_elems_u32)
+            .ok_or_else(|| BackendError::ResourceLimit("Q offset overflow".into()))?;
+        let _ = k_off
+            .checked_add(kv_elems_u32)
+            .ok_or_else(|| BackendError::ResourceLimit("K offset overflow".into()))?;
+        let _ = v_off
+            .checked_add(kv_elems_u32)
+            .ok_or_else(|| BackendError::ResourceLimit("V offset overflow".into()))?;
+
+        let status_buf = self
+            .get_or_create_uncached_attn_status_buf()
+            .map_err(BackendError::from)?;
+        let status_bind = VkStorageBinding::range(4, status_buf.clone(), 0, 16);
+
+        let (shader, grid, pc) = if seq_len == 1 {
+            // For seq_len == 1, token-major [1, kv_heads, head_dim] is layout-identical
+            // to head-major [kv_heads, 1, head_dim] with kv_stride_tokens = 1.
+            let grid = compute_dispatch_grid_2d(
+                u64::from(q_heads_u32),
+                limits.max_compute_work_group_count,
+            )
+            .map_err(BackendError::from)?;
+            let mut pc = VkPushConstants::new();
+            pc.push_u32(q_heads_u32)
+                .push_u32(kv_heads_u32)
+                .push_u32(head_dim_u32)
+                .push_u32(1u32)
+                .push_u32(1u32)
+                .push_f32(scale)
+                .push_u32(q_off)
+                .push_u32(k_off)
+                .push_u32(v_off)
+                .push_u32(grid[0])
+                .push_u32(0u32);
+            (AttentionShader::DecodeGqa, grid, pc)
+        } else {
+            let num_q_blocks = u64::from(seq_u32).div_ceil(ATTN_PREFILL_TILE_BQ as u64);
+            let total_wgs = u64::from(q_heads_u32)
+                .checked_mul(num_q_blocks)
+                .ok_or_else(|| BackendError::ShapeMismatch {
+                    op,
+                    message: "prefill workgroup count overflow".into(),
+                })?;
+            let grid = compute_dispatch_grid_2d(total_wgs, limits.max_compute_work_group_count)
+                .map_err(BackendError::from)?;
+            let mut pc = VkPushConstants::new();
+            pc.push_u32(seq_u32)
+                .push_u32(q_heads_u32)
+                .push_u32(kv_heads_u32)
+                .push_u32(head_dim_u32)
+                .push_u32(0u32)
+                .push_u32(seq_u32)
+                .push_f32(scale)
+                .push_u32(q_off)
+                .push_u32(k_off)
+                .push_u32(v_off)
+                .push_u32(grid[0])
+                .push_u32(0u32);
+            (AttentionShader::PrefillTokenMajor, grid, pc)
+        };
+
+        let pipeline = self
+            .context
+            .attention_pipeline(shader)
+            .map_err(BackendError::from)?;
+        let out_shape = vec![seq_len, q_heads, head_dim];
+
+        let out = self
+            .scope_mgr
+            .record_with_batch(
+                1,
+                out_bytes,
+                &[q.buffer(), k.buffer(), v.buffer(), &status_buf],
+                |rec| {
+                    let (out_t, sync) =
+                        self.alloc_output_tensor_vk(op, out_shape, out_bytes, rec.batch_id())?;
+                    let out_bind = VkStorageBinding::range(3, out_t.buffer().clone(), 0, out_bytes);
+                    rec.batch_mut().dispatch_compute(
+                        &pipeline,
+                        &[q_bind, k_bind, v_bind, out_bind, status_bind],
+                        &pc,
+                        grid,
+                    )?;
+                    rec.register_compute_output(out_t.buffer(), 0, out_bytes, sync);
+                    rec.register_host_status_write(&status_buf);
+                    Ok(out_t)
+                },
+            )
+            .map_err(BackendError::from)?;
+
+        if seq_len == 1 {
+            self.attn_decode_dispatches.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.attn_prefill_token_dispatches
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(out)
     }
 
     fn add(&self, a: &Self::Tensor, b: &Self::Tensor) -> BackendResult<Self::Tensor> {
@@ -2274,6 +3211,24 @@ impl Backend for VkBackend {
             .map_err(BackendError::from)?;
         Ok(out)
     }
+
+    fn gather_rows(
+        &self,
+        _input: &Self::Tensor,
+        _row_indices: &[usize],
+    ) -> BackendResult<Self::Tensor> {
+        Err(self.unsupported("gather_rows"))
+    }
+
+    fn scatter_add_weighted_rows(
+        &self,
+        _dst: &mut Self::Tensor,
+        _src: &Self::Tensor,
+        _row_indices: &[usize],
+        _weights: &[f32],
+    ) -> BackendResult<()> {
+        Err(self.unsupported("scatter_add_weighted_rows"))
+    }
 }
 
 impl Drop for VkBackend {
@@ -2285,6 +3240,9 @@ impl Drop for VkBackend {
             guard.total_bytes = 0;
         }
         if let Ok(mut guard) = self.dummy_zero_buffer.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.uncached_attn_status_buf.lock() {
             *guard = None;
         }
     }

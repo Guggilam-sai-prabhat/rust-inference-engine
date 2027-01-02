@@ -1,8 +1,8 @@
 # Vulkan Safety Boundary Architecture (`engine-backend-vk`)
 
-**Milestone:** Runtime Milestones 6A & 6B — Native Vulkan Foundation & Dense Tensor Operators  
+**Milestone:** Runtime Milestones 6A, 6B & 6C — Native Vulkan Foundation, Dense Operators, Attention, KV Cache & End-to-End Dense LLM Inference  
 **Crate Scope:** `backend-vk/` (`engine-backend-vk`)  
-**Workspace Policy:** All 13 existing `#![forbid(unsafe_code)]` crates remain `#![forbid(unsafe_code)]` (including `engine-backend`, `engine-models`, `engine-cli`, `engine-conformance`). `engine-cpu-kernels` and `engine-weights` remain untouched.
+**Workspace Policy:** All 13 existing `#![forbid(unsafe_code)]` crates remain `#![forbid(unsafe_code)]` (including `engine-backend`, `engine-models`, `engine-cli`, `engine-conformance`). `engine-cpu-kernels` and `engine-weights` remain untouched. Runtime Milestone 6C introduces **ZERO** new `unsafe` blocks anywhere in the workspace (`kvcache.rs`, attention orchestration, memory preflight, and end-to-end dense inference are 100% safe Rust).
 
 ---
 
@@ -29,9 +29,10 @@
 - `transfer.rs` — `VkTransferEngine` chunked upload/download/copy orchestration
 - `diagnostics.rs` — `VkDeviceContext` facade, inspection reports, end-to-end GPU self-test
 - `tensor.rs` — `VkTensor`, `VkWeight`, `VkActivationPool`, aligned view binding, dense padding accounting (**0 unsafe blocks**)
-- `scope.rs` — `VkExecutionScopeManager`, `VkExecutionScopeGuard`, dependency barrier tracking, auto-flushing (**0 unsafe blocks**)
-- `benchmark.rs` — reproducible dense GPU operator benchmark runner (**0 unsafe blocks**)
-- `backend.rs` — Runtime 6B dense `engine_backend::Backend` implementation + fail-closed full-model gate (**0 unsafe blocks**)
+- `kvcache.rs` — `VkKvCache`, head-major checked geometry, device-local growth migration, transactional commit/rollback/quarantine (**0 unsafe blocks**)
+- `scope.rs` — `VkExecutionScopeManager`, `VkExecutionScopeGuard`, dependency barrier tracking, status-buffer barriers, auto-flushing (**0 unsafe blocks**)
+- `benchmark.rs` — reproducible dense GPU operator & attention benchmark runner (**0 unsafe blocks**)
+- `backend.rs` — Runtime 6C dense `engine_backend::Backend` implementation (attention, KV cache, memory preflight, fail-closed quant/MoE gate; **0 unsafe blocks**)
 
 ### Audited FFI Modules (Targeted `#[allow(unsafe_code)]` with `// SAFETY:` Proof Blocks)
 1. **`instance.rs`**: Dynamic loader (`ash::Entry::load`), headless `vkCreateInstance`, physical device queries, optional `VK_EXT_debug_utils` messenger + `catch_unwind` callback, ordered `Drop` (messenger destroyed & `Arc::from_raw` reclaimed strictly before `vkDestroyInstance`).

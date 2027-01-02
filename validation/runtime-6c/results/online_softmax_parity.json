@@ -1,0 +1,173 @@
+{
+  "cases": [
+    {
+      "case": "large_positive_500",
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "head_dim": 16,
+      "kv_heads": 2,
+      "naive_score_matrix_bytes": 4624,
+      "parity_vs_cpu_ref": {
+        "cosine_similarity": 0.9999999999999983,
+        "max_abs": 1.7881393432617188e-7,
+        "max_rel": 4.554392035061028e-6,
+        "mean_abs": 1.4941178960725665e-8,
+        "non_finite_count": 0,
+        "rmse": 2.8647503996097958e-8
+      },
+      "peak_activation_bytes": 1034752,
+      "peak_scratch_bytes": 256,
+      "q_heads": 4,
+      "seq": 17,
+      "status_flags": 0
+    },
+    {
+      "case": "large_negative_500",
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "head_dim": 16,
+      "kv_heads": 2,
+      "naive_score_matrix_bytes": 4624,
+      "parity_vs_cpu_ref": {
+        "cosine_similarity": 0.9999999999999983,
+        "max_abs": 1.7881393432617188e-7,
+        "max_rel": 4.554392035061028e-6,
+        "mean_abs": 1.4941178960725665e-8,
+        "non_finite_count": 0,
+        "rmse": 2.8647503996097958e-8
+      },
+      "peak_activation_bytes": 1034752,
+      "peak_scratch_bytes": 256,
+      "q_heads": 4,
+      "seq": 17,
+      "status_flags": 0
+    },
+    {
+      "case": "zero_query",
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "head_dim": 16,
+      "kv_heads": 2,
+      "naive_score_matrix_bytes": 4624,
+      "parity_vs_cpu_ref": {
+        "cosine_similarity": 0.9999999999999981,
+        "max_abs": 1.7881393432617188e-7,
+        "max_rel": 4.554392035061028e-6,
+        "mean_abs": 1.4602204935406061e-8,
+        "non_finite_count": 0,
+        "rmse": 2.7383956678010303e-8
+      },
+      "peak_activation_bytes": 1034752,
+      "peak_scratch_bytes": 256,
+      "q_heads": 4,
+      "seq": 17,
+      "status_flags": 0
+    },
+    {
+      "case": "long_seq_1024",
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "head_dim": 64,
+      "kv_heads": 4,
+      "naive_score_matrix_bytes": 67108864,
+      "parity_vs_cpu_ref": {
+        "cosine_similarity": 0.9999999999998863,
+        "max_abs": 8.940696716308594e-8,
+        "max_rel": 0.01708207279443741,
+        "mean_abs": 6.128769960096914e-9,
+        "non_finite_count": 0,
+        "rmse": 8.705403317037774e-9
+      },
+      "peak_activation_bytes": 11520512,
+      "peak_scratch_bytes": 256,
+      "q_heads": 16,
+      "seq": 1024,
+      "status_flags": 0
+    },
+    {
+      "case": "large_positive_500",
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "head_dim": 16,
+      "kv_heads": 2,
+      "naive_score_matrix_bytes": 4624,
+      "parity_vs_cpu_ref": {
+        "cosine_similarity": 0.9999999999999966,
+        "max_abs": 1.7881393432617188e-7,
+        "max_rel": 4.630298917618347e-6,
+        "mean_abs": 1.7761254532481817e-8,
+        "non_finite_count": 0,
+        "rmse": 3.306541475713231e-8
+      },
+      "peak_activation_bytes": 1034240,
+      "peak_scratch_bytes": 64,
+      "q_heads": 4,
+      "seq": 17,
+      "status_flags": 0
+    },
+    {
+      "case": "large_negative_500",
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "head_dim": 16,
+      "kv_heads": 2,
+      "naive_score_matrix_bytes": 4624,
+      "parity_vs_cpu_ref": {
+        "cosine_similarity": 0.9999999999999966,
+        "max_abs": 1.7881393432617188e-7,
+        "max_rel": 4.630298917618347e-6,
+        "mean_abs": 1.7761254532481817e-8,
+        "non_finite_count": 0,
+        "rmse": 3.306541475713231e-8
+      },
+      "peak_activation_bytes": 1034240,
+      "peak_scratch_bytes": 64,
+      "q_heads": 4,
+      "seq": 17,
+      "status_flags": 0
+    },
+    {
+      "case": "zero_query",
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "head_dim": 16,
+      "kv_heads": 2,
+      "naive_score_matrix_bytes": 4624,
+      "parity_vs_cpu_ref": {
+        "cosine_similarity": 0.9999999999999962,
+        "max_abs": 1.7881393432617188e-7,
+        "max_rel": 4.630298917618347e-6,
+        "mean_abs": 1.6929227379424605e-8,
+        "non_finite_count": 0,
+        "rmse": 3.1246175499256234e-8
+      },
+      "peak_activation_bytes": 1034240,
+      "peak_scratch_bytes": 64,
+      "q_heads": 4,
+      "seq": 17,
+      "status_flags": 0
+    },
+    {
+      "case": "long_seq_1024",
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "head_dim": 64,
+      "kv_heads": 4,
+      "naive_score_matrix_bytes": 67108864,
+      "parity_vs_cpu_ref": {
+        "cosine_similarity": 0.9999999999997105,
+        "max_abs": 8.940696716308594e-8,
+        "max_rel": 0.015742216259241104,
+        "mean_abs": 6.146270459775579e-9,
+        "non_finite_count": 0,
+        "rmse": 8.722239697004914e-9
+      },
+      "peak_activation_bytes": 11520000,
+      "peak_scratch_bytes": 64,
+      "q_heads": 16,
+      "seq": 1024,
+      "status_flags": 0
+    }
+  ],
+  "status": "PASS"
+}

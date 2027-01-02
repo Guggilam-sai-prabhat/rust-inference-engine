@@ -1,0 +1,5 @@
+{
+  "host_check": "Get-Command llama-cli, llama-bench returned empty.",
+  "reason": "No reproducible external llama.cpp Vulkan binary (llama-cli / llama-bench) is installed on this host environment.",
+  "status": "NOT TESTED"
+}

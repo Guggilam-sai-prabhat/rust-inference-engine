@@ -1,0 +1,121 @@
+{
+  "records": [
+    {
+      "cumulative": {
+        "attention_dispatches": {
+          "decode_gqa_dispatches": 24540,
+          "kv_append_dispatches": 28170,
+          "prefill_head_major_dispatches": 3630,
+          "prefill_token_major_dispatches": 60
+        },
+        "diagnostic_readback_bytes": 0,
+        "diagnostic_readback_count": 0,
+        "host_readback_bytes": 185008128,
+        "host_readback_count": 941,
+        "host_upload_bytes": 269100432,
+        "status_readback_bytes": 3756,
+        "status_readback_count": 939
+      },
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "model": "SmolLM2-135M-Instruct-f16",
+      "workload_a_32_32": {
+        "dispatches": 15456,
+        "expected_logits_only_bytes": 6291456,
+        "host_readback_bytes": 6291456,
+        "host_readback_count": 32,
+        "status_readback_bytes": 128,
+        "submissions": 160,
+        "zero_intermediate_readbacks": true
+      }
+    },
+    {
+      "cumulative": {
+        "attention_dispatches": {
+          "decode_gqa_dispatches": 21660,
+          "kv_append_dispatches": 25290,
+          "prefill_head_major_dispatches": 3630,
+          "prefill_token_major_dispatches": 60
+        },
+        "diagnostic_readback_bytes": 0,
+        "diagnostic_readback_count": 0,
+        "host_readback_bytes": 166133760,
+        "host_readback_count": 845,
+        "host_upload_bytes": 269100432,
+        "status_readback_bytes": 3372,
+        "status_readback_count": 843
+      },
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "model": "SmolLM2-135M-Instruct-f16",
+      "workload_a_32_32": {
+        "dispatches": 15456,
+        "expected_logits_only_bytes": 6291456,
+        "host_readback_bytes": 6291456,
+        "host_readback_count": 32,
+        "status_readback_bytes": 128,
+        "submissions": 160,
+        "zero_intermediate_readbacks": true
+      }
+    },
+    {
+      "cumulative": {
+        "attention_dispatches": {
+          "decode_gqa_dispatches": 14424,
+          "kv_append_dispatches": 15504,
+          "prefill_head_major_dispatches": 1080,
+          "prefill_token_major_dispatches": 48
+        },
+        "diagnostic_readback_bytes": 0,
+        "diagnostic_readback_count": 0,
+        "host_readback_bytes": 393818112,
+        "host_readback_count": 648,
+        "host_upload_bytes": 988065680,
+        "status_readback_bytes": 2584,
+        "status_readback_count": 646
+      },
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "workload_a_32_32": {
+        "dispatches": 12384,
+        "expected_logits_only_bytes": 19447808,
+        "host_readback_bytes": 19447808,
+        "host_readback_count": 32,
+        "status_readback_bytes": 128,
+        "submissions": 160,
+        "zero_intermediate_readbacks": true
+      }
+    },
+    {
+      "cumulative": {
+        "attention_dispatches": {
+          "decode_gqa_dispatches": 12120,
+          "kv_append_dispatches": 13200,
+          "prefill_head_major_dispatches": 1080,
+          "prefill_token_major_dispatches": 48
+        },
+        "diagnostic_readback_bytes": 0,
+        "diagnostic_readback_count": 0,
+        "host_readback_bytes": 335474688,
+        "host_readback_count": 552,
+        "host_upload_bytes": 988065680,
+        "status_readback_bytes": 2200,
+        "status_readback_count": 550
+      },
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "workload_a_32_32": {
+        "dispatches": 12384,
+        "expected_logits_only_bytes": 19447808,
+        "host_readback_bytes": 19447808,
+        "host_readback_count": 32,
+        "status_readback_bytes": 128,
+        "submissions": 160,
+        "zero_intermediate_readbacks": true
+      }
+    }
+  ],
+  "status": "PASS"
+}

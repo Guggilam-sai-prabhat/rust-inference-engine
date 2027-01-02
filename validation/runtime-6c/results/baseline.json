@@ -1,0 +1,104 @@
+{
+  "cpu_baselines": [
+    {
+      "model": "SmolLM2-135M-Instruct-f16",
+      "prep_ms": 137.011,
+      "scalar_ref_6tok_prefill_ms": 981.5704,
+      "workload_a_32_32": {
+        "decode_tok_per_s": 49.73650083180287,
+        "itl_ms": {
+          "max": 21.8629,
+          "mean": 20.10595806451613,
+          "median": 19.977700000000002,
+          "min": 19.1936,
+          "n": 31,
+          "p95": 21.6377,
+          "stdev": 0.6373253424369557
+        },
+        "prefill_ms": 89.3416,
+        "prefill_tok_per_s": 358.1758105966314,
+        "total_ms": 801.0384
+      },
+      "workload_b_128_64": {
+        "decode_tok_per_s": 49.18949762063373,
+        "itl_ms": {
+          "max": 23.300600000000003,
+          "mean": 20.32954285714285,
+          "median": 20.1922,
+          "min": 18.9602,
+          "n": 63,
+          "p95": 21.7672,
+          "stdev": 0.8655962583381354
+        },
+        "prefill_ms": 296.5286,
+        "prefill_tok_per_s": 431.6615665402933,
+        "total_ms": 1757.1900999999998
+      }
+    },
+    {
+      "model": "Qwen2.5-0.5B-Instruct-BF16",
+      "prep_ms": 2489.1845,
+      "scalar_ref_6tok_prefill_ms": null,
+      "workload_a_32_32": {
+        "decode_tok_per_s": 13.506282294719105,
+        "itl_ms": {
+          "max": 83.3521,
+          "mean": 74.0396193548387,
+          "median": 73.4654,
+          "min": 69.9985,
+          "n": 31,
+          "p95": 82.0429,
+          "stdev": 3.2503648411017716
+        },
+        "prefill_ms": 238.19580000000002,
+        "prefill_tok_per_s": 134.34325878122115,
+        "total_ms": 2854.9328000000005
+      },
+      "workload_b_128_64": {
+        "decode_tok_per_s": 13.614616202456517,
+        "itl_ms": {
+          "max": 82.8334,
+          "mean": 73.45047301587304,
+          "median": 73.54090000000001,
+          "min": 69.9709,
+          "n": 63,
+          "p95": 78.9697,
+          "stdev": 2.435076653544388
+        },
+        "prefill_ms": 979.6141,
+        "prefill_tok_per_s": 130.6636970619349,
+        "total_ms": 6256.8246
+      }
+    }
+  ],
+  "gpu_6b_operator_baselines": [
+    {
+      "device_index": 0,
+      "device_name": "GeForce GTX 1650 Ti",
+      "matmul_f16_32x2048x2048": {
+        "effective_gflops": 387.58989049577235,
+        "median_gpu_ms": 0.692576,
+        "median_wall_ms": 0.7761
+      },
+      "matvec_f16_2048x2048": {
+        "effective_bw_gb_s": 152.8536443148688,
+        "median_gpu_ms": 0.05488,
+        "median_wall_ms": 0.2168
+      }
+    },
+    {
+      "device_index": 1,
+      "device_name": "Intel(R) UHD Graphics",
+      "matmul_f16_32x2048x2048": {
+        "effective_gflops": 13.83592421121037,
+        "median_gpu_ms": 19.401339,
+        "median_wall_ms": 20.1367
+      },
+      "matvec_f16_2048x2048": {
+        "effective_bw_gb_s": 10.110861880064556,
+        "median_gpu_ms": 0.829663,
+        "median_wall_ms": 1.2862
+      }
+    }
+  ]
+}
